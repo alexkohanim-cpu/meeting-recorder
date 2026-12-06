@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import '../engine/names_list.dart';
 import '../engine/voices.dart' as voices;
+import '../sync/voice_sync.dart';
 
 class NamesDialog extends StatefulWidget {
   const NamesDialog({super.key});
@@ -16,6 +17,12 @@ class NamesDialog extends StatefulWidget {
 
 class _NamesDialogState extends State<NamesDialog> {
   String? message;
+
+  @override
+  void dispose() {
+    VoiceSync.instance.soon(); // any edits reach the other devices
+    super.dispose();
+  }
 
   Future<void> addFile() async {
     final picked = await FilePicker.pickFiles(

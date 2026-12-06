@@ -24,6 +24,7 @@ import 'edit.dart';
 import 'paths.dart';
 import 'recording_panel.dart';
 import '../engine/model_download.dart';
+import '../sync/voice_sync.dart';
 import 'devices_help.dart';
 import 'names_dialog.dart';
 import 'settings.dart';
@@ -111,6 +112,8 @@ class _HomePageState extends State<HomePage> {
       recoverUnfinished(p.notes);
       final r = Recorder(chosen: s.get<String>('mic'), onBluetoothInUse: (m) => s.set('bt_restore', m.isEmpty ? null : m))
         ..addListener(() => setState(() {}));
+      VoiceSync.instance.onChanged = refresh; // names from other devices show in the list
+      unawaited(VoiceSync.instance.start());
       StayRunning.onStop = () {
         if (recorder?.busy ?? false) toggleRecord(); // stop, then the transcript starts
       };
@@ -211,6 +214,7 @@ class _HomePageState extends State<HomePage> {
     if (p == null) return;
     final learned = <String>[];
     await runJob(JobKind.learn, m.folder, p.models, threads: 2, onFound: learned.add);
+    VoiceSync.instance.soon();
     if (mounted && learned.isNotEmpty) toast('The voice library learned ${learned.join(', ')}.');
   }
 

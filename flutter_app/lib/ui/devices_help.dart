@@ -27,12 +27,21 @@ class DevicesHelp extends StatelessWidget {
             para('Meetings stay on the device that recorded them. To move one, open it and use Share '
                 '(phones and tablets) or Open folder (computers).'),
             para('Settings and the speech models stay on each device. Every device downloads the models once.'),
-            h('How to bring your voices to another device'),
+            h('Keep your voices in step: Google Drive'),
+            para('Voices… > Google Drive > Sign in, on every device, with the same Google account. From then on '
+                'the voices sync by themselves: when the app opens, a few seconds after you name or forget someone, '
+                'and every 10 minutes while it is open. They are kept in a "Meeting Recorder" folder in your Drive; '
+                'the app can see nothing else there. Deleted voices go to Drive\'s trash.'),
+            para('Forget, renaming a speaker and the Names list travel too. If two devices change the same thing '
+                'before they sync, the later change wins, and the Names list keeps the names from both.'),
+            h('Without Google Drive'),
             para('Voices… > Export… on the device that knows the voices, then Voices… > Import… on the other. '
                 'Send the file any way you like: e-mail, Google Drive, OneDrive, AirDrop, a USB stick.'),
             para('On computers you can instead keep the voice library in a folder that OneDrive or Google Drive '
                 'syncs (Voices… > Use another folder…), and point every computer at the same folder.'),
             h('What can be out of date'),
+            para('With Google Drive, another device catches up the next time it syncs; a device that has been off '
+                'or offline shows the voices it had until then.'),
             para('An imported copy is a snapshot. A voice you name later on the laptop reaches the phone only '
                 'with the next Export and Import (or by itself in a synced folder).'),
             para('Import only adds. Forgetting a person on one device does not remove them from the others; '
