@@ -33,7 +33,9 @@ class MainActivity : FlutterActivity() {
         }
 
         // lib/record/stay_running.dart: keep recording, downloading and transcribing with the screen off.
-        MethodChannel(messenger, "meeting_recorder/keep_alive").setMethodCallHandler { call, result ->
+        val keepAlive = MethodChannel(messenger, "meeting_recorder/keep_alive")
+        WorkService.onStop = { main.post { keepAlive.invokeMethod("stopRecording", null) } }
+        keepAlive.setMethodCallHandler { call, result ->
             val service = Intent(this, WorkService::class.java)
             when (call.method) {
                 "start" -> {

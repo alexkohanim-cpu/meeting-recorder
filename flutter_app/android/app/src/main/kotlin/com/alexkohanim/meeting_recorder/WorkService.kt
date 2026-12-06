@@ -12,6 +12,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -22,11 +23,21 @@ class WorkService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) { // the notification's Stop button
+            onStop?.invoke()
+            return START_NOT_STICKY
+        }
         val manager = getSystemService(NotificationManager::class.java)
+        // Default importance (low ones are "silent" and hidden on the lock screen), without sound or
+        // vibration: the lock screen shows that a recording is going and offers Stop.
         manager.createNotificationChannel(
-            NotificationChannel(CHANNEL, "Recording and transcribing", NotificationManager.IMPORTANCE_LOW).apply {
+            NotificationChannel(CHANNEL, "Recording and transcribing", NotificationManager.IMPORTANCE_DEFAULT).apply {
                 description = "Shown while Meeting Recorder records, downloads its models or writes a transcript"
+                setSound(null, null)
+                enableVibration(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             })
+        manager.deleteNotificationChannel("work") // 0.1.2-0.1.3's silent channel
         val open = PendingIntent.getActivity(
             this, 0, packageManager.getLaunchIntentForPackage(packageName),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -36,6 +47,17 @@ class WorkService : Service() {
             .setSmallIcon(R.drawable.ic_recording)
             .setContentIntent(open)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .apply {
+                if (intent?.getBooleanExtra("mic", false) == true) {
+                    val stop = PendingIntent.getService(
+                        this@WorkService, 1, Intent(this@WorkService, WorkService::class.java).setAction(ACTION_STOP),
+                        PendingIntent.FLAG_IMMUTABLE)
+                    addAction(Notification.Action.Builder(
+                        Icon.createWithResource(this@WorkService, R.drawable.ic_recording), "Stop and transcribe", stop).build())
+                }
+            }
             .build()
         if (Build.VERSION.SDK_INT >= 29) {
             var type = 0
@@ -60,7 +82,10 @@ class WorkService : Service() {
     }
 
     companion object {
-        const val CHANNEL = "work"
+        const val CHANNEL = "work-visible"
         const val ID = 1
+        const val ACTION_STOP = "com.alexkohanim.meeting_recorder.STOP"
+        /** Set by MainActivity: tells the app (lib/record/stay_running.dart) to stop recording. */
+        var onStop: (() -> Unit)? = null
     }
 }
