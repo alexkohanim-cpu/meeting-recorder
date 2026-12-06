@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import '../engine/voice_export.dart';
 import '../engine/voices.dart' as voices;
+import 'devices_help.dart';
 import 'paths.dart' show onMobile;
 import 'meeting_view.dart' show speakerColors;
 
@@ -321,6 +322,7 @@ class _VoicesDialogState extends State<VoicesDialog> {
         ]),
       ),
       actions: [
+        TextButton(onPressed: () => DevicesHelp.show(context), child: const Text('Several devices?')),
         TextButton(onPressed: import, child: const Text('Import…')),
         TextButton(onPressed: folks.isEmpty ? null : export, child: const Text('Export…')),
         TextButton(
