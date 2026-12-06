@@ -1,0 +1,110 @@
+# The Flutter app on the systems this laptop cannot be: Windows (Media Foundation decoding),
+# Fedora (its own libraries, ffmpeg-free) and, when started by hand, macOS + the iPad build
+# (AVFoundation decoding; macOS minutes cost ten times as much on a private repo). Each job builds the app, runs the unit tests and imports
+# recordings inside the real app, then keeps the build for a day-to-day try (Actions > the run >
+# Artifacts). The speech models are not downloaded here: transcription is checked on the laptop.
+name: Flutter builds
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "flutter_app/**"
+      - ".github/workflows/flutter-builds.yml"
+
+env:
+  FLUTTER_VERSION: "3.50.2"
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: flutter_app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter test test/
+      - run: flutter build windows --release
+      - name: Import recordings with Media Foundation, inside the app
+        env:
+          MEETING_DECODER: system
+        run: flutter test integration_test/import_test.dart -d windows
+      - uses: actions/upload-artifact@v4
+        with:
+          name: meeting-recorder-windows
+          path: flutter_app/build/windows/x64/runner/Release
+          retention-days: 14
+
+  fedora:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container: fedora:latest
+    defaults:
+      run:
+        working-directory: flutter_app
+    steps:
+      - name: Fedora packages
+        working-directory: /
+        run: |
+          dnf -y install --skip-unavailable git which xz unzip tar clang cmake ninja-build pkgconf-pkg-config gtk3-devel \
+            alsa-lib-devel pulseaudio-libs-devel mesa-dri-drivers mesa-libEGL xorg-x11-server-Xvfb xvfb-run \
+            ffmpeg-free gstreamer1 gstreamer1-plugins-base-tools gstreamer1-plugins-good gstreamer1-plugins-bad-free \
+            pulseaudio-utils
+          cat /etc/fedora-release
+      - uses: actions/checkout@v4
+      - name: Flutter SDK
+        working-directory: /
+        run: |
+          git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git /opt/flutter
+          git config --global --add safe.directory /opt/flutter
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          echo /opt/flutter/bin >> "$GITHUB_PATH"
+      - run: flutter --version && flutter pub get
+      - run: flutter test test/
+      - run: flutter build linux --release
+      - name: Import recordings with ffmpeg-free, inside the app
+        env:
+          MEETING_DECODER: ffmpeg
+        run: xvfb-run -a flutter test integration_test/import_test.dart -d linux
+      - name: The same with GStreamer (Fedora's own plugins; informational)
+        continue-on-error: true
+        env:
+          MEETING_DECODER: gstreamer
+        run: xvfb-run -a flutter test integration_test/import_test.dart -d linux
+      - name: Pack the build
+        run: tar -C build/linux/x64/release -czf meeting-recorder-fedora.tar.gz bundle
+      - uses: actions/upload-artifact@v4
+        with:
+          name: meeting-recorder-fedora
+          path: flutter_app/meeting-recorder-fedora.tar.gz
+          retention-days: 14
+
+  macos:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: flutter_app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build macos --release
+      - name: Import recordings with AVFoundation, inside the app
+        env:
+          MEETING_DECODER: system
+        run: flutter test integration_test/import_test.dart -d macos
+      - name: The iPad app compiles (not signed)
+        run: flutter build ios --release --no-codesign

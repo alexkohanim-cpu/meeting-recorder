@@ -1,0 +1,75 @@
+# XcodeGen spec: `xcodegen generate` in this folder writes MeetingRecorder.xcodeproj (not committed).
+name: MeetingRecorder
+options:
+  bundleIdPrefix: com.alexkohanim
+  deploymentTarget:
+    iOS: "17.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    DEVELOPMENT_TEAM: ${DEVELOPMENT_TEAM}  # your Apple team: export DEVELOPMENT_TEAM=... before xcodegen
+    CODE_SIGN_STYLE: Automatic
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  MeetingRecorder:
+    type: application
+    platform: iOS
+    sources: [MeetingRecorder]
+    dependencies:
+      # built by fetch-sherpa.sh (sherpa-onnx v2.0.3 build-ios.sh); static, not embedded
+      - framework: Vendor/sherpa-onnx.xcframework
+        embed: false
+      - framework: Vendor/onnxruntime.xcframework
+        embed: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.alexkohanim.MeetingRecorder
+        TARGETED_DEVICE_FAMILY: "1,2"
+        OTHER_LDFLAGS: [-lc++]
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_OBJC_BRIDGING_HEADER: MeetingRecorder/SherpaOnnx-Bridging-Header.h
+    info:
+      path: MeetingRecorder/Info.plist
+      properties:
+        CFBundleDisplayName: Meeting Recorder
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSMicrophoneUsageDescription: Meeting Recorder records meetings with the microphone. Recordings stay on this iPad until you copy them.
+        UIBackgroundModes: [audio]
+        BGTaskSchedulerPermittedIdentifiers:
+          - com.alexkohanim.MeetingRecorder.transcribe.*
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+  MeetingRecorderTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [MeetingRecorderTests]
+    dependencies:
+      - target: MeetingRecorder
+  MeetingRecorderUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [MeetingRecorderUITests]
+    dependencies:
+      - target: MeetingRecorder
+schemes:
+  MeetingRecorder:
+    build:
+      targets:
+        MeetingRecorder: all
+    test:
+      targets: [MeetingRecorderTests, MeetingRecorderUITests]

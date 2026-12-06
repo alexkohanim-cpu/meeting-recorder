@@ -1,0 +1,427 @@
+// Recording: the microphone to a crash-safe audio.wav in a new meeting folder (16 kHz mono), with
+// the desktop's microphone rules: Auto picks USB > built-in > Bluetooth, the list refreshes itself,
+// a mic can be switched mid-recording, and an unplugged mic falls back to the next best one.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+import 'package:material_ui/material_ui.dart' show ChangeNotifier;
+import 'package:path/path.dart' as p;
+import 'package:record/record.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
+import '../engine/mics.dart';
+import '../engine/mix.dart';
+import '../engine/wav_writer.dart';
+import 'bluetooth.dart';
+import 'computer_sound.dart';
+
+enum RecState { idle, recording, paused }
+
+class Mic {
+  Mic(this.device) : label = micLabel(device.id, device.label);
+  final InputDevice device;
+  final String label;
+  String get id => device.id;
+}
+
+String folderStamp(DateTime d) {
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${d.year}-${two(d.month)}-${two(d.day)}_${two(d.hour)}${two(d.minute)}${two(d.second)}';
+}
+
+String localIso(DateTime d) => folderStamp(d).replaceFirst('_', 'T').replaceFirstMapped(
+    RegExp(r'T(\d{2})(\d{2})(\d{2})$'), (m) => 'T${m[1]}:${m[2]}:${m[3]}');
+
+class Recorder extends ChangeNotifier {
+  Recorder({this.chosen, Bluetooth? bluetooth, this.onBluetoothInUse}) : bt = bluetooth ?? Bluetooth();
+
+  final AudioRecorder _rec = AudioRecorder();
+  List<Mic> mics = [];
+  String? chosen; // a mic id, a Bluetooth headset ('bt:<card>'), or null for Auto
+  final Bluetooth bt;
+  List<Headset> _offHeadsets = []; // connected headsets playing music, their mic off
+  final btInUse = <String, String?>{}; // headset card -> the music profile to give back
+  final _btNames = <String, String>{};
+  /// Save [btInUse] (settings 'bt_restore'), so a killed app's headset gets its music back next start.
+  final void Function(Map<String, String?>)? onBluetoothInUse;
+  bool _testing = false;
+  RecState state = RecState.idle;
+  String? folder;
+  String? activeId;
+  String note = '';
+  double level = 0; // 0..1 for the meter
+  DateTime? _lastSound;
+  WavWriter? _wav;
+  StreamSubscription<Uint8List>? _sub;
+  Timer? _poll;
+  bool _switching = false;
+  ComputerSound? _computer; // Online call: the other side, mixed into audio.wav
+  SoundMixer? _mixer;
+  StreamSubscription<Uint8List>? _computerSub;
+  bool get withComputerSound => _computer != null;
+  String _noSound = ''; // why an online call records only the microphone
+  /// Every chunk as recorded, for the live preview.
+  void Function(Uint8List pcm)? onAudio;
+
+  double get seconds => _wav?.seconds ?? 0;
+  bool get busy => state != RecState.idle;
+
+  Mic? get auto => bestMic<Mic>(mics, (m) => m.id, (m) => m.device.label);
+  Mic? get wanted => (chosen?.startsWith('bt:') ?? false) ? (_headsetMic(chosen!.substring(3)) ?? auto) : (mics.where((m) => m.id == chosen).firstOrNull ?? auto);
+  String nameOf(String? id) {
+    final card = btInUse.keys.where((c) => _headsetMic(c)?.id == id).firstOrNull;
+    if (card != null) return headsetChoices.firstWhere((h) => h.card == card).label;
+    return mics.where((m) => m.id == id).firstOrNull?.label ?? 'the microphone';
+  }
+
+  /// The mic of a headset this app switched on.
+  Mic? _headsetMic(String card) {
+    final address = card.split('.').skip(1).join('.');
+    return mics.where((m) => m.id.startsWith('bluez_input.') && m.id.contains(address)).firstOrNull;
+  }
+
+  /// The microphones to list: a headset this app switched on shows as its headset entry instead.
+  List<Mic> get listedMics => [for (final m in mics) if (!btInUse.keys.any((c) => _headsetMic(c) == m)) m];
+
+  /// Bluetooth headsets to offer as "use its mic": those playing music, and those switched on here.
+  List<Headset> get headsetChoices => [
+        ..._offHeadsets,
+        for (final card in btInUse.keys)
+          if (!_offHeadsets.any((h) => h.card == card)) Headset(card, _btNames[card] ?? 'Bluetooth headset'),
+      ];
+
+  /// Is [id] something the list offers now (a mic or a headset)?
+  bool offers(String? id) => listedMics.any((m) => m.id == id) || headsetChoices.any((h) => h.id == id);
+
+  /// When the chosen entry is a headset whose mic is off, switch it on. Returns a sentence to show
+  /// when that failed (Auto records instead), else null.
+  Future<String?> _headsetOn() async {
+    final c = chosen;
+    if (c == null || !c.startsWith('bt:')) return null;
+    final card = c.substring(3);
+    if (_headsetMic(card) != null) return null;
+    try {
+      final (_, before) = await bt.micOn(card);
+      if (!btInUse.containsKey(card)) {
+        btInUse[card] = before;
+        onBluetoothInUse?.call(Map.of(btInUse));
+      }
+      await refreshMics();
+      return _headsetMic(card) == null ? "Could not turn on the headset's microphone, so Auto is used." : null;
+    } on StateError catch (e) {
+      return "Could not turn on the headset's microphone (${e.message}), so Auto is used.";
+    }
+  }
+
+  /// Give headsets their music quality back once nothing records from their mic (release_bluetooth).
+  Future<void> releaseBluetooth() async {
+    if (_testing) return;
+    for (final card in btInUse.keys.toList()) {
+      if (busy && _headsetMic(card)?.id == activeId && activeId != null) continue;
+      final before = btInUse.remove(card);
+      if (before != null) await bt.setProfile(card, before);
+    }
+    onBluetoothInUse?.call(Map.of(btInUse));
+  }
+
+  /// The app closed while a headset's mic was on (restore_bluetooth_left_on).
+  Future<void> restoreBluetooth(Map<String, dynamic> left) async {
+    for (final e in left.entries) {
+      if (e.value is String && headsetProfiles.contains(await bt.profile(e.key))) await bt.setProfile(e.key, e.value as String);
+    }
+  }
+
+  Future<void> refreshMics() async {
+    try {
+      final list = await _rec.listInputDevices();
+      final next = [
+        for (final d in list)
+          if (!d.id.endsWith('.monitor')) Mic(d)
+      ];
+      final heads = Bluetooth.supported ? await bt.headsets() : <Headset>[];
+      for (final h in heads) {
+        _btNames[h.card] = h.name;
+      }
+      final changed = next.map((m) => m.id).join('|') != mics.map((m) => m.id).join('|') ||
+          heads.map((h) => h.card).join('|') != _offHeadsets.map((h) => h.card).join('|');
+      mics = next;
+      _offHeadsets = heads;
+      if (changed) notifyListeners();
+    } catch (_) {}
+  }
+
+  RecordConfig _config(Mic? mic) => RecordConfig(
+        encoder: AudioEncoder.pcm16bits,
+        sampleRate: 16000,
+        numChannels: 1,
+        device: mic?.device,
+        autoGain: false,
+        echoCancel: false,
+        noiseSuppress: false,
+        iosConfig: const IosRecordConfig(categoryOptions: [
+          IosAudioCategoryOption.mixWithOthers,
+          IosAudioCategoryOption.defaultToSpeaker,
+        ]),
+      );
+
+  /// Start a new meeting in [notes]. Returns an error sentence, or null.
+  String get _recordingNote =>
+      'Recording from ${nameOf(activeId)}${withComputerSound ? ' and the computer\'s sound' : ''}.$_noSound';
+
+  /// Start a new meeting in [notes]; [online] also records the computer's own sound (the other side
+  /// of a Teams or Zoom call). Returns an error sentence, or null.
+  Future<String?> start(String notes, {String? source, bool online = false}) async {
+    if (busy) return null;
+    if (!await _rec.hasPermission()) {
+      return 'Meeting Recorder may not use the microphone. Allow it in the system settings, then try again.';
+    }
+    await refreshMics();
+    final now = DateTime.now();
+    final dir = Directory(p.join(notes, folderStamp(now)));
+    dir.createSync(recursive: true);
+    File(p.join(dir.path, 'meeting.json')).writeAsStringSync(jsonEncode({
+      'started': localIso(now),
+      'started_utc': now.toUtc().toIso8601String(),
+      'source': source ?? Platform.operatingSystem,
+      'finished': false,
+    }));
+    folder = dir.path;
+    _wav = WavWriter(p.join(dir.path, 'audio.wav'));
+    _lastSound = DateTime.now();
+    final problem = await _headsetOn();
+    try {
+      await _open(wanted);
+    } catch (e) {
+      _wav?.close();
+      _wav = null;
+      folder = null;
+      return 'Could not start recording: $e';
+    }
+    _noSound = '';
+    if (online) {
+      final computer = await ComputerSound.start();
+      if (computer == null) {
+        _noSound = ' This computer cannot record its own sound yet, so only the microphone is recorded: '
+            'put the call on the speakers.';
+      } else {
+        _computer = computer;
+        _mixer = SoundMixer();
+        _computerSub = computer.stream.listen((chunk) {
+          if (state == RecState.recording) _mixer?.addComputer(chunk);
+        });
+      }
+    }
+    state = RecState.recording;
+    note = problem == null ? _recordingNote : '$problem $_recordingNote';
+    WakelockPlus.enable().catchError((_) {});
+    _poll = Timer.periodic(const Duration(seconds: 2), (_) => _check());
+    notifyListeners();
+    return null;
+  }
+
+  Future<void> _open(Mic? mic) async {
+    final stream = await _rec.startStream(_config(mic));
+    activeId = mic?.id;
+    _sub = stream.listen((chunk) {
+      final mixed = _mixer?.mix(chunk) ?? chunk; // the meter and the silence warning stay on the mic
+      _wav?.add(mixed);
+      if (state == RecState.recording) onAudio?.call(mixed);
+      final d = ByteData.sublistView(chunk);
+      var s = 0.0;
+      final n = chunk.length ~/ 2;
+      for (var i = 0; i < n; i++) {
+        final v = d.getInt16(i * 2, Endian.little) / 32768;
+        s += v * v;
+      }
+      final rms = n > 0 ? sqrt(s / n) : 0.0;
+      if (rms > 0.004) _lastSound = DateTime.now();
+      final db = 20 * log(max(rms, 1e-6)) / ln10;
+      level = ((db + 60) / 60).clamp(0.0, 1.0);
+      notifyListeners();
+    });
+  }
+
+  Future<void> _close() async {
+    await _sub?.cancel();
+    _sub = null;
+    try {
+      await _rec.stop();
+    } catch (_) {}
+  }
+
+  /// Every 2 s: the mic list, a vanished mic (fall back), and silence.
+  Future<void> _check() async {
+    if (!busy || _switching) return;
+    await refreshMics();
+    if (state == RecState.recording && activeId != null && !mics.any((m) => m.id == activeId)) {
+      final gone = note;
+      await _switch(auto, because: 'The microphone was disconnected');
+      if (note == gone) notifyListeners();
+      return;
+    }
+    if (state == RecState.recording && _lastSound != null && DateTime.now().difference(_lastSound!).inSeconds >= 15) {
+      note = 'No sound for 15 seconds from ${nameOf(activeId)}. Pick another microphone if it is the wrong one.';
+      notifyListeners();
+    } else if (state == RecState.recording && note.startsWith('No sound')) {
+      note = _recordingNote;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _switch(Mic? mic, {required String because}) async {
+    _switching = true;
+    try {
+      await _close();
+      await _open(mic);
+      _lastSound = DateTime.now();
+      note = '$because: now recording from ${nameOf(activeId)}.';
+    } catch (e) {
+      note = 'Could not switch microphones: $e';
+    } finally {
+      _switching = false;
+      notifyListeners();
+    }
+  }
+
+  /// Pick a mic (null = Auto). While recording, the recording carries on from the new one.
+  Future<void> choose(String? id) async {
+    chosen = id;
+    notifyListeners();
+    if (state == RecState.recording) {
+      final problem = await _headsetOn();
+      if (wanted?.id != activeId) await _switch(wanted, because: problem ?? 'Switched');
+      Timer(const Duration(seconds: 3), releaseBluetooth); // a headset that is no longer recording
+    } else {
+      await releaseBluetooth();
+    }
+  }
+
+  Future<void> pause() async {
+    if (state != RecState.recording) return;
+    await _rec.pause();
+    state = RecState.paused;
+    level = 0;
+    note = 'Paused. Nothing is recorded until you press Resume.';
+    notifyListeners();
+  }
+
+  Future<void> resume() async {
+    if (state != RecState.paused) return;
+    _mixer?.clear(); // nothing from the pause slips in
+    await _rec.resume();
+    state = RecState.recording;
+    _lastSound = DateTime.now();
+    note = _recordingNote;
+    notifyListeners();
+  }
+
+  /// Stop and close the file. Returns the meeting folder.
+  Future<String?> stop() async {
+    if (!busy) return null;
+    _poll?.cancel();
+    await _close();
+    await _computerSub?.cancel();
+    _computer?.stop();
+    _computerSub = null;
+    _computer = null;
+    _mixer = null;
+    _wav?.close();
+    final done = folder;
+    if (done != null) {
+      final meta = File(p.join(done, 'meeting.json'));
+      try {
+        final j = jsonDecode(meta.readAsStringSync()) as Map<String, dynamic>;
+        j['finished'] = true;
+        j['seconds'] = _wav?.seconds ?? 0;
+        meta.writeAsStringSync(jsonEncode(j));
+      } catch (_) {}
+    }
+    WakelockPlus.disable().catchError((_) {});
+    state = RecState.idle;
+    await releaseBluetooth();
+    level = 0;
+    note = '';
+    _wav = null;
+    folder = null;
+    notifyListeners();
+    return done;
+  }
+
+  /// Record a few seconds into memory for Test: (samples, error).
+  Future<(List<double>, String?)> testMic({Duration length = const Duration(seconds: 5), void Function(double)? onLevel}) async {
+    if (busy) return (<double>[], 'Stop the recording first.');
+    if (!await _rec.hasPermission()) return (<double>[], 'Meeting Recorder may not use the microphone.');
+    _testing = true;
+    final problem = await _headsetOn();
+    try {
+      final (samples, error) = await _test(length, onLevel);
+      return (samples, error ?? problem);
+    } finally {
+      _testing = false;
+      // The test plays back next: the headset keeps its mic profile until that has finished.
+      Timer(length + const Duration(milliseconds: 1500), releaseBluetooth);
+    }
+  }
+
+  Future<(List<double>, String?)> _test(Duration length, void Function(double)? onLevel) async {
+    final samples = <double>[];
+    final done = Completer<void>();
+    final stream = await _rec.startStream(_config(wanted));
+    final sub = stream.listen((chunk) {
+      final d = ByteData.sublistView(chunk);
+      var s = 0.0;
+      final n = chunk.length ~/ 2;
+      for (var i = 0; i < n; i++) {
+        final v = d.getInt16(i * 2, Endian.little) / 32768;
+        samples.add(v);
+        s += v * v;
+      }
+      final rms = n > 0 ? sqrt(s / n) : 0.0;
+      onLevel?.call(((20 * log(max(rms, 1e-6)) / ln10 + 60) / 60).clamp(0.0, 1.0));
+      if (samples.length >= length.inMilliseconds * 16 && !done.isCompleted) done.complete();
+    });
+    await done.future.timeout(length + const Duration(seconds: 3), onTimeout: () {});
+    await sub.cancel();
+    await _rec.stop();
+    return (samples, null);
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    _rec.dispose();
+    super.dispose();
+  }
+}
+
+/// Recordings cut short by a crash: fix the WAV header and mark them finished.
+void recoverUnfinished(String notes, {String? except}) {
+  final dir = Directory(notes);
+  if (!dir.existsSync()) return;
+  for (final d in dir.listSync().whereType<Directory>()) {
+    if (d.path == except) continue;
+    final meta = File(p.join(d.path, 'meeting.json'));
+    final wav = File(p.join(d.path, 'audio.wav'));
+    if (!meta.existsSync() || !wav.existsSync()) continue;
+    try {
+      final j = jsonDecode(meta.readAsStringSync()) as Map<String, dynamic>;
+      if (j['finished'] == false) {
+        j['seconds'] = WavWriter.repair(wav.path);
+        j['finished'] = true;
+        meta.writeAsStringSync(jsonEncode(j));
+      }
+    } catch (_) {}
+  }
+}
+
+/// Test recordings as WAV bytes, for playing back.
+Uint8List wavBytes(List<double> samples, {int rate = 16000}) {
+  final out = BytesBuilder()..add(WavWriter.header(samples.length * 2, rate));
+  final b = ByteData(samples.length * 2);
+  for (var i = 0; i < samples.length; i++) {
+    b.setInt16(i * 2, (samples[i] * 32767).round().clamp(-32768, 32767), Endian.little);
+  }
+  out.add(b.buffer.asUint8List());
+  return out.toBytes();
+}

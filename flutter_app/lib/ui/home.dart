@@ -1,0 +1,585 @@
+import 'dart:async';
+import 'dart:io';
+import 'package:flutter/foundation.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart';
+import 'package:path/path.dart' as pth;
+import 'package:url_launcher/url_launcher.dart';
+import '../engine/naming.dart' show undoTidy;
+import 'package:material_ui/material_ui.dart';
+import '../engine/dates.dart';
+import '../engine/combine.dart' show decodeSecond;
+import '../engine/import.dart';
+import '../engine/job.dart';
+import '../engine/library.dart';
+import '../engine/preview.dart';
+import '../engine/recognizer.dart';
+import '../record/player.dart';
+import '../record/recorder.dart';
+import 'meeting_view.dart';
+import 'background.dart';
+import 'decoder.dart';
+import 'edit.dart';
+import 'paths.dart';
+import 'recording_panel.dart';
+import 'names_dialog.dart';
+import 'settings.dart';
+
+class HomePage extends StatefulWidget {
+  const HomePage({super.key});
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  Paths? paths;
+  Settings? settings;
+  Recorder? recorder;
+  final player = Player();
+  List<Meeting> meetings = [];
+  String? selected;
+  String query = '';
+  final search = FocusNode();
+  final jobs = <String, Progress>{};
+  final errors = <String, String>{};
+  Timer? timer;
+
+  @override
+  void initState() {
+    super.initState();
+    () async {
+      final p = await Paths.resolve();
+      final s = await Settings.load();
+      recoverUnfinished(p.notes);
+      final r = Recorder(chosen: s.get<String>('mic'), onBluetoothInUse: (m) => s.set('bt_restore', m.isEmpty ? null : m))
+        ..addListener(() => setState(() {}));
+      await r.restoreBluetooth(Map<String, dynamic>.from(s.get<Map>('bt_restore') ?? {}));
+      s.set('bt_restore', null);
+      await r.refreshMics();
+      setState(() {
+        paths = p;
+        settings = s;
+        recorder = r;
+      });
+      refresh();
+      timer = Timer.periodic(const Duration(seconds: 4), (_) {
+        refresh();
+        if (!r.busy) r.refreshMics();
+      });
+    }();
+  }
+
+  @override
+  void dispose() {
+    timer?.cancel();
+    recorder?.dispose();
+    player.dispose();
+    super.dispose();
+  }
+
+  Future<void> refresh() async {
+    final p = paths;
+    if (p == null) return;
+    final list = await compute(scanLibrary, p.notes);
+    if (mounted) setState(() => meetings = list);
+  }
+
+  Meeting? get current => meetings.where((m) => m.id == selected).firstOrNull;
+
+  int get people => settings?.get<int>('people') ?? 0;
+  int get threads => Platform.numberOfProcessors.clamp(2, 6);
+
+  Future<void> meetingJob(Meeting m, JobKind kind, String first, {String? second}) async {
+    final p = paths;
+    if (p == null || jobs.containsKey(m.id)) return;
+    setState(() {
+      jobs[m.id] = Progress(first, 0);
+      errors.remove(m.id);
+    });
+    final stop = await BackgroundWork.begin(
+        {JobKind.respeak: 'Redoing speakers', JobKind.combine: 'Adding the second recording'}[kind] ?? 'Transcribing', m.title);
+    final error = await whileWorking(m.folder, kind == JobKind.respeak ? 'speakers' : 'transcribing',
+        () => runJob(kind, m.folder, p.models, second: second, people: people, threads: threads, stop: stop?.future, onProgress: (pr) {
+              BackgroundWork.progress(pr.fraction, pr.stage);
+              if (mounted) setState(() => jobs[m.id] = pr);
+            }));
+    BackgroundWork.end(error == null);
+    if (!mounted) return;
+    setState(() {
+      jobs.remove(m.id);
+      if (error != null) errors[m.id] = error;
+    });
+    refresh();
+  }
+
+  Future<void> transcribeMeeting(Meeting m) => meetingJob(m, JobKind.transcribe, 'Starting');
+  Future<void> respeakMeeting(Meeting m) => meetingJob(m, JobKind.respeak, 'Telling speakers apart');
+
+  /// "Add 2nd recording…" (engine.combine): another device's recording of the same meeting (a phone
+  /// at the other end of the table, its .zip download too) rewrites the transcript from both.
+  Future<void> addSecondRecording(Meeting m) async {
+    if (jobs.containsKey(m.id)) return;
+    final picked = await FilePicker.pickFiles(
+        dialogTitle: 'The same meeting, recorded on another device', type: FileType.custom, allowedExtensions: importExtensions);
+    final source = picked.where((f) => f.path != null).firstOrNull?.path;
+    if (source == null || !mounted) return;
+    setState(() {
+      jobs[m.id] = Progress('Reading ${pth.basename(source)}', 0);
+      errors.remove(m.id);
+    });
+    String raw;
+    try {
+      raw = await decodeSecond(m.folder, source, native: systemDecode);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        jobs.remove(m.id);
+        errors[m.id] = e is StateError ? e.message : '$e';
+      });
+      return;
+    }
+    if (!mounted) return;
+    setState(() => jobs.remove(m.id));
+    await meetingJob(m, JobKind.combine, 'Lining up the second recording', second: '$raw\t${pth.basename(source)}');
+  }
+
+  /// After a name is typed, confirmed or a passage moved: teach the voice library (engine.learn).
+  Future<void> learn(Meeting m) async {
+    final p = paths;
+    if (p == null) return;
+    final learned = <String>[];
+    await runJob(JobKind.learn, m.folder, p.models, threads: 2, onFound: learned.add);
+    if (mounted && learned.isNotEmpty) toast('The voice library learned ${learned.join(', ')}.');
+  }
+
+  LivePreview? preview;
+  final previewLines = <PreviewLine>[];
+  String? previewNote;
+
+  String? allJob; // Suggest names / Tidy short bits in all meetings / Reading an imported file
+  double? allFraction; // null: no percentage (reading a file)
+
+  Future<void> suggestAll() async {
+    final p = paths;
+    if (p == null || allJob != null) return;
+    setState(() {
+      allJob = 'Finding known voices';
+      allFraction = 0;
+    });
+    final found = <String>[];
+    final stop = await BackgroundWork.begin('Suggesting names', 'All meetings');
+    final error = await runJob(JobKind.suggestAll, p.notes, p.models, threads: threads, stop: stop?.future, onProgress: (pr) {
+      BackgroundWork.progress(pr.fraction, pr.stage);
+      if (mounted) setState(() => allFraction = pr.fraction);
+    }, onFound: found.add);
+    BackgroundWork.end(error == null);
+    if (!mounted) return;
+    setState(() => allJob = null);
+    refresh();
+    final named = found.where((f) => !f.split('\t').last.startsWith('!')).length;
+    toast(error ?? (named == 0 ? 'No new suggestions: every voice the library knows is already named.' : 'Suggested $named name${named == 1 ? '' : 's'}, marked "?". Confirm them in each meeting.'));
+  }
+
+  /// "Transcribe a file…" (app.pick_file): recordings from a phone (a Pixel Recorder .m4a or its .zip
+  /// download), Otter, Teams, anything with sound. Each becomes a meeting, then they transcribe one
+  /// after another.
+  Future<void> importFiles() async {
+    final p = paths;
+    if (p == null || allJob != null) return;
+    final picked = await FilePicker.pickFiles(
+        dialogTitle: 'Choose recordings', type: FileType.custom, allowedExtensions: importExtensions);
+    final sources = [for (final f in picked) if (f.path != null) f.path!];
+    if (sources.isEmpty || !mounted) return;
+    final added = <String>[];
+    final failed = <String>[];
+    for (final source in sources) {
+      setState(() {
+        allJob = 'Reading ${pth.basename(source)}${sources.length > 1 ? ' (${added.length + failed.length + 1} of ${sources.length})' : ''}';
+        allFraction = null;
+      });
+      try {
+        added.add(await importRecording(source, p.notes, native: systemDecode));
+      } catch (e) {
+        failed.add('${pth.basename(source)}: ${e is StateError ? e.message : e}');
+      }
+      if (!mounted) return;
+    }
+    setState(() => allJob = null);
+    await refresh();
+    if (failed.isNotEmpty) toast('Could not read ${failed.join('; ')}');
+    for (final folder in added) {
+      final m = meetings.where((x) => x.folder == folder).firstOrNull;
+      if (m == null || !mounted) continue;
+      if (folder == added.first) setState(() => selected = m.id);
+      await transcribeMeeting(m);
+    }
+  }
+
+  Future<void> tidyAll() async {
+    final p = paths;
+    if (p == null || allJob != null) return;
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Tidy short bits in all meetings?'),
+        content: const Text('One- and two-word scraps in the middle of one person\'s talk go back to that person. '
+            'Each meeting keeps its previous transcript, and you can Undo.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Tidy')),
+        ],
+      ),
+    );
+    if (yes != true) return;
+    setState(() {
+      allJob = 'Tidying short bits';
+      allFraction = 0;
+    });
+    final moved = <String>[];
+    final error = await runJob(JobKind.tidyAll, p.notes, p.models, onProgress: (pr) {
+      if (mounted) setState(() => allFraction = pr.fraction);
+    }, onFound: moved.add);
+    if (!mounted) return;
+    setState(() => allJob = null);
+    refresh();
+    final folders = [for (final f in moved) f.split('\t').first];
+    final count = moved.fold<int>(0, (n, f) => n + (int.tryParse(f.split('\t').last) ?? 0));
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      duration: const Duration(seconds: 20),
+      content: Text(error ?? 'Gave $count short bits back in ${folders.length} meetings.'),
+      action: folders.isEmpty
+          ? null
+          : SnackBarAction(
+              label: 'Undo',
+              onPressed: () {
+                for (final f in folders) {
+                  undoTidy(f);
+                }
+                refresh();
+              }),
+    ));
+  }
+
+  Widget menu(BuildContext context) => PopupMenuButton<String>(
+        tooltip: 'More',
+        onSelected: (v) async {
+          switch (v) {
+            case 'import':
+              importFiles();
+            case 'suggest':
+              suggestAll();
+            case 'tidy':
+              tidyAll();
+            case 'voices':
+              await showDialog(context: context, builder: (_) => const VoicesDialog());
+              refresh();
+            case 'names':
+              await showDialog(context: context, builder: (_) => const NamesDialog());
+            case 'notes':
+              if (paths != null) launchUrl(Uri.file(paths!.notes));
+          }
+        },
+        itemBuilder: (_) => [
+          const PopupMenuItem(value: 'import', child: Text('Transcribe a file…')),
+          const PopupMenuItem(value: 'suggest', child: Text('Suggest names in all meetings')),
+          const PopupMenuItem(value: 'tidy', child: Text('Tidy short bits in all meetings')),
+          const PopupMenuItem(value: 'voices', child: Text('Voices…')),
+          const PopupMenuItem(value: 'names', child: Text('Names list…')),
+          if (!Platform.isIOS) const PopupMenuItem(value: 'notes', child: Text('Open notes folder')),
+        ],
+      );
+
+  Future<void> toggleRecord() async {
+    final r = recorder, p = paths;
+    if (r == null || p == null) return;
+    if (r.busy) {
+      r.onAudio = null;
+      preview?.stop();
+      preview = null;
+      final folder = await r.stop();
+      await refresh();
+      final m = meetings.where((x) => x.folder == folder).firstOrNull;
+      if (m != null) {
+        setState(() => selected = m.id);
+        transcribeMeeting(m);
+      }
+      return;
+    }
+    await player.unload();
+    final error = await r.start(p.notes, online: !Platform.isIOS && (settings?.get<bool>('online') ?? false));
+    if (error != null) {
+      toast(error);
+      return;
+    }
+    await refresh();
+    setState(() {
+      selected = meetings.where((x) => x.folder == r.folder).firstOrNull?.id ?? selected;
+      previewLines.clear();
+      previewNote = 'Starting the live preview…';
+    });
+    final live = await LivePreview.start(p.models, (line) {
+      if (!mounted) return;
+      setState(() {
+        final last = previewLines.isEmpty ? null : previewLines.last;
+        if (last != null && line.name != null && last.name == line.name) {
+          previewLines[previewLines.length - 1] = PreviewLine('${last.text} ${line.text}', line.name); // same person carrying on
+        } else {
+          previewLines.add(line);
+        }
+      });
+    });
+    if (!mounted) return;
+    if (r.busy && live != null) {
+      preview = live;
+      r.onAudio = live.add;
+      setState(() => previewNote = 'Rough live preview. A name appears when a voice clearly matches someone you have named; the transcript sorts out everyone else.');
+    } else {
+      live?.stop();
+      setState(() => previewNote = live == null ? 'No live preview: the speech models are not on this device yet.' : null);
+    }
+  }
+
+  void toast(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+
+  List<Meeting> get shown {
+    final q = query.trim().toLowerCase();
+    if (q.isEmpty) return meetings;
+    return meetings.where((m) {
+      final hay = '${m.title} ${dateWords(m.started)} ${m.names.values.join(' ')} ${m.text}'.toLowerCase();
+      return q.split(RegExp(r'\s+')).every(hay.contains);
+    }).toList();
+  }
+
+  /// The sentence a search found, shown under the meeting (MeetingRow.set_snippet).
+  String? snippet(Meeting m) {
+    final q = query.trim().toLowerCase();
+    if (q.isEmpty) return null;
+    final words = q.split(RegExp(r'\s+'));
+    for (final t in m.turns) {
+      final text = t['text'] as String;
+      for (final sentence in text.split(RegExp(r'(?<=[.?!])\s+'))) {
+        if (words.any(sentence.toLowerCase().contains)) {
+          return sentence.length > 140 ? '${sentence.substring(0, 140)}…' : sentence;
+        }
+      }
+    }
+    return null;
+  }
+
+  Widget recordBar(BuildContext context) {
+    final r = recorder;
+    if (r == null) return const SizedBox(height: 56);
+    final auto = r.auto;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+      child: Column(children: [
+        Row(children: [
+          FilledButton.icon(
+            style: FilledButton.styleFrom(backgroundColor: r.busy ? Colors.grey.shade700 : const Color(0xFFC62828)),
+            icon: Icon(r.busy ? Icons.stop : Icons.fiber_manual_record),
+            label: Text(r.busy ? 'Stop' : 'Record'),
+            onPressed: toggleRecord,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: DropdownButton<String>(
+              isExpanded: true,
+              value: r.offers(r.chosen) ? r.chosen! : '',
+              items: [
+                DropdownMenuItem(value: '', child: Text('Auto (${auto?.label ?? 'no microphone'})', overflow: TextOverflow.ellipsis)),
+                for (final m in r.listedMics) DropdownMenuItem(value: m.id, child: Text(m.label, overflow: TextOverflow.ellipsis)),
+              for (final hs in r.headsetChoices)
+                DropdownMenuItem(
+                    value: hs.id,
+                    child: Tooltip(
+                        message: "Turns on the headset's microphone while it records. The headphones sound like a phone call until it stops.",
+                        child: Text(hs.label, overflow: TextOverflow.ellipsis))),
+              ],
+              onChanged: (v) {
+                r.choose(v == null || v.isEmpty ? null : v);
+                settings?.set('mic', v == null || v.isEmpty ? null : v);
+              },
+            ),
+          ),
+          IconButton(
+            tooltip: 'Test the microphone: 5 seconds, then it plays back',
+            icon: const Icon(Icons.graphic_eq),
+            onPressed: r.busy ? null : () => showDialog(context: context, builder: (_) => MicTestDialog(recorder: r, player: player)),
+          ),
+          menu(context),
+        ]),
+        Row(children: [
+          if (!Platform.isIOS)
+            Tooltip(
+              message: 'Tick for Teams, Zoom or Meet so the other side is recorded too. Headphones avoid an echo.',
+              child: FilterChip(
+                label: const Text('Online call'),
+                selected: settings?.get<bool>('online') ?? false,
+                onSelected: r.busy ? null : (v) => setState(() => settings?.set('online', v ? true : null)),
+              ),
+            ),
+          const Spacer(),
+          Tooltip(
+            message: 'People: leave on Auto. If a meeting shows the wrong number of speakers, set the real number and redo the speakers.',
+            child: DropdownButton<int>(
+              value: settings?.get<int>('people') ?? 0,
+              items: [
+                const DropdownMenuItem(value: 0, child: Text('Auto')),
+                for (var n = 1; n <= 15; n++) DropdownMenuItem(value: n, child: Text('$n ${n == 1 ? 'person' : 'people'}')),
+              ],
+              onChanged: (v) => setState(() => settings?.set('people', v == 0 ? null : v)),
+            ),
+          ),
+        ]),
+      ]),
+    );
+  }
+
+  Widget list(BuildContext context, {required bool wide}) {
+    final items = shown;
+    final rows = <Widget>[];
+    String? last;
+    for (final m in items) {
+      final g = groupOf(m.started);
+      if (g != last) {
+        rows.add(Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+          child: Text(g, style: Theme.of(context).textTheme.labelLarge?.copyWith(color: Theme.of(context).colorScheme.primary)),
+        ));
+        last = g;
+      }
+      rows.add(MeetingRow(
+        meeting: m,
+        selected: wide && m.id == selected,
+        job: jobs[m.id],
+        recording: recorder?.folder == m.folder,
+        snippet: snippet(m),
+        onTap: () {
+          setState(() => selected = m.id);
+          if (!wide) {
+            Navigator.of(context).push(MaterialPageRoute(builder: (_) => Scaffold(appBar: AppBar(), body: detail(m))));
+          }
+        },
+      ));
+    }
+    return Column(children: [
+      recordBar(context),
+      if (allJob != null)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(allFraction == null ? '$allJob…' : '$allJob… ${(allFraction! * 100).round()}%', style: Theme.of(context).textTheme.bodySmall),
+            const SizedBox(height: 4),
+            LinearProgressIndicator(value: allFraction),
+          ]),
+        ),
+      Padding(
+        padding: const EdgeInsets.all(12),
+        child: TextField(
+          focusNode: search,
+          decoration: const InputDecoration(
+              prefixIcon: Icon(Icons.search), hintText: 'Search titles, dates, names and words', border: OutlineInputBorder(), isDense: true),
+          onChanged: (v) => setState(() => query = v),
+        ),
+      ),
+      Expanded(
+        child: items.isEmpty
+            ? Center(child: Text(meetings.isEmpty ? 'No meetings yet. Press Record.' : 'Nothing matches "$query".'))
+            : ListView(children: rows),
+      ),
+    ]);
+  }
+
+  Widget detail(Meeting m) {
+    final r = recorder;
+    if (r != null && r.folder == m.folder) {
+      return RecordingPanel(recorder: r, onStop: toggleRecord, lines: previewLines, note: previewNote);
+    }
+    return MeetingView(
+      key: ValueKey(m.id),
+      meeting: m,
+      player: player,
+      job: jobs[m.id],
+      error: errors[m.id],
+      missingModels: paths == null ? const [] : missingModels(paths!.models),
+      modelsFolder: paths?.models ?? '',
+      onTranscribe: () => transcribeMeeting(m),
+      onRespeak: () => respeakMeeting(m),
+      onAddSecond: () => addSecondRecording(m),
+      onLearn: () => learn(m),
+      onChanged: refresh,
+      onDeleted: () {
+        setState(() => selected = null);
+        refresh();
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyR, control: true): toggleRecord,
+        const SingleActivator(LogicalKeyboardKey.keyR, meta: true): toggleRecord,
+        const SingleActivator(LogicalKeyboardKey.keyF, control: true): () => search.requestFocus(),
+        const SingleActivator(LogicalKeyboardKey.keyF, meta: true): () => search.requestFocus(),
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          body: SafeArea(
+            child: LayoutBuilder(builder: (context, size) {
+              final wide = size.maxWidth >= 720;
+              if (!wide) return list(context, wide: false);
+              final m = current;
+              return Row(children: [
+                SizedBox(width: 360, child: list(context, wide: true)),
+                const VerticalDivider(width: 1),
+                Expanded(
+                  child: m == null
+                      ? Center(child: Text('Choose a meeting, or press Record (Ctrl+R).', style: Theme.of(context).textTheme.titleMedium))
+                      : detail(m),
+                ),
+              ]);
+            }),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class MeetingRow extends StatelessWidget {
+  const MeetingRow(
+      {super.key, required this.meeting, required this.selected, required this.onTap, this.job, this.recording = false, this.snippet});
+  final Meeting meeting;
+  final bool selected, recording;
+  final Progress? job;
+  final String? snippet;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final m = meeting, scheme = Theme.of(context).colorScheme;
+    final (label, color) = recording
+        ? ('Recording…', const Color(0xFFC62828))
+        : job != null
+            ? ('Transcribing ${(job!.fraction * 100).round()}%', scheme.tertiary)
+            : m.working != null
+                ? (m.working == 'speakers' ? 'Relabelling…' : 'Transcribing…', scheme.tertiary)
+            : m.ready
+                ? ('Ready', scheme.primary)
+                : ('Unfinished', scheme.error);
+    final meta = [whenText(m.started), clock(m.seconds), m.peopleText];
+    return ListTile(
+      selected: selected,
+      onTap: onTap,
+      title: Text(m.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text(
+          [meta.where((s) => s.isNotEmpty).join(' · '), ?snippet].join('\n'),
+          maxLines: snippet != null ? 3 : 1,
+          overflow: TextOverflow.ellipsis),
+      trailing: Text(label, style: Theme.of(context).textTheme.labelSmall?.copyWith(color: color)),
+    );
+  }
+}

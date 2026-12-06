@@ -1,0 +1,293 @@
+// Editing a transcript as the desktop app does (app.rename_speaker, move_words, speaker_picker,
+// rename_popup, show_voices): the same changes to transcript.json, then transcript.md is rewritten.
+import 'package:file_picker/file_picker.dart';
+import 'package:material_ui/material_ui.dart';
+import '../engine/library.dart';
+import '../engine/naming.dart';
+import '../engine/voices.dart' as voices;
+import 'meeting_view.dart' show speakerColors;
+
+/// app.rename_speaker: a typed or confirmed name is yours now (no longer a suggestion).
+String? renameSpeaker(String folder, int spk, String name) {
+  try {
+    final data = readTranscript(folder);
+    final names = (data['names'] as Map?)?.cast<String, dynamic>() ?? <String, dynamic>{};
+    if (name.isNotEmpty) {
+      names['$spk'] = name;
+    } else {
+      names.remove('$spk');
+    }
+    data['names'] = names;
+    ((data['guessed'] ??= <String, dynamic>{}) as Map).remove('$spk');
+    ((data['introduced'] ??= <String, dynamic>{}) as Map).remove('$spk');
+    writeTranscript(folder, data);
+    render(folder);
+    return null;
+  } catch (e) {
+    return 'Could not save the name: $e';
+  }
+}
+
+/// app.move_words: give words first..last to a speaker already in the meeting, or to a new name.
+String? moveWords(String folder, int first, int last, {int? spk, String? name}) {
+  try {
+    final data = readTranscript(folder);
+    reassign(data, first, last, spk: spk, name: name);
+    writeTranscript(folder, data);
+    render(folder);
+    return null;
+  } catch (e) {
+    return 'Could not change the speaker: $e';
+  }
+}
+
+/// Names the library knows and colleagues' names (app.name_completer): the same spelling every
+/// time keeps one person one person.
+List<String> knownNames() {
+  final all = <String>{};
+  try {
+    all.addAll(voices.names());
+  } catch (_) {}
+  try {
+    all.addAll(voices.staffNames());
+  } catch (_) {}
+  return all.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+}
+
+class NameField extends StatelessWidget {
+  const NameField({super.key, required this.controller, required this.hint, required this.onSubmit, this.focus});
+  final TextEditingController controller;
+  final String hint;
+  final VoidCallback onSubmit;
+  final FocusNode? focus;
+
+  @override
+  Widget build(BuildContext context) {
+    final names = knownNames();
+    return RawAutocomplete<String>(
+      textEditingController: controller,
+      focusNode: focus ?? FocusNode(),
+      optionsBuilder: (v) {
+        final q = v.text.trim().toLowerCase();
+        if (q.isEmpty) return const [];
+        return names.where((n) => n.toLowerCase().contains(q)).take(8);
+      },
+      fieldViewBuilder: (context, c, f, submit) => TextField(
+        controller: c,
+        focusNode: f,
+        autofocus: true,
+        decoration: InputDecoration(hintText: hint, isDense: true, border: const OutlineInputBorder()),
+        onSubmitted: (_) => onSubmit(),
+      ),
+      optionsViewBuilder: (context, select, options) => Align(
+        alignment: Alignment.topLeft,
+        child: Material(
+          elevation: 4,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 280, maxHeight: 240),
+            child: ListView(shrinkWrap: true, children: [
+              for (final o in options) ListTile(dense: true, title: Text(o), onTap: () => select(o)),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A speaker's longest passages, longest first: (passage index, start, seconds, opening words).
+List<(int, double, double, String)> longestPassages(Meeting m, int spk, {int count = 3}) {
+  final out = <(int, double, double, String)>[];
+  for (var i = 0; i < m.turns.length; i++) {
+    final t = m.turns[i];
+    if ((t['spk'] as num).toInt() != spk) continue;
+    final start = (t['start'] as num).toDouble(), end = (t['end'] as num).toDouble();
+    final words = (t['text'] as String).split(' ');
+    out.add((i, start, end - start, words.take(14).join(' ') + (words.length > 14 ? '…' : '')));
+  }
+  out.sort((a, b) => b.$3.compareTo(a.$3));
+  return out.take(count).toList();
+}
+
+/// app.rename_popup: rename a speaker, or Confirm the library's suggestion. [play] plays one of
+/// the speaker's longest passages (and shows it in the transcript), the easiest way to tell who it is.
+Future<String?> askSpeakerName(BuildContext context, Meeting m, int spk, {void Function(int passage, double start)? play}) {
+  final current = m.names['$spk'] ?? '';
+  final guessed = m.guessed.containsKey('$spk');
+  final c = TextEditingController(text: current);
+  return showDialog<String>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(builder: (ctx, set) {
+      final confirming = guessed && c.text.trim() == current;
+      void done() => Navigator.pop(ctx, c.text.trim());
+      c.addListener(() => set(() {}));
+      return AlertDialog(
+        title: Text(guessed ? 'Is this $current?' : 'Who is ${m.nameOf(spk)}?'),
+        content: SizedBox(
+          width: 340,
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            NameField(controller: c, hint: 'Speaker ${m.speakerOrder.indexOf(spk) + 1}', onSubmit: done),
+            if (play != null) ...[
+              const SizedBox(height: 12),
+              Text('Their longest passages: listen to tell who it is.', style: Theme.of(ctx).textTheme.labelMedium),
+              for (final (i, start, secs, words) in longestPassages(m, spk))
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: IconButton(icon: const Icon(Icons.play_circle_outline), tooltip: 'Play from ${clock(start)}', onPressed: () => play(i, start)),
+                  title: Text('${secs.round()} s at ${clock(start)}'),
+                  subtitle: Text(words, maxLines: 2, overflow: TextOverflow.ellipsis),
+                  onTap: () => play(i, start),
+                ),
+            ],
+            const SizedBox(height: 8),
+            Text(
+              guessed
+                  ? 'Suggested by the voice library (match ${m.guessed['$spk']!.toStringAsFixed(2)}). Confirm teaches it this voice; type another name if it is wrong.'
+                  : 'The voice library learns the voice under this name for later meetings. Give two chips the same name if one person was split in two.',
+              style: Theme.of(ctx).textTheme.bodySmall,
+            ),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(onPressed: done, child: Text(confirming ? 'Confirm' : 'Rename')),
+        ],
+      );
+    }),
+  );
+}
+
+/// app.speaker_picker: who said these words? Same as before / after first, then everyone else,
+/// then a new name. Returns (speaker) or (name), or null when cancelled.
+Future<(int?, String?)?> pickSpeaker(BuildContext context, Meeting m, List words, int first, int last, String what) {
+  final order = m.speakerOrder;
+  final now = {for (var i = first; i <= last; i++) (words[i]['spk'] as num).toInt()};
+  final near = <(int, String)>[];
+  for (final (where, j) in [('Same as before', first - 1), ('Same as after', last + 1)]) {
+    if (j >= 0 && j < words.length) {
+      final s = (words[j]['spk'] as num).toInt();
+      if (!(now.length == 1 && now.contains(s)) && !near.any((n) => n.$1 == s)) near.add((s, where));
+    }
+  }
+  final c = TextEditingController();
+  Widget dot(int s) =>
+      CircleAvatar(radius: 6, backgroundColor: speakerColors[order.indexOf(s).clamp(0, 99) % speakerColors.length]);
+  return showDialog<(int?, String?)>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text('Who said $what?'),
+      content: SizedBox(
+        width: 360,
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          for (final (s, where) in near)
+            ListTile(dense: true, leading: dot(s), title: Text('$where: ${m.nameOf(s)}'), onTap: () => Navigator.pop(ctx, (s, null))),
+          if (near.isNotEmpty) const Divider(),
+          for (final s in order)
+            if (!(now.length == 1 && now.contains(s)) && !near.any((n) => n.$1 == s))
+              ListTile(dense: true, leading: dot(s), title: Text(m.nameOf(s)), onTap: () => Navigator.pop(ctx, (s, null))),
+          const SizedBox(height: 8),
+          NameField(
+            controller: c,
+            hint: 'Someone else…',
+            onSubmit: () {
+              if (c.text.trim().isNotEmpty) Navigator.pop(ctx, (null, c.text.trim()));
+            },
+          ),
+        ]),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+        FilledButton(
+          onPressed: () {
+            if (c.text.trim().isNotEmpty) Navigator.pop(ctx, (null, c.text.trim()));
+          },
+          child: const Text('Move'),
+        ),
+      ],
+    ),
+  );
+}
+
+/// app.show_voices: everyone the library knows, how much taught it, Forget, Use another folder.
+class VoicesDialog extends StatefulWidget {
+  const VoicesDialog({super.key});
+  @override
+  State<VoicesDialog> createState() => _VoicesDialogState();
+}
+
+class _VoicesDialogState extends State<VoicesDialog> {
+  String? message;
+
+  @override
+  Widget build(BuildContext context) {
+    final folks = voices.people().values.toList()..sort((a, b) => b.seconds.compareTo(a.seconds));
+    final where = voices.libraryDir();
+    return AlertDialog(
+      title: const Text('Voices'),
+      content: SizedBox(
+        width: 460,
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(
+            folks.isEmpty
+                ? 'No voices yet. Name a speaker in a meeting and the app learns that voice.'
+                : 'Names you typed or confirmed, learned as voice prints (never audio).',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 8),
+          Flexible(
+            child: ListView(shrinkWrap: true, children: [
+              for (final p in folks)
+                ListTile(
+                  dense: true,
+                  title: Text(p.name),
+                  subtitle: Text('${p.samples.length} meeting${p.samples.length == 1 ? '' : 's'}, ${clock(p.seconds.toDouble())} of speech'),
+                  trailing: TextButton(
+                    child: const Text('Forget'),
+                    onPressed: () async {
+                      final yes = await showDialog<bool>(
+                        context: context,
+                        builder: (c) => AlertDialog(
+                          title: Text('Forget ${p.name}?'),
+                          content: const Text('Their voice prints are deleted. Names already in meetings stay.'),
+                          actions: [
+                            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+                            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Forget')),
+                          ],
+                        ),
+                      );
+                      if (yes == true) setState(() => voices.forget(p.name));
+                    },
+                  ),
+                ),
+            ]),
+          ),
+          const Divider(),
+          SelectableText('Folder: $where', style: Theme.of(context).textTheme.bodySmall),
+          const SizedBox(height: 4),
+          Text('Put it in OneDrive or a synced folder and point the app on your other devices at the same folder: '
+              'each device writes its own files, so syncing never conflicts. Keep it private: these are colleagues\' voices.',
+              style: Theme.of(context).textTheme.bodySmall),
+          if (message != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(message!)),
+        ]),
+      ),
+      actions: [
+        TextButton(
+          child: const Text('Use another folder…'),
+          onPressed: () async {
+            final uri = await FilePicker.pickDirectory(dialogTitle: 'Folder for the voice library');
+            if (uri == null) return;
+            final dir = uri.isScheme('file') ? uri.toFilePath() : uri.path;
+            try {
+              final now = voices.setLibraryDir(dir);
+              setState(() => message = 'The voice library is now in $now.');
+            } catch (e) {
+              setState(() => message = 'Could not move it: $e');
+            }
+          },
+        ),
+        FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Done')),
+      ],
+    );
+  }
+}

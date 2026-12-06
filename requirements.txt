@@ -1,0 +1,9 @@
+# Meeting Recorder: Linux (Ubuntu, Fedora), Windows, macOS. Python 3.12 to 3.14.
+PySide6>=6.6            # window, audio playback
+soundcard>=0.4.3        # recording (PulseAudio/PipeWire, WASAPI, Core Audio)
+sherpa-onnx>=1.12       # speech recognition, voice prints, voice activity
+numpy>=1.26
+scipy>=1.11
+soundfile>=0.12         # FLAC
+av>=12                  # decoding phone recordings (m4a, mp3, ...)
+# optional: faster-whisper  (only for `engine.py --improve`)

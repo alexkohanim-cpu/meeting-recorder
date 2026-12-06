@@ -1,0 +1,115 @@
+// Playback for every platform (SoLoud: its own audio engine, nothing to install).
+import 'dart:async';
+import 'dart:typed_data';
+import 'package:flutter_soloud/flutter_soloud.dart';
+import 'package:material_ui/material_ui.dart' show ChangeNotifier;
+
+class Player extends ChangeNotifier {
+  AudioSource? _src;
+  SoundHandle? _h;
+  String? path;
+  double length = 0;
+  double position = 0;
+  bool playing = false;
+  String? error;
+  Timer? _timer;
+
+  Future<bool> _init() async {
+    final s = SoLoud.instance;
+    if (s.isInitialized) return true;
+    try {
+      await s.init();
+      return true;
+    } catch (e) {
+      error = 'Sound output is not available: $e';
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<void> load(String? file) async {
+    if (file == path) return;
+    await unload();
+    path = file;
+    if (file == null || !await _init()) return;
+    try {
+      _src = await SoLoud.instance.loadFile(file, mode: LoadMode.disk);
+      length = SoLoud.instance.getLength(_src!).inMilliseconds / 1000;
+      error = null;
+    } catch (e) {
+      error = 'Could not open the recording: $e';
+    }
+    notifyListeners();
+  }
+
+  Future<void> unload() async {
+    _timer?.cancel();
+    final s = SoLoud.instance;
+    if (_h != null && s.isInitialized) await s.stop(_h!);
+    if (_src != null && s.isInitialized) await s.disposeSource(_src!);
+    _h = null;
+    _src = null;
+    path = null;
+    playing = false;
+    position = 0;
+    length = 0;
+  }
+
+  bool get _alive => _h != null && SoLoud.instance.getIsValidVoiceHandle(_h!);
+
+  Future<void> playFrom(double seconds) async {
+    if (_src == null) return;
+    final s = SoLoud.instance;
+    if (!_alive) _h = s.play(_src!, paused: true);
+    s.seek(_h!, Duration(milliseconds: (seconds * 1000).round()));
+    s.setPause(_h!, false);
+    playing = true;
+    position = seconds;
+    _follow();
+    notifyListeners();
+  }
+
+  Future<void> toggle() async {
+    if (_src == null) return;
+    if (playing && _alive) {
+      SoLoud.instance.setPause(_h!, true);
+      playing = false;
+      _timer?.cancel();
+      notifyListeners();
+    } else {
+      await playFrom(position >= length - 0.2 ? 0 : position);
+    }
+  }
+
+  void seek(double seconds) {
+    position = seconds;
+    if (_alive) SoLoud.instance.seek(_h!, Duration(milliseconds: (seconds * 1000).round()));
+    notifyListeners();
+  }
+
+  void _follow() {
+    _timer?.cancel();
+    _timer = Timer.periodic(const Duration(milliseconds: 100), (_) {
+      if (!_alive) {
+        playing = false;
+        _timer?.cancel();
+      } else {
+        position = SoLoud.instance.getPosition(_h!).inMilliseconds / 1000;
+      }
+      notifyListeners();
+    });
+  }
+
+  /// A test recording, played once from memory.
+  Future<void> playBytes(Uint8List wav) async {
+    if (!await _init()) return;
+    final src = await SoLoud.instance.loadMem('mic-test.wav', wav);
+    SoLoud.instance.play(src);
+  }
+
+  @override
+  void dispose() {
+    unload();
+    super.dispose();
+  }
+}
