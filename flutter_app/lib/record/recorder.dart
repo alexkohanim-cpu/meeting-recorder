@@ -222,6 +222,8 @@ class Recorder extends ChangeNotifier {
     return null;
   }
 
+  DateTime _drawn = DateTime(0);
+
   Future<void> _open(Mic? mic) async {
     final stream = await _rec.startStream(_config(mic));
     activeId = mic?.id;
@@ -240,7 +242,11 @@ class Recorder extends ChangeNotifier {
       if (rms > 0.004) _lastSound = DateTime.now();
       final db = 20 * log(max(rms, 1e-6)) / ln10;
       level = ((db + 60) / 60).clamp(0.0, 1.0);
-      notifyListeners();
+      final now = DateTime.now(); // the meter and timer redraw at most 10 times a second
+      if (now.difference(_drawn).inMilliseconds >= 100) {
+        _drawn = now;
+        notifyListeners();
+      }
     });
   }
 

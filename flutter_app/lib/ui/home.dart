@@ -39,6 +39,17 @@ class _HomePageState extends State<HomePage> {
   Recorder? recorder;
   final player = Player();
   List<Meeting> meetings = [];
+
+  /// Bumped on every change: a meeting opened as its own page (phones, narrow windows) listens to it,
+  /// since a pushed page is not rebuilt by this screen's setState (it froze on Android: the timer,
+  /// the level meter and progress only moved when the page was left).
+  final _changed = ValueNotifier<int>(0);
+
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    _changed.value++;
+  }
   String? selected;
   String query = '';
   final search = FocusNode();
@@ -73,6 +84,7 @@ class _HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
+    _changed.dispose();
     timer?.cancel();
     recorder?.dispose();
     player.dispose();
@@ -509,7 +521,12 @@ class _HomePageState extends State<HomePage> {
         onTap: () {
           setState(() => selected = m.id);
           if (!wide) {
-            Navigator.of(context).push(MaterialPageRoute(builder: (_) => Scaffold(appBar: AppBar(), body: detail(m))));
+            Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => ValueListenableBuilder<int>(
+                      valueListenable: _changed,
+                      builder: (_, _, _) => Scaffold(
+                          appBar: AppBar(), body: detail(meetings.where((x) => x.id == m.id).firstOrNull ?? m)),
+                    )));
           }
         },
       ));
