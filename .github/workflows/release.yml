@@ -1,0 +1,154 @@
+# A release: push a tag vX.Y.Z on main (matching `version:` in flutter_app/pubspec.yaml) and this
+# builds the app for Windows, macOS and Linux, then publishes them on the Releases page with notes
+# made from the merged pull requests. See docs/RELEASING.md. Builds are not code-signed yet:
+# Windows shows SmartScreen ("More info" > "Run anyway") and macOS asks once in System Settings
+# (Privacy & Security > "Open Anyway"); docs/GETTING_STARTED.md walks people through it.
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to build again (vX.Y.Z)"
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  FLUTTER_VERSION: "3.50.2"
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - id: v
+        name: The tag matches pubspec.yaml
+        run: |
+          version=$(sed -n 's/^version: *\([0-9.]*\).*/\1/p' flutter_app/pubspec.yaml)
+          echo "pubspec $version, tag $TAG"
+          [ "v$version" = "$TAG" ] || { echo "::error::Tag $TAG does not match version $version in flutter_app/pubspec.yaml"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - run: python3 tools/privacy_check.py
+        env:
+          CI: "1"
+
+  windows:
+    needs: check
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: flutter_app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter test test/
+      - run: flutter build windows --release
+      - name: Include the Visual C++ runtime, so it runs on a fresh Windows
+        shell: pwsh
+        run: |
+          foreach ($dll in "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll") {
+            Copy-Item "$env:WINDIR\System32\$dll" build\windows\x64\runner\Release\
+          }
+      - name: Zip
+        shell: pwsh
+        run: |
+          Rename-Item build\windows\x64\runner\Release "Meeting Recorder"
+          Compress-Archive -Path "build\windows\x64\runner\Meeting Recorder" -DestinationPath "..\MeetingRecorder-${{ needs.check.outputs.version }}-windows.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: MeetingRecorder-*-windows.zip
+
+  macos:
+    needs: check
+    runs-on: macos-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: flutter_app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter test test/
+      - run: flutter build macos --release
+      - name: Zip (ditto keeps the app bundle intact)
+        run: ditto -c -k --keepParent "build/macos/Build/Products/Release/Meeting Recorder.app" "../MeetingRecorder-${{ needs.check.outputs.version }}-macos.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: MeetingRecorder-*-macos.zip
+
+  linux:
+    needs: check
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: flutter_app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libasound2-dev libpulse-dev
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter test test/
+      - run: flutter build linux --release
+      - name: Pack
+        run: |
+          mv build/linux/x64/release/bundle meeting-recorder
+          cp linux/install-bundle.sh meeting-recorder/install.sh
+          tar -czf "../MeetingRecorder-${{ needs.check.outputs.version }}-linux-x64.tar.gz" meeting-recorder
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: MeetingRecorder-*-linux-x64.tar.gz
+
+  publish:
+    needs: [check, windows, macos, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l dist
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "Meeting Recorder ${TAG#v}" --generate-notes \
+              --notes "Downloads: Windows (.zip), Mac (.zip), Linux (.tar.gz). First time? See docs/GETTING_STARTED.md. The speech models (about 1.1 GB) download inside the app on first use."
+          fi

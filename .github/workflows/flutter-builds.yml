@@ -1,22 +1,45 @@
-# The Flutter app on the systems this laptop cannot be: Windows (Media Foundation decoding),
-# Fedora (its own libraries, ffmpeg-free) and, when started by hand, macOS + the iPad build
-# (AVFoundation decoding; macOS minutes cost ten times as much on a private repo). Each job builds the app, runs the unit tests and imports
-# recordings inside the real app, then keeps the build for a day-to-day try (Actions > the run >
-# Artifacts). The speech models are not downloaded here: transcription is checked on the laptop.
+# Every push and pull request: the privacy check and the Python tests (checks), then the Flutter app
+# built and tested on Windows (Media Foundation decoding), Fedora (its own libraries, ffmpeg-free)
+# and macOS + the iPad build (AVFoundation decoding). Each build job runs the unit tests and imports
+# recordings inside the real app, then keeps the build for two weeks (Actions > the run > Artifacts).
+# The speech models are not downloaded here: transcription is checked on a developer's computer.
+# Releases (downloads on the Releases page) are .github/workflows/release.yml.
 name: Flutter builds
 
 on:
   workflow_dispatch:
   push:
-    paths:
-      - "flutter_app/**"
-      - ".github/workflows/flutter-builds.yml"
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   FLUTTER_VERSION: "3.50.2"
 
 jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Privacy check (no recordings, voices, names or addresses)
+        env:
+          CI: "1"
+        run: python3 tools/privacy_check.py
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Python tests that need no speech models
+        run: |
+          pip install numpy scipy soundfile sherpa-onnx pytest
+          python -m pytest -q tests/test_names_list.py
+          python tests/test_exact_engine.py
+
   windows:
+    needs: checks
     runs-on: windows-latest
     timeout-minutes: 45
     defaults:
@@ -43,6 +66,7 @@ jobs:
           retention-days: 14
 
   fedora:
+    needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 45
     container: fedora:latest
@@ -87,7 +111,7 @@ jobs:
           retention-days: 14
 
   macos:
-    if: github.event_name == 'workflow_dispatch'
+    needs: checks
     runs-on: macos-latest
     timeout-minutes: 45
     defaults:
@@ -101,6 +125,7 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
+      - run: flutter test test/
       - run: flutter build macos --release
       - name: Import recordings with AVFoundation, inside the app
         env:

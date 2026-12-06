@@ -36,12 +36,15 @@ final class TranscriberTests: XCTestCase {
     }
 }
 
-/// Runs the real models when the Mac has them (~/Developer/MeetingRecorder-models with a
-/// bench77 recording); skipped elsewhere.
+/// Runs the real models when the Mac has them (MEETING_TEST_MODELS, default
+/// ~/Developer/MeetingRecorder-models, holding the models and a recording folder named by
+/// MEETING_TEST_RECORDING, default bench/recording); skipped elsewhere.
 final class RealModelTests: XCTestCase {
     func testRealRecordingTranscribes() throws {
-        let base = URL(fileURLWithPath: "/Users/alexkohanim/Developer/MeetingRecorder-models")
-        let source = base.appendingPathComponent("bench77/2026-12-05_203004")
+        let env = ProcessInfo.processInfo.environment
+        let base = URL(fileURLWithPath: env["MEETING_TEST_MODELS"]
+            ?? NSString(string: "~/Developer/MeetingRecorder-models").expandingTildeInPath)
+        let source = base.appendingPathComponent(env["MEETING_TEST_RECORDING"] ?? "bench/recording")
         guard FileManager.default.fileExists(atPath: source.appendingPathComponent("audio.wav").path) else {
             throw XCTSkip("no models or recording on this Mac")
         }

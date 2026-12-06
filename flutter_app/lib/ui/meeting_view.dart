@@ -339,7 +339,7 @@ class _MeetingViewState extends State<MeetingView> {
       if (audio == null)
         const Text("This meeting has no recording this app can read yet. Finish it in the desktop app.")
       else if (widget.missingModels.isNotEmpty)
-        Text('The speech model is not on this device yet. Expected in ${widget.modelsFolder}.')
+        Text('The speech models are not on this device yet: press Download models at the top of the list.')
       else
         FilledButton.icon(
             icon: const Icon(Icons.subtitles),

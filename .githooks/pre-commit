@@ -1,0 +1,4 @@
+#!/bin/sh
+# Turned on by tools/install-hooks.sh. Blocks a commit that would publish people's names,
+# recordings, voice prints or addresses (tools/privacy_check.py --staged).
+exec python3 "$(git rev-parse --show-toplevel)/tools/privacy_check.py" --staged

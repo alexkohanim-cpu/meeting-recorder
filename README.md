@@ -13,6 +13,11 @@ There are two versions of the same app:
   and the iPad, without Python. It matches the Python app's transcripts word for word on Linux;
   `flutter_app/PARITY.md` tracks what is ported and what is checked.
 
+**Download and install:** the [Releases page](https://github.com/alexkohanim-cpu/meeting-recorder/releases)
+and [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md). **Contribute:** [CONTRIBUTING.md](CONTRIBUTING.md)
+(AI agents: [AGENTS.md](AGENTS.md)); how it works: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md);
+builds and releases: [docs/RELEASING.md](docs/RELEASING.md).
+
 MIT licensed (see `LICENSE`). The speech models are downloaded separately and have their own
 licenses; see *Install notes*.
 
