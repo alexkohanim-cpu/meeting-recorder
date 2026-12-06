@@ -334,7 +334,7 @@ class _HomePageState extends State<HomePage> {
           const PopupMenuItem(value: 'tidy', child: Text('Tidy short bits in all meetings')),
           const PopupMenuItem(value: 'voices', child: Text('Voices…')),
           const PopupMenuItem(value: 'names', child: Text('Names list…')),
-          if (!Platform.isIOS) const PopupMenuItem(value: 'notes', child: Text('Open notes folder')),
+          if (!onMobile) const PopupMenuItem(value: 'notes', child: Text('Open notes folder')),
         ],
       );
 
@@ -355,7 +355,7 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     await player.unload();
-    final error = await r.start(p.notes, online: !Platform.isIOS && (settings?.get<bool>('online') ?? false));
+    final error = await r.start(p.notes, online: !onMobile && (settings?.get<bool>('online') ?? false));
     if (error != null) {
       toast(error);
       return;
@@ -458,7 +458,7 @@ class _HomePageState extends State<HomePage> {
           menu(context),
         ]),
         Row(children: [
-          if (!Platform.isIOS)
+          if (!onMobile)
             Tooltip(
               message: 'Tick for Teams, Zoom or Meet so the other side is recorded too. Headphones avoid an echo.',
               child: FilterChip(

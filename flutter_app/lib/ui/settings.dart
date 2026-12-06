@@ -13,7 +13,7 @@ class Settings {
     final env = Platform.environment;
     final home = env['HOME'] ?? env['USERPROFILE'] ?? '.';
     String dir;
-    if (Platform.isIOS || Platform.isMacOS) {
+    if (Platform.isIOS || Platform.isMacOS || Platform.isAndroid) {
       dir = (await getApplicationSupportDirectory()).path;
     } else if (Platform.isWindows) {
       dir = p.join(env['APPDATA'] ?? p.join(home, 'AppData', 'Roaming'), 'MeetingRecorder');

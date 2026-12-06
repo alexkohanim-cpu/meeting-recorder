@@ -39,7 +39,7 @@ words from whichever device heard it louder, and groups speakers with both devic
 | `flutter_app/lib/engine/` | The engine in Dart, no Flutter widgets: audio, pipeline, speakers, voices, naming, tidy, combine, import, model download, numerics (numpy's arithmetic spelled out) |
 | `flutter_app/lib/record/` | Recording, microphones, Bluetooth headsets (Linux), the computer's sound (Linux), playback |
 | `flutter_app/lib/ui/` | Screens and dialogs; `home.dart` is the main window |
-| `flutter_app/<platform>/runner` | Native code per platform (decoders through `meeting_recorder/decode`, the iPad's background task) |
+| `flutter_app/<platform>/runner`, `flutter_app/android/app/src/main/kotlin` | Native code per platform (decoders through `meeting_recorder/decode`, the iPad's background task) |
 | `flutter_app/test/` | Unit tests; `fixtures/` hold golden files written by the Python side |
 | `flutter_app/integration_test/` | Tests inside the running app (importing, recording, online call) |
 | `flutter_app/tool/` | Checks against real meetings with the models (run on copies) |
@@ -77,6 +77,7 @@ engine can be measured as a change, not lost in noise.
 | Windows | yes | not yet (needs WASAPI loopback) | Media Foundation | Windows switches by itself | CI builds and tests |
 | macOS | yes | not yet (needs ScreenCaptureKit; BlackHole works as a mic) | AVFoundation | macOS switches by itself | CI builds and tests |
 | iPad | yes (background transcription checked) | no | AVFoundation | the system's | builds; installed by hand so far |
+| Android | yes; a foreground service keeps it going with the screen off | no | MediaCodec + a windowed-sinc resampler (`AudioDecode.kt`) | the system's | CI builds the APK and imports on an emulator; not yet tried on a phone |
 
 ## Known dead ends
 

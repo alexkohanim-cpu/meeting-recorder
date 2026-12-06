@@ -1,5 +1,5 @@
 # A release: push a tag vX.Y.Z on main (matching `version:` in flutter_app/pubspec.yaml) and this
-# builds the app for Windows, macOS and Linux, then publishes them on the Releases page with notes
+# builds the app for Windows, macOS, Linux and Android (when the signing key secrets are set), then publishes them on the Releases page with notes
 # made from the merged pull requests. See docs/RELEASING.md. Builds are not code-signed yet:
 # Windows shows SmartScreen ("More info" > "Run anyway") and macOS asks once in System Settings
 # (Privacy & Security > "Open Anyway"); docs/GETTING_STARTED.md walks people through it.
@@ -132,8 +132,55 @@ jobs:
           name: linux
           path: MeetingRecorder-*-linux-x64.tar.gz
 
+  android:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: flutter_app
+    env:
+      HAS_KEY: ${{ secrets.ANDROID_KEYSTORE_B64 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - name: No signing key, no APK
+        if: env.HAS_KEY != 'true'
+        run: echo "::warning::ANDROID_KEYSTORE_* secrets are not set, so this release has no Android APK (docs/RELEASING.md)."
+      - uses: actions/setup-java@v4
+        if: env.HAS_KEY == 'true'
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        if: env.HAS_KEY == 'true'
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Build the signed APK
+        if: env.HAS_KEY == 'true'
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          echo "${{ secrets.ANDROID_KEYSTORE_B64 }}" | base64 -d > "$RUNNER_TEMP/release.p12"
+          export ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/release.p12"
+          flutter pub get
+          flutter test test/
+          flutter build apk --release --target-platform android-arm64
+          rm "$RUNNER_TEMP/release.p12"
+          mv build/app/outputs/flutter-apk/app-release.apk "../MeetingRecorder-${{ needs.check.outputs.version }}-android.apk"
+      - uses: actions/upload-artifact@v4
+        if: env.HAS_KEY == 'true'
+        with:
+          name: android
+          path: MeetingRecorder-*-android.apk
+
   publish:
-    needs: [check, windows, macos, linux]
+    needs: [check, windows, macos, linux, android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -150,5 +197,5 @@ jobs:
             gh release upload "$TAG" dist/* --clobber
           else
             gh release create "$TAG" dist/* --title "Meeting Recorder ${TAG#v}" --generate-notes \
-              --notes "Downloads: Windows (.zip), Mac (.zip), Linux (.tar.gz). First time? See docs/GETTING_STARTED.md. The speech models (about 1.1 GB) download inside the app on first use."
+              --notes "Downloads: Windows (.zip), Mac (.zip), Linux (.tar.gz), Android (.apk). First time? See docs/GETTING_STARTED.md. The speech models (about 1.1 GB) download inside the app on first use."
           fi

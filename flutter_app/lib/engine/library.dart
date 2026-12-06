@@ -252,11 +252,11 @@ String? workingOn(String folder, {Duration maxAge = const Duration(hours: 6)}) {
 
 int get pidNow => pid;
 
-/// Is process [p] on this computer still running? On the iPad only one copy of the app can run, so
+/// Is process [p] on this computer still running? On the iPad and Android only one copy of the app can run, so
 /// a marker from another process is always left over from an earlier run.
 bool _alive(int p) {
   try {
-    if (Platform.isIOS) return false;
+    if (Platform.isIOS || Platform.isAndroid) return false;
     if (Platform.isLinux) return Directory('/proc/$p').existsSync();
     if (Platform.isWindows) {
       final r = Process.runSync('tasklist', ['/FI', 'PID eq $p', '/NH']);

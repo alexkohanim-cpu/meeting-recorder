@@ -73,7 +73,9 @@ Status: ✅ done and checked · 🔎 built, not yet checked on a device · 🔨 
 | macOS | `flutter build macos`; the workflow's macOS job (run by hand) | ✅ builds |
 | iPad | `flutter build ios` on a Mac with your team in ios/Flutter/Signing.xcconfig | ✅ installed and used |
 | Windows | .github/workflows/flutter-builds.yml (windows-latest: build, tests, Media Foundation import in the app, the build as an artifact) | 🔨 |
-| Installers (deb, rpm, dmg, Windows installer) and model download on first run | | ⬜ |
+| Android | `flutter build apk`; CI builds it and imports on an emulator; release APK signed with the project key | 🔨 not yet tried on a phone |
+| Installers (deb, rpm, dmg, Windows installer) | | ⬜ zips and an APK on the Releases page instead |
+| Model download on first run | lib/engine/model_download.dart (setup_models.py) | ✅ checked byte for byte against setup_models.py's files |
 
 Bit-for-bit matching with the Python app holds on Linux, where Dart and numpy share the system math
 library. Windows' (and likely macOS') `exp()` can round the last of 16 digits differently, so speaker

@@ -13,7 +13,9 @@ reaches people. If you work with an AI agent, point it at `AGENTS.md` first.
    - macOS: Xcode (and CocoaPods for the iPad build).
    - Linux: `clang cmake ninja-build pkg-config libgtk-3-dev libasound2-dev libpulse-dev`, and
      `ffmpeg` to open .m4a/.mp3 files.
-4. `cd flutter_app && flutter pub get && flutter run -d <windows|macos|linux>`. The first run offers
+   - Android: Android Studio (or the SDK command-line tools) and Java 17; a phone with USB
+     debugging, or an emulator. CI builds the APK and runs the import test on an emulator.
+4. `cd flutter_app && flutter pub get && flutter run -d <windows|macos|linux|your phone>`. The first run offers
    **Download models** (about 1.1 GB, once).
 5. Optional, for engine work: Python 3.12+ with `pip install -r requirements.txt`, then
    `python setup_models.py` (or point `MEETING_MODELS` at the folder the app downloaded).

@@ -1,6 +1,11 @@
 import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import '../engine/voices.dart' show Places;
+
+/// A phone or tablet: the system gives the app its own folders, there is no Trash to restore from and
+/// no computer sound to record.
+bool get onMobile => Platform.isIOS || Platform.isAndroid;
 
 /// Where meetings and models live: the desktop app's folders (portable.py), or the iPad app's own.
 class Paths {
@@ -12,6 +17,14 @@ class Paths {
       final docs = (await getApplicationDocumentsDirectory()).path;
       final support = (await getApplicationSupportDirectory()).path;
       return Paths(docs, p.join(support, 'models'));
+    }
+    if (Platform.isAndroid) {
+      // An Android app has no home folder: the voice library and settings go in its own storage too.
+      final docs = (await getApplicationDocumentsDirectory()).path;
+      final support = (await getApplicationSupportDirectory()).path;
+      Places.dataDirOverride = support;
+      Places.configDirOverride = support;
+      return Paths(p.join(docs, 'meeting-notes'), p.join(support, 'models'));
     }
     final env = Platform.environment;
     final home = env['HOME'] ?? env['USERPROFILE'] ?? '.';
