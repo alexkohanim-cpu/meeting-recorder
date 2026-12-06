@@ -3,6 +3,9 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
+import 'package:path/path.dart' as pth;
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../engine/dates.dart';
 import '../engine/job.dart';
@@ -167,6 +170,32 @@ class _MeetingViewState extends State<MeetingView> {
 
   void toast(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 
+  /// Phones and iPads keep meetings in the app's own storage, out of reach of other apps: Share
+  /// hands the transcript (as text and a .md file) and, if asked, the recording to the system's
+  /// share sheet (Gmail, Drive, Files, AirDrop...). [origin] anchors the iPad's popover.
+  Future<void> share({required bool recording, Rect? origin}) async {
+    final files = <XFile>[];
+    String? text;
+    if (m.ready) {
+      text = asText();
+      final dir = await getTemporaryDirectory();
+      final safe = m.title.replaceAll(RegExp(r'[^\p{L}\p{N} _.-]+', unicode: true), '-').trim();
+      final md = File(pth.join(dir.path, '${safe.isEmpty ? 'transcript' : safe}.md'))..writeAsStringSync(text);
+      files.add(XFile(md.path, mimeType: 'text/markdown'));
+    }
+    final audio = m.playable;
+    if (recording && audio != null) {
+      files.add(XFile(audio, mimeType: audio.endsWith('.flac') ? 'audio/flac' : 'audio/wav'));
+    }
+    if (files.isEmpty) return toast('There is nothing to share yet.');
+    try {
+      await SharePlus.instance.share(ShareParams(
+          files: files, text: recording ? null : text, subject: m.title, sharePositionOrigin: origin));
+    } catch (e) {
+      toast('Could not share: $e');
+    }
+  }
+
   Future<void> openFolder() async {
     if (!await launchUrl(Uri.file(m.folder))) toast('Could not open the folder: ${m.folder}');
   }
@@ -252,6 +281,26 @@ class _MeetingViewState extends State<MeetingView> {
         ]),
       const SizedBox(height: 12),
       Wrap(spacing: 8, runSpacing: 8, children: [
+        if (onMobile && (m.ready || m.playable != null))
+          Builder(builder: (b) {
+            Rect? origin() {
+              final box = b.findRenderObject() as RenderBox?;
+              return box == null ? null : box.localToGlobal(Offset.zero) & box.size;
+            }
+
+            return PopupMenuButton<bool>(
+              tooltip: 'Send the transcript or the recording to another app',
+              onSelected: (recording) => share(recording: recording, origin: origin()),
+              itemBuilder: (_) => [
+                if (m.ready) const PopupMenuItem(value: false, child: Text('Transcript')),
+                if (m.playable != null)
+                  PopupMenuItem(value: true, child: Text(m.ready ? 'Transcript and recording' : 'Recording')),
+              ],
+              child: IgnorePointer(
+                child: OutlinedButton.icon(icon: const Icon(Icons.ios_share, size: 18), label: const Text('Share'), onPressed: () {}),
+              ),
+            );
+          }),
         if (m.ready) ...[
           OutlinedButton.icon(
             icon: const Icon(Icons.copy, size: 18),
