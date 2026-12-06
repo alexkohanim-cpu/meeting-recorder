@@ -7,7 +7,6 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart' show ChangeNotifier;
-import 'package:flutter/services.dart' show MethodChannel;
 import 'package:path/path.dart' as p;
 import 'package:record/record.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
@@ -16,6 +15,7 @@ import '../engine/mix.dart';
 import '../engine/wav_writer.dart';
 import 'bluetooth.dart';
 import 'computer_sound.dart';
+import 'stay_running.dart';
 
 enum RecState { idle, recording, paused }
 
@@ -152,16 +152,6 @@ class Recorder extends ChangeNotifier {
     } catch (_) {}
   }
 
-  /// Android: a foreground service (RecordingService.kt) keeps the microphone going with the screen
-  /// off or another app in front, and shows a notification meanwhile. Elsewhere nothing to do.
-  static const _keep = MethodChannel('meeting_recorder/keep_recording');
-  Future<void> _keepRecording(bool on) async {
-    if (!Platform.isAndroid) return;
-    try {
-      await _keep.invokeMethod<void>(on ? 'start' : 'stop', {'text': 'Recording. Tap to open.'});
-    } catch (_) {} // recording still works while the app is in front
-  }
-
   RecordConfig _config(Mic? mic) => RecordConfig(
         encoder: AudioEncoder.pcm16bits,
         sampleRate: 16000,
@@ -226,7 +216,7 @@ class Recorder extends ChangeNotifier {
     state = RecState.recording;
     note = problem == null ? _recordingNote : '$problem $_recordingNote';
     WakelockPlus.enable().catchError((_) {});
-    await _keepRecording(true);
+    await StayRunning.hold('record', 'Recording', mic: true); // Android: on with the screen off
     _poll = Timer.periodic(const Duration(seconds: 2), (_) => _check());
     notifyListeners();
     return null;
@@ -350,7 +340,7 @@ class Recorder extends ChangeNotifier {
       } catch (_) {}
     }
     WakelockPlus.disable().catchError((_) {});
-    await _keepRecording(false);
+    await StayRunning.release('record');
     state = RecState.idle;
     await releaseBluetooth();
     level = 0;
