@@ -29,7 +29,7 @@ android {
         applicationId = "com.alexkohanim.meeting_recorder"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = 26 // Android 8: notification channels and foreground services as RecordingService uses them
+        minSdk = 26 // Android 8: notification channels and foreground services as WorkService uses them
         targetSdk = flutter.targetSdkVersion
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
         // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)

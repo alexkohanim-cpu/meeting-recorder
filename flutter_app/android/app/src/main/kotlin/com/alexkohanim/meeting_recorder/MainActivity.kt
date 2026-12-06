@@ -29,12 +29,14 @@ class MainActivity : FlutterActivity() {
             }
         }
 
-        // lib/record/recorder.dart: keep recording with the screen off (RecordingService).
-        MethodChannel(messenger, "meeting_recorder/keep_recording").setMethodCallHandler { call, result ->
-            val service = Intent(this, RecordingService::class.java)
+        // lib/record/stay_running.dart: keep recording, downloading and transcribing with the screen off.
+        MethodChannel(messenger, "meeting_recorder/keep_alive").setMethodCallHandler { call, result ->
+            val service = Intent(this, WorkService::class.java)
             when (call.method) {
                 "start" -> {
-                    service.putExtra("text", call.argument<String>("text") ?: "Recording")
+                    service.putExtra("text", call.argument<String>("text") ?: "Working")
+                    service.putExtra("mic", call.argument<Boolean>("mic") ?: false)
+                    service.putExtra("work", call.argument<Boolean>("work") ?: false)
                     startForegroundService(service)
                     result.success(null)
                 }

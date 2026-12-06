@@ -18,6 +18,7 @@ import '../record/player.dart';
 import '../record/recorder.dart';
 import 'meeting_view.dart';
 import 'background.dart';
+import '../record/stay_running.dart';
 import 'decoder.dart';
 import 'edit.dart';
 import 'paths.dart';
@@ -97,14 +98,14 @@ class _HomePageState extends State<HomePage> {
       jobs[m.id] = Progress(first, 0);
       errors.remove(m.id);
     });
-    final stop = await BackgroundWork.begin(
-        {JobKind.respeak: 'Redoing speakers', JobKind.combine: 'Adding the second recording'}[kind] ?? 'Transcribing', m.title);
+    final what = {JobKind.respeak: 'Redoing speakers', JobKind.combine: 'Adding the second recording'}[kind] ?? 'Transcribing';
+    final stop = await BackgroundWork.begin(what, m.title);
     final error = await whileWorking(m.folder, kind == JobKind.respeak ? 'speakers' : 'transcribing',
         () => runJob(kind, m.folder, p.models, second: second, people: people, threads: threads, stop: stop?.future, onProgress: (pr) {
               BackgroundWork.progress(pr.fraction, pr.stage);
               if (mounted) setState(() => jobs[m.id] = pr);
             }));
-    BackgroundWork.end(error == null);
+    BackgroundWork.end(error == null, what, m.title);
     if (!mounted) return;
     setState(() {
       jobs.remove(m.id);
@@ -173,7 +174,7 @@ class _HomePageState extends State<HomePage> {
       BackgroundWork.progress(pr.fraction, pr.stage);
       if (mounted) setState(() => allFraction = pr.fraction);
     }, onFound: found.add);
-    BackgroundWork.end(error == null);
+    BackgroundWork.end(error == null, 'Suggesting names', 'All meetings');
     if (!mounted) return;
     setState(() => allJob = null);
     refresh();
@@ -194,6 +195,7 @@ class _HomePageState extends State<HomePage> {
       allFraction = 0;
       modelError = null;
     });
+    await StayRunning.hold('models', 'Downloading speech models');
     try {
       await downloadModels(p.models, progress: (stage, f) {
         if (mounted) {
@@ -205,8 +207,9 @@ class _HomePageState extends State<HomePage> {
       });
     } catch (e) {
       modelError = 'The download did not finish: $e. Check the internet connection and press Download again; '
-          'what was already downloaded is kept.';
+          'it continues where it stopped.';
     }
+    await StayRunning.release('models');
     if (mounted) setState(() => allJob = null);
   }
 

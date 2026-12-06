@@ -24,9 +24,10 @@ in the menu. Install `ffmpeg` to transcribe phone recordings.
 **Android phone or tablet** (`...-android.apk`, Android 8 or newer): open the link on the phone and
 download the .apk. Android asks once to allow installing apps from your browser (Settings > Apps >
 your browser > Install unknown apps); then tap the downloaded file. Allow the microphone and
-notifications when asked: the notification is what keeps a recording going with the screen off.
-Transcribing an hour of audio on a phone takes a while; keep the app open and the phone plugged in,
-or record on the phone and add it to a laptop's recording with **Add 2nd recording...**.
+notifications when asked: while the notification shows, recording, the model download and
+transcribing carry on with the screen off. A dropped download continues where it stopped.
+Transcribing an hour of audio on a phone takes a while, so keep the phone plugged in, or record on
+the phone and add it to a laptop's recording with **Add 2nd recording...**.
 
 **iPad or iPhone**: not on the Releases page; ask for a TestFlight invitation.
 
