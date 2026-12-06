@@ -38,6 +38,23 @@ has no APK (the workflow warns) rather than one signed with a throwaway key. Los
 testers must uninstall and reinstall once. Local release builds read `android/key.properties`
 (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`; never committed).
 
+## iPhone and iPad (TestFlight)
+
+`testflight.yml` runs on every release tag (and by hand): it builds on macOS, signs with the team's
+cloud-managed distribution certificate and uploads to App Store Connect. Apple processes the build
+(10 to 30 minutes), then:
+
+- **Internal testers** (people on the App Store Connect team) get it at once in the TestFlight app.
+- **External testers** (anyone, invited by e-mail or a public link) get it after Apple's beta review
+  of the first build of each version (usually within a day); later builds of the same version
+  usually skip review.
+
+One-time setup (maintainer): the app record in App Store Connect (bundle
+`com.alexkohanim.meetingRecorder`), an App Store Connect API key with the Admin role (Users and
+Access > Integrations), and four repository secrets: `APPLE_TEAM_ID`, `ASC_KEY_ID`,
+`ASC_ISSUER_ID` and `ASC_KEY_P8` (the .p8 file's text). The build number is the workflow's run
+number, so every upload is new; the version is pubspec's.
+
 ## Not automated yet
 
 - **Code signing.** Builds are unsigned. Windows shows SmartScreen once ("More info" > "Run
@@ -46,11 +63,7 @@ testers must uninstall and reinstall once. Local release builds read `android/ke
   account, stored as repository secrets, and a signing + notarization step in `release.yml`
   (`codesign --options runtime`, `xcrun notarytool submit --wait`, `xcrun stapler staple`).
   Windows signing needs a code-signing certificate (or Azure Trusted Signing).
-- **iPad and iPhone.** Apple only installs apps through the App Store, TestFlight or a developer's
-  own devices. The route for testers is TestFlight: create the app in App Store Connect (bundle
-  `com.alexkohanim.meetingRecorder`), then upload a build from a Mac with
-  `flutter build ipa --release` and Xcode's Organizer (or `xcrun altool`), and invite testers by
-  e-mail. Automating it needs an App Store Connect API key as a repository secret.
+
 - **Google Play.** Testers can get updates from the Play Store through Play Console internal
   testing (up to 100 testers by e-mail, no review wait). It needs a Play developer account (one-time
   fee and identity check), then `flutter build appbundle` uploaded per release (by hand, or with a
