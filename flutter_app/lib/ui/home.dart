@@ -24,6 +24,7 @@ import 'edit.dart';
 import 'paths.dart';
 import 'recording_panel.dart';
 import '../engine/model_download.dart';
+import 'devices_help.dart';
 import 'names_dialog.dart';
 import 'settings.dart';
 
@@ -386,6 +387,8 @@ class _HomePageState extends State<HomePage> {
               refresh();
             case 'names':
               await showDialog(context: context, builder: (_) => const NamesDialog());
+            case 'devices':
+              await DevicesHelp.show(context);
             case 'notes':
               if (paths != null) launchUrl(Uri.file(paths!.notes));
           }
@@ -396,6 +399,7 @@ class _HomePageState extends State<HomePage> {
           const PopupMenuItem(value: 'tidy', child: Text('Tidy short bits in all meetings')),
           const PopupMenuItem(value: 'voices', child: Text('Voices…')),
           const PopupMenuItem(value: 'names', child: Text('Names list…')),
+          const PopupMenuItem(value: 'devices', child: Text('Using several devices')),
           if (!onMobile) const PopupMenuItem(value: 'notes', child: Text('Open notes folder')),
         ],
       );
