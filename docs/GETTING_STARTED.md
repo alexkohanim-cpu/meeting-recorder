@@ -29,7 +29,8 @@ transcribing carry on with the screen off. A dropped download continues where it
 Transcribing an hour of audio on a phone takes a while, so keep the phone plugged in, or record on
 the phone and add it to a laptop's recording with **Add 2nd recording...**.
 
-**iPad or iPhone**: not on the Releases page; ask for a TestFlight invitation.
+**iPad or iPhone**: through TestFlight. Ask for an invitation, install Apple's **TestFlight** app,
+then open the invitation on the iPhone or iPad. New versions arrive in TestFlight by themselves.
 
 ## First run
 
