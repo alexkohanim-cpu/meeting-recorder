@@ -66,6 +66,8 @@ I'm Jordan") are then spelled right.
 
 - Tell people you are recording, and that the app recognises voices. Some places require everyone's
   consent.
+- On a phone or iPad, the app keeps meetings in its own storage. **Share** on a meeting sends the
+  transcript (and, if you choose, the recording) to Gmail, Drive, Files or any other app.
 - Meetings are folders in `Documents/meeting-notes`. Voices and models stay in the app's own folder
   (menu > Voices... shows where; it can live in a synced folder to share voices between your
   computers).

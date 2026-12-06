@@ -1,6 +1,9 @@
 package com.alexkohanim.meeting_recorder
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import io.flutter.embedding.android.FlutterActivity
@@ -34,6 +37,12 @@ class MainActivity : FlutterActivity() {
             val service = Intent(this, WorkService::class.java)
             when (call.method) {
                 "start" -> {
+                    // Android 13+: an app's notifications stay hidden until it asks; the service runs
+                    // either way, but the notification is how people see work going on.
+                    if (Build.VERSION.SDK_INT >= 33 &&
+                        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 33)
+                    }
                     service.putExtra("text", call.argument<String>("text") ?: "Working")
                     service.putExtra("mic", call.argument<Boolean>("mic") ?: false)
                     service.putExtra("work", call.argument<Boolean>("work") ?: false)
