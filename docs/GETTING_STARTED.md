@@ -1,0 +1,65 @@
+# Getting started
+
+Meeting Recorder records a meeting (or a game session) and writes a transcript that says who said
+what. It runs entirely on your computer: no account, nothing uploaded.
+
+## Install
+
+Download the newest release from
+**https://github.com/alexkohanim-cpu/meeting-recorder/releases** (under "Assets").
+
+**Windows** (`...-windows.zip`): unzip it anywhere (for example `Documents\Meeting Recorder`) and
+open `meeting_recorder.exe`. Windows may say it "protected your PC" because the app is not signed
+yet: click **More info**, then **Run anyway**. Right-click the .exe > Show more options > Send to >
+Desktop to get a shortcut.
+
+**Mac** (`...-macos.zip`): unzip it and drag **Meeting Recorder** into Applications. The first time,
+macOS refuses to open it because it is not signed yet: open **System Settings > Privacy &
+Security**, scroll down to "Meeting Recorder was blocked", and click **Open Anyway**. Allow the
+microphone when it asks.
+
+**Linux** (`...-linux-x64.tar.gz`): unpack it and run `./install.sh` in the folder; the app appears
+in the menu. Install `ffmpeg` to transcribe phone recordings.
+
+**iPad or iPhone**: not on the Releases page; ask for a TestFlight invitation.
+
+## First run
+
+Press **Download models** at the top of the window (about 1.1 GB, once; it can take a while on slow
+internet). You can record meanwhile; the transcript is written when the models are there.
+
+## Recording
+
+1. Set **People** to the number of people talking, or leave it on Auto.
+2. Press **Record** and press it again to stop. The transcript appears a few minutes later (about a
+   tenth of the meeting's length on a recent laptop; plug it in for long ones).
+3. Click a speaker's name to name them. The app remembers that voice and names them by itself in
+   later sessions (shown with a **?** until you confirm it).
+
+**Game sessions (5 or so players):** put the computer in the middle of the table, set People to the
+number of players plus the game master, and name everyone in the first session. In-character
+voices are harder than normal speech; correcting a few names after the first sessions teaches the
+app quickly. A second device on the other side of the table helps: record on both, then open the
+meeting and press **Add 2nd recording...** to combine them.
+
+**Online sessions (Discord, Zoom, Teams):** tick **Online call** to record the other side too. On
+Linux this works today; on Windows and Mac it is not built yet, so record in person, or use the
+call app's own recording and **Transcribe a file...**.
+
+**Recordings from elsewhere** (a phone, Otter, Zoom): menu > **Transcribe a file...** and pick the
+.m4a, .mp3, .wav or a phone recorder's .zip download. From Otter, export the audio of a
+conversation and import that file.
+
+**Names list:** menu > **Names list...** and add a list of the people you meet with (a text file
+with one name per line, or a Teams or Zoom attendance report). Names heard in introductions ("Hi,
+I'm Jordan") are then spelled right.
+
+## Good to know
+
+- Tell people you are recording, and that the app recognises voices. Some places require everyone's
+  consent.
+- Meetings are folders in `Documents/meeting-notes`. Voices and models stay in the app's own folder
+  (menu > Voices... shows where; it can live in a synced folder to share voices between your
+  computers).
+- Problems or ideas: open an issue at https://github.com/alexkohanim-cpu/meeting-recorder/issues
+  (do not attach recordings or real transcripts; describe what happened instead).

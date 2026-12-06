@@ -22,6 +22,7 @@ import 'decoder.dart';
 import 'edit.dart';
 import 'paths.dart';
 import 'recording_panel.dart';
+import '../engine/model_download.dart';
 import 'names_dialog.dart';
 import 'settings.dart';
 
@@ -183,6 +184,54 @@ class _HomePageState extends State<HomePage> {
   /// "Transcribe a file…" (app.pick_file): recordings from a phone (a Pixel Recorder .m4a or its .zip
   /// download), Otter, Teams, anything with sound. Each becomes a meeting, then they transcribe one
   /// after another.
+  /// The speech models, downloaded once on a new computer (setup_models.py).
+  String? modelError;
+  Future<void> getModels() async {
+    final p = paths;
+    if (p == null || allJob != null) return;
+    setState(() {
+      allJob = 'Downloading speech models';
+      allFraction = 0;
+      modelError = null;
+    });
+    try {
+      await downloadModels(p.models, progress: (stage, f) {
+        if (mounted) {
+          setState(() {
+            allJob = stage;
+            allFraction = f;
+          });
+        }
+      });
+    } catch (e) {
+      modelError = 'The download did not finish: $e. Check the internet connection and press Download again; '
+          'what was already downloaded is kept.';
+    }
+    if (mounted) setState(() => allJob = null);
+  }
+
+  Widget modelsCard(BuildContext context) => Card(
+        margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('One more step: the speech models', style: Theme.of(context).textTheme.titleSmall),
+            const SizedBox(height: 4),
+            Text(
+                'Transcribing needs the speech and voice models (about 1.1 GB, downloaded once). After that '
+                'everything runs on this device and nothing is uploaded. You can record meanwhile.',
+                style: Theme.of(context).textTheme.bodySmall),
+            if (modelError != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(modelError!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+              ),
+            const SizedBox(height: 8),
+            FilledButton.icon(icon: const Icon(Icons.download), label: const Text('Download models'), onPressed: getModels),
+          ]),
+        ),
+      );
+
   Future<void> importFiles() async {
     final p = paths;
     if (p == null || allJob != null) return;
@@ -464,6 +513,7 @@ class _HomePageState extends State<HomePage> {
     }
     return Column(children: [
       recordBar(context),
+      if (paths != null && allJob == null && modelsToGet(paths!.models).isNotEmpty) modelsCard(context),
       if (allJob != null)
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),

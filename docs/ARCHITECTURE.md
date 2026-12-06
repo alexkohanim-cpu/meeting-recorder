@@ -1,0 +1,92 @@
+# Architecture
+
+## The pipeline
+
+```
+record or import  ->  audio (16 kHz mono)  ->  words  ->  voices  ->  speakers  ->  names  ->  transcript
+ (mic, computer        audio.wav / .flac      Parakeet    TitaNet     grouping      voice library,
+  sound, a file)                              (sherpa-    voice        (Auto or      introductions,
+                                              onnx)       prints       People = N)   Names list
+```
+
+1. **Audio.** Everything becomes 16 kHz mono 16-bit samples. Recording writes `audio.wav` directly
+   (crash-safe). Imports decode with ffmpeg where present (Linux; the same libraries as the Python
+   app's PyAV, so the samples are identical), else GStreamer (Linux), Media Foundation (Windows) or
+   AVFoundation (macOS, iPad).
+2. **Words.** Silero VAD cuts speech into chunks; NVIDIA Parakeet (unified 0.6b, int8, through
+   sherpa-onnx) writes words with times. An older Parakeet (TDT 0.6b v2) reads the recording again
+   and fills phrases the first one skipped.
+3. **Voices.** TitaNet-L turns each run of speech into a 192-number voice print.
+4. **Speakers.** Voice prints are grouped into speakers (`speakers.py` / `speakers.dart`): average
+   linkage clustering, a "presence" weight so someone only around for a few minutes does not collect
+   stray words from the whole meeting, and smoothing. People = Auto guesses the count; a number
+   forces it.
+5. **Names.** Each speaker's prints are compared with the voice library (people the user named
+   before). Introductions ("Hi, I'm Sam") suggest names; the Names list fixes spelling. Short
+   scraps ("yeah", "so") are tidied onto the right person. Suggestions show "?" until confirmed;
+   only typed or confirmed names teach the library.
+6. **Transcript.** `transcript.json` (words, times, speakers, names) and `transcript.md`.
+
+**Add 2nd recording** (`combine.py` / `combine.dart`) lines a second device's recording up with the
+first by their loudness patterns (no shared clock needed), corrects clock drift, takes each stretch's
+words from whichever device heard it louder, and groups speakers with both devices' voice prints plus
+"seat" (which device someone was nearer).
+
+## Folders
+
+| Path | What |
+| --- | --- |
+| `flutter_app/lib/engine/` | The engine in Dart, no Flutter widgets: audio, pipeline, speakers, voices, naming, tidy, combine, import, model download, numerics (numpy's arithmetic spelled out) |
+| `flutter_app/lib/record/` | Recording, microphones, Bluetooth headsets (Linux), the computer's sound (Linux), playback |
+| `flutter_app/lib/ui/` | Screens and dialogs; `home.dart` is the main window |
+| `flutter_app/<platform>/runner` | Native code per platform (decoders through `meeting_recorder/decode`, the iPad's background task) |
+| `flutter_app/test/` | Unit tests; `fixtures/` hold golden files written by the Python side |
+| `flutter_app/integration_test/` | Tests inside the running app (importing, recording, online call) |
+| `flutter_app/tool/` | Checks against real meetings with the models (run on copies) |
+| `*.py` (root) | The Python app: `app.py` (Qt window), `engine.py`, `speakers.py`, `voices.py`, `intros.py`, `tidy.py`, `combine.py`, `capture.py`, `library.py`, `portable.py` |
+| `tests/` | Python tests and the golden-file writers the Dart tests read |
+| `ios/` | The earlier native Swift iPad recorder (record and share; superseded by the Flutter iPad app) |
+| `tools/` | `privacy_check.py`, `install-hooks.sh` |
+| `.github/workflows/` | `flutter-builds.yml` (every push and PR), `release.yml` (tags) |
+
+## Data on the user's device (never in the repo)
+
+| What | Where |
+| --- | --- |
+| Meetings | `Documents/meeting-notes/<date>_<title>/`: `audio.wav` or `audio.flac`, `meeting.json`, `transcript.json`, `transcript.md`, `voiceprints.npz` |
+| Voice library | Linux `~/.local/share/meeting-recorder/voices/`, Windows `%LOCALAPPDATA%\MeetingRecorder\voices`, macOS `~/Library/Application Support/Meeting Recorder/voices`; one folder per person, one file per meeting; `staff-names.json` is the Names list. Can be moved to a synced folder |
+| Models | the same data folder's `models/` (`MEETING_MODELS` overrides) |
+| Settings | Linux `~/.config/meeting-recorder/`, Windows `%APPDATA%\MeetingRecorder`, macOS with the models |
+
+Both apps read and write the same files, so a library made by one opens in the other.
+
+## Exactness
+
+On Linux the Dart engine gives the same words, times, speakers and names as the Python app, bit for
+bit. That needs numpy's exact arithmetic (float32 sums in numpy's pairwise order, OpenBLAS's dot
+products, scipy's clustering) spelled out in `numerics.dart`, and golden files written by the Python
+side for every step. Windows' and macOS' `exp()` can round the last of 16 digits differently, so
+there a 1e-13 difference is allowed in tests. The point of exactness is that every change to the
+engine can be measured as a change, not lost in noise.
+
+## Platforms today
+
+| | Record | Computer sound (Online call) | Import m4a/mp3 | Bluetooth headset mic | Status |
+| --- | --- | --- | --- | --- | --- |
+| Linux | yes | yes (PipeWire/PulseAudio monitor) | ffmpeg or GStreamer | yes (switches the headset to HFP) | daily use |
+| Windows | yes | not yet (needs WASAPI loopback) | Media Foundation | Windows switches by itself | CI builds and tests |
+| macOS | yes | not yet (needs ScreenCaptureKit; BlackHole works as a mic) | AVFoundation | macOS switches by itself | CI builds and tests |
+| iPad | yes (background transcription checked) | no | AVFoundation | the system's | builds; installed by hand so far |
+
+## Known dead ends
+
+- Ranking speech models by plain word error rate against a phone recorder's transcript: those
+  transcripts drop words. Count a word as right when two of three other models heard it.
+- Whisper turbo, Canary, Qwen3 and others as an accuracy pass: none beat the Parakeets here, and all
+  are 2.5 to 4.5 times slower.
+- Forcing People = N by default: Auto was slightly better on the meetings measured.
+- Joining two voices automatically because both match one known person: it joined different people.
+- A speaker-change cost to keep trailing words with the previous speaker: worse on every set; the
+  "Same as before" quick pick is the better tool.
+- `np.polyfit` for the clock fit: LAPACK's rounding made Python and Dart differ in the last bit,
+  which moved 6 words. Both apps now use the same closed-form least squares.
