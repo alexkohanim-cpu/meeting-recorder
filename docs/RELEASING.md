@@ -19,14 +19,24 @@ There is no server: a "deploy" is a release on the GitHub Releases page that peo
    git tag v0.2.0 && git push origin v0.2.0
    ```
    The tag must match `version:` (the workflow refuses otherwise). `release.yml` then builds and
-   tests on Windows, macOS and Linux and publishes `MeetingRecorder-<version>-windows.zip`,
-   `-macos.zip` and `-linux-x64.tar.gz` with notes generated from the merged pull requests. To rebuild
+   tests on Windows, macOS, Linux and Android and publishes `MeetingRecorder-<version>-windows.zip`,
+   `-macos.zip`, `-linux-x64.tar.gz` and `-android.apk` with notes generated from the merged pull requests. To rebuild
    an existing tag: Actions > Release > Run workflow, with the tag.
 5. **Tell people.** Point them at the release page; `docs/GETTING_STARTED.md` is the install guide.
    They download the new version and replace the old app; meetings, voices and models stay where
    they are. (There is no automatic update yet.)
 
 Versions: `0.y.z` while things settle. Raise `z` for fixes, `y` for features.
+
+## The Android signing key
+
+Every APK must be signed with the same key, or Android refuses to install a new version over an old
+one. The key is a PKCS#12 file kept by the maintainer (with a backup in a password manager), and
+reaches the Release workflow as four repository secrets: `ANDROID_KEYSTORE_B64` (the file, base64),
+`ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. Without them a release
+has no APK (the workflow warns) rather than one signed with a throwaway key. Losing the key means
+testers must uninstall and reinstall once. Local release builds read `android/key.properties`
+(`storeFile`, `storePassword`, `keyAlias`, `keyPassword`; never committed).
 
 ## Not automated yet
 
@@ -41,5 +51,9 @@ Versions: `0.y.z` while things settle. Raise `z` for fixes, `y` for features.
   `com.alexkohanim.meetingRecorder`), then upload a build from a Mac with
   `flutter build ipa --release` and Xcode's Organizer (or `xcrun altool`), and invite testers by
   e-mail. Automating it needs an App Store Connect API key as a repository secret.
+- **Google Play.** Testers can get updates from the Play Store through Play Console internal
+  testing (up to 100 testers by e-mail, no review wait). It needs a Play developer account (one-time
+  fee and identity check), then `flutter build appbundle` uploaded per release (by hand, or with a
+  service-account key as a secret). Public Play listing needs a 14-day closed test first.
 - **Model hosting.** The app downloads the models from the sherpa-onnx GitHub releases. If those
   move, `lib/engine/model_download.dart` and `setup_models.py` change together.

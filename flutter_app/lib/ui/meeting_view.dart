@@ -9,6 +9,7 @@ import '../engine/job.dart';
 import '../engine/library.dart';
 import '../record/player.dart';
 import 'edit.dart';
+import 'paths.dart' show onMobile;
 
 
 const speakerColors = [
@@ -175,15 +176,15 @@ class _MeetingViewState extends State<MeetingView> {
       context: context,
       builder: (c) => AlertDialog(
         title: Text('Move "${m.title}" to the Trash?'),
-        content: Text(Platform.isIOS
-            ? 'The audio and transcript are deleted from this iPad.'
+        content: Text(onMobile
+            ? 'The audio and transcript are deleted from this device.'
             : 'The audio and transcript go to the Trash. You can restore them from there.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
           FilledButton(
               style: FilledButton.styleFrom(backgroundColor: Theme.of(c).colorScheme.error),
               onPressed: () => Navigator.pop(c, true),
-              child: Text(Platform.isIOS ? 'Delete' : 'Move to Trash')),
+              child: Text(onMobile ? 'Delete' : 'Move to Trash')),
         ],
       ),
     );
@@ -279,7 +280,7 @@ class _MeetingViewState extends State<MeetingView> {
                 label: const Text('Add 2nd recording…'),
                 onPressed: widget.job == null && m.working == null ? widget.onAddSecond : null),
           ),
-        if (!Platform.isIOS)
+        if (!onMobile)
           OutlinedButton.icon(icon: const Icon(Icons.folder_open, size: 18), label: const Text('Open folder'), onPressed: openFolder),
         OutlinedButton.icon(icon: const Icon(Icons.delete_outline, size: 18), label: const Text('Delete'), onPressed: moveToTrash),
       ]),
@@ -440,10 +441,10 @@ class _MeetingViewState extends State<MeetingView> {
   }
 }
 
-/// Move a folder to the system's Trash (desktop), or delete it (iPad). Returns an error or null.
+/// Move a folder to the system's Trash (desktop), or delete it (iPad, Android). Returns an error or null.
 Future<String?> trash(String path) async {
   try {
-    if (Platform.isIOS) {
+    if (onMobile) {
       Directory(path).deleteSync(recursive: true);
       return null;
     }

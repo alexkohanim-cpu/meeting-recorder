@@ -1,6 +1,6 @@
 // The system's own audio decoder, for computers without ffmpeg: AVFoundation on macOS and the iPad
-// (Runner/AudioDecode.swift), Media Foundation on Windows (runner/audio_decode.cpp). Linux uses
-// ffmpeg or GStreamer directly (engine/import.dart).
+// (Runner/AudioDecode.swift), Media Foundation on Windows (runner/audio_decode.cpp), MediaCodec on
+// Android (AudioDecode.kt). Linux uses ffmpeg or GStreamer directly (engine/import.dart).
 import 'package:flutter/services.dart';
 
 const _ch = MethodChannel('meeting_recorder/decode');

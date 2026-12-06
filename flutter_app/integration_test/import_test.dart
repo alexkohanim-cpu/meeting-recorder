@@ -1,7 +1,8 @@
 // "Transcribe a file…" inside the real app, with this computer's own decoder (the system decoder
 // answers on the app's platform channel, so this needs the app, not a plain test):
-//   flutter test integration_test/import_test.dart -d linux|windows|macos
+//   flutter test integration_test/import_test.dart -d linux|windows|macos|<android device>
 //   MEETING_DECODER=system (Windows, macOS: Media Foundation, AVFoundation), =gstreamer or =ffmpeg (Linux)
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
@@ -12,6 +13,7 @@ import 'package:meeting_recorder/engine/import.dart';
 import 'package:meeting_recorder/engine/library.dart';
 import 'package:meeting_recorder/ui/decoder.dart';
 import 'package:path/path.dart' as p;
+import 'fixtures.dart';
 
 /// Strength of [hz] in [x] (Goertzel), as a fraction of full scale.
 double tone(Int16List x, double hz) {
@@ -35,7 +37,11 @@ void main() {
         // A recording named the way the Pixel names its downloads, so the meeting gets that time.
         final source = p.join(dir.path, 'Nov 13 at 11-46${p.extension(name)}');
         final fixture = File(p.join('test', 'fixtures', name));
-        fixture.copySync(source);
+        if (fixture.existsSync()) {
+          fixture.copySync(source);
+        } else {
+          File(source).writeAsBytesSync(base64Decode(fixtureFiles[name]!)); // a phone: no project files
+        }
         var decoder = '';
         final folder = await importRecording(source, p.join(dir.path, 'notes'), native: systemDecode, onDecoder: (d) => decoder = d);
         final wav = readWav(p.join(folder, 'audio.wav'));
