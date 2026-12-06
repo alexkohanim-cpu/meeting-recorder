@@ -1,10 +1,16 @@
 // Editing a transcript as the desktop app does (app.rename_speaker, move_words, speaker_picker,
 // rename_popup, show_voices): the same changes to transcript.json, then transcript.md is rewritten.
+import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import '../engine/library.dart';
 import '../engine/naming.dart';
+import 'package:path/path.dart' as pth;
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
+import '../engine/voice_export.dart';
 import '../engine/voices.dart' as voices;
+import 'paths.dart' show onMobile;
 import 'meeting_view.dart' show speakerColors;
 
 /// app.rename_speaker: a typed or confirmed name is yours now (no longer a suggestion).
@@ -219,6 +225,49 @@ class VoicesDialog extends StatefulWidget {
 class _VoicesDialogState extends State<VoicesDialog> {
   String? message;
 
+  /// The whole library as one small zip: phones and the iPad hand it to the share sheet (e-mail,
+  /// Drive, AirDrop), computers save it where you choose.
+  Future<void> export() async {
+    final (zip, people) = exportLibrary();
+    final stamp = DateTime.now().toIso8601String().substring(0, 10);
+    final name = 'voice-library-$stamp.zip';
+    try {
+      if (onMobile) {
+        final file = File(pth.join((await getTemporaryDirectory()).path, name))..writeAsBytesSync(zip);
+        await SharePlus.instance.share(ShareParams(files: [XFile(file.path, mimeType: 'application/zip')], subject: name));
+        setState(() => message = 'Shared $people voice${people == 1 ? '' : 's'}. Import the file on the other device.');
+      } else {
+        final where = await FilePicker.saveFile(
+            dialogTitle: 'Save the voice library', fileName: name, bytes: zip, mimeType: 'application/zip');
+        if (where == null) return;
+        setState(() => message = 'Saved $people voice${people == 1 ? '' : 's'} as $name. Import it on the other device.');
+      }
+    } catch (e) {
+      setState(() => message = 'Could not export: $e');
+    }
+  }
+
+  /// A library exported elsewhere, merged in: new people and meetings are added, nothing here is
+  /// replaced, and the Names list gets the names it lacked.
+  Future<void> import() async {
+    final picked = await FilePicker.pickFiles(
+        dialogTitle: 'Choose an exported voice library', type: FileType.custom, allowedExtensions: ['zip']);
+    final path = picked.where((f) => f.path != null).firstOrNull?.path;
+    if (path == null) return;
+    try {
+      final r = importLibrary(File(path).readAsBytesSync());
+      setState(() => message = r.people + r.added + r.names == 0
+          ? 'Nothing new: this device already has every voice in that file.'
+          : 'Added ${r.people} new ${r.people == 1 ? 'person' : 'people'}, ${r.added} more meeting'
+              '${r.added == 1 ? '' : 's'} of voice${r.names > 0 ? ' and ${r.names} name${r.names == 1 ? '' : 's'}' : ''}.'
+              '${r.kept > 0 ? ' ${r.kept} already here were kept as they are.' : ''}');
+    } on FormatException catch (e) {
+      setState(() => message = e.message);
+    } catch (e) {
+      setState(() => message = 'Could not import: $e');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final folks = voices.people().values.toList()..sort((a, b) => b.seconds.compareTo(a.seconds));
@@ -272,6 +321,8 @@ class _VoicesDialogState extends State<VoicesDialog> {
         ]),
       ),
       actions: [
+        TextButton(onPressed: import, child: const Text('Import…')),
+        TextButton(onPressed: folks.isEmpty ? null : export, child: const Text('Export…')),
         TextButton(
           child: const Text('Use another folder…'),
           onPressed: () async {

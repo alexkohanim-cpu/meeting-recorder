@@ -56,6 +56,7 @@ Status: ✅ done and checked · 🔎 built, not yet checked on a device · 🔨 
 | Word highlight while playing, transcript follows until you scroll away | app.light_word, on_screen | 🔎 |
 | Seek bar, playback follows the system's output device | Player | 🔎 (seek bar; following a newly connected output not yet) |
 | Copy (Ctrl+C) | app.copy_transcript | 🔎 |
+| Voices… > Export / Import: the library as one zip, merged on import (adds only; the Names list is merged) | (Flutter only so far) | ✅ round trip of a real 21-person library byte for byte (tool/voice_export_check.dart) |
 | Share (phones, iPad): transcript as text + .md, optionally the recording, to the share sheet | (Flutter only: the desktop has Open folder) | 🔨 to try on the Pixel |
 | Delete (to the Trash), Open folder | app.delete_meeting, open_notes | 🔎 |
 | Suggest names in all meetings | engine.suggest, app.suggest_all | 🔎 (engine ✅) |

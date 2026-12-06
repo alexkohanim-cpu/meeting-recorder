@@ -70,6 +70,10 @@ I'm Jordan") are then spelled right.
   consent.
 - On a phone or iPad, the app keeps meetings in its own storage. **Share** on a meeting sends the
   transcript (and, if you choose, the recording) to Gmail, Drive, Files or any other app.
+- **Your voices on another device:** Voices... > **Export...** makes one small file of everyone you
+  have named (voice prints, never audio); on the other device, Voices... > **Import...** adds them.
+  Importing only adds: nothing already on that device is replaced. On computers, a voice library
+  folder inside OneDrive or Google Drive (Voices... > Use another folder...) keeps them in step.
 - Meetings are folders in `Documents/meeting-notes`. Voices and models stay in the app's own folder
   (menu > Voices... shows where; it can live in a synced folder to share voices between your
   computers).
