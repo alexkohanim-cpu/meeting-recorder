@@ -45,6 +45,50 @@ class _HomePageState extends State<HomePage> {
   /// the level meter and progress only moved when the page was left).
   final _changed = ValueNotifier<int>(0);
 
+  /// The window is wide enough for the list and a meeting side by side (else a meeting is a page).
+  bool _wide = true;
+  String? _pageOpen; // the meeting shown as its own page, if any
+
+  void openPage(Meeting m) {
+    if (_pageOpen != null) return;
+    _pageOpen = m.id;
+    Navigator.of(context)
+        .push(MaterialPageRoute(
+            builder: (_) => ValueListenableBuilder<int>(
+                  valueListenable: _changed,
+                  builder: (_, _, _) =>
+                      Scaffold(appBar: AppBar(), body: detail(meetings.where((x) => x.id == m.id).firstOrNull ?? m)),
+                )))
+        .whenComplete(() => _pageOpen = null);
+  }
+
+  /// Long-press on a meeting in the list: delete it without opening it.
+  Future<void> deleteFromList(Meeting m) async {
+    if (recorder?.folder == m.folder || jobs.containsKey(m.id)) return;
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('Delete "${m.title}"?'),
+        content: Text(onMobile
+            ? 'The audio and transcript are deleted from this device.'
+            : 'The audio and transcript go to the Trash. You can restore them from there.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: Theme.of(c).colorScheme.error),
+              onPressed: () => Navigator.pop(c, true),
+              child: Text(onMobile ? 'Delete' : 'Move to Trash')),
+        ],
+      ),
+    );
+    if (yes != true || !mounted) return;
+    final error = await trash(m.folder);
+    if (!mounted) return;
+    if (error != null) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
+    if (selected == m.id) setState(() => selected = null);
+    refresh();
+  }
+
   @override
   void setState(VoidCallback fn) {
     super.setState(fn);
@@ -66,6 +110,9 @@ class _HomePageState extends State<HomePage> {
       recoverUnfinished(p.notes);
       final r = Recorder(chosen: s.get<String>('mic'), onBluetoothInUse: (m) => s.set('bt_restore', m.isEmpty ? null : m))
         ..addListener(() => setState(() {}));
+      StayRunning.onStop = () {
+        if (recorder?.busy ?? false) toggleRecord(); // stop, then the transcript starts
+      };
       await r.restoreBluetooth(Map<String, dynamic>.from(s.get<Map>('bt_restore') ?? {}));
       s.set('bt_restore', null);
       await r.refreshMics();
@@ -379,6 +426,11 @@ class _HomePageState extends State<HomePage> {
     setState(() {
       selected = meetings.where((x) => x.folder == r.folder).firstOrNull?.id ?? selected;
       previewLines.clear();
+      if (!_wide) {
+        // a phone: show the recording (timer, meter, live text) instead of leaving the list up
+        final m = meetings.where((x) => x.folder == r.folder).firstOrNull;
+        if (m != null) WidgetsBinding.instance.addPostFrameCallback((_) => openPage(m));
+      }
       previewNote = 'Starting the live preview…';
     });
     final live = await LivePreview.start(p.models, (line) {
@@ -518,17 +570,12 @@ class _HomePageState extends State<HomePage> {
         job: jobs[m.id],
         recording: recorder?.folder == m.folder,
         snippet: snippet(m),
+        liveSeconds: recorder?.folder == m.folder ? recorder!.seconds : null,
         onTap: () {
           setState(() => selected = m.id);
-          if (!wide) {
-            Navigator.of(context).push(MaterialPageRoute(
-                builder: (_) => ValueListenableBuilder<int>(
-                      valueListenable: _changed,
-                      builder: (_, _, _) => Scaffold(
-                          appBar: AppBar(), body: detail(meetings.where((x) => x.id == m.id).firstOrNull ?? m)),
-                    )));
-          }
+          if (!wide) openPage(m);
         },
+        onLongPress: () => deleteFromList(m),
       ));
     }
     return Column(children: [
@@ -580,6 +627,7 @@ class _HomePageState extends State<HomePage> {
       onChanged: refresh,
       onDeleted: () {
         setState(() => selected = null);
+        if (_pageOpen == m.id) Navigator.of(context).pop(); // back to the list, not a deleted meeting
         refresh();
       },
     );
@@ -600,6 +648,7 @@ class _HomePageState extends State<HomePage> {
           body: SafeArea(
             child: LayoutBuilder(builder: (context, size) {
               final wide = size.maxWidth >= 720;
+              _wide = wide;
               if (!wide) return list(context, wide: false);
               final m = current;
               return Row(children: [
@@ -621,12 +670,22 @@ class _HomePageState extends State<HomePage> {
 
 class MeetingRow extends StatelessWidget {
   const MeetingRow(
-      {super.key, required this.meeting, required this.selected, required this.onTap, this.job, this.recording = false, this.snippet});
+      {super.key,
+      required this.meeting,
+      required this.selected,
+      required this.onTap,
+      this.onLongPress,
+      this.job,
+      this.recording = false,
+      this.liveSeconds,
+      this.snippet});
   final Meeting meeting;
   final bool selected, recording;
   final Progress? job;
   final String? snippet;
+  final double? liveSeconds; // the recording's length so far, while it records
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -640,10 +699,11 @@ class MeetingRow extends StatelessWidget {
             : m.ready
                 ? ('Ready', scheme.primary)
                 : ('Unfinished', scheme.error);
-    final meta = [whenText(m.started), clock(m.seconds), m.peopleText];
+    final meta = [whenText(m.started), clock(liveSeconds ?? m.seconds), m.peopleText];
     return ListTile(
       selected: selected,
       onTap: onTap,
+      onLongPress: onLongPress,
       title: Text(m.title, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(
           [meta.where((s) => s.isNotEmpty).join(' · '), ?snippet].join('\n'),

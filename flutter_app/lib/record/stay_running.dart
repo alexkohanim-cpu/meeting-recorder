@@ -10,6 +10,10 @@ class StayRunning {
   static const _ch = MethodChannel('meeting_recorder/keep_alive');
   static final _held = <String, (String, bool)>{}; // key -> (what the notification says, uses the mic)
 
+  /// The notification's "Stop and transcribe" button (Android, while recording).
+  static void Function()? onStop;
+  static bool _listening = false;
+
   /// Keep the app running for [key] (one per piece of work), showing [text] in the notification.
   static Future<void> hold(String key, String text, {bool mic = false}) async {
     if (!Platform.isAndroid) return;
@@ -23,6 +27,12 @@ class StayRunning {
   }
 
   static Future<void> _send() async {
+    if (!_listening) {
+      _listening = true;
+      _ch.setMethodCallHandler((call) async {
+        if (call.method == 'stopRecording') onStop?.call();
+      });
+    }
     try {
       if (_held.isEmpty) {
         await _ch.invokeMethod<void>('stop');

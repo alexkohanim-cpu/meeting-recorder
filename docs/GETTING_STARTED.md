@@ -25,7 +25,8 @@ in the menu. Install `ffmpeg` to transcribe phone recordings.
 download the .apk. Android asks once to allow installing apps from your browser (Settings > Apps >
 your browser > Install unknown apps); then tap the downloaded file. Allow the microphone and
 notifications when asked: while the notification shows, recording, the model download and
-transcribing carry on with the screen off. A dropped download continues where it stopped.
+transcribing carry on with the screen off, and the lock screen offers **Stop and transcribe**.
+A dropped download continues where it stopped. Long-press a meeting in the list to delete it.
 Transcribing an hour of audio on a phone takes a while, so keep the phone plugged in, or record on
 the phone and add it to a laptop's recording with **Add 2nd recording...**.
 

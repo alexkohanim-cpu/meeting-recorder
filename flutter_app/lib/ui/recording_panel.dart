@@ -20,7 +20,9 @@ class RecordingPanel extends StatelessWidget {
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           Text(clock(r.seconds), style: theme.textTheme.displayLarge?.copyWith(fontFeatures: const [FontFeature.tabularFigures()])),
           const SizedBox(height: 16),
-          LevelMeter(level: r.state == RecState.recording ? r.level : 0),
+          ValueListenableBuilder<double>(
+              valueListenable: r.meter,
+              builder: (_, level, _) => LevelMeter(level: r.state == RecState.recording ? level : 0)),
           const SizedBox(height: 16),
           Text(r.note, textAlign: TextAlign.center, style: theme.textTheme.bodyMedium),
           const SizedBox(height: 24),

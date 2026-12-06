@@ -6,7 +6,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
-import 'package:material_ui/material_ui.dart' show ChangeNotifier;
+import 'package:material_ui/material_ui.dart' show ChangeNotifier, ValueNotifier;
 import 'package:path/path.dart' as p;
 import 'package:record/record.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
@@ -52,6 +52,11 @@ class Recorder extends ChangeNotifier {
   String? activeId;
   String note = '';
   double level = 0; // 0..1 for the meter
+  /// The meter on its own, so it can redraw smoothly without the rest of the window (a phone
+  /// could not rebuild the whole screen for every bit of sound). Listeners hear about the timer
+  /// once a second and about everything else as it happens.
+  final meter = ValueNotifier<double>(0);
+  int _shownSecond = -1;
   DateTime? _lastSound;
   WavWriter? _wav;
   StreamSubscription<Uint8List>? _sub;
@@ -222,8 +227,6 @@ class Recorder extends ChangeNotifier {
     return null;
   }
 
-  DateTime _drawn = DateTime(0);
-
   Future<void> _open(Mic? mic) async {
     final stream = await _rec.startStream(_config(mic));
     activeId = mic?.id;
@@ -242,9 +245,10 @@ class Recorder extends ChangeNotifier {
       if (rms > 0.004) _lastSound = DateTime.now();
       final db = 20 * log(max(rms, 1e-6)) / ln10;
       level = ((db + 60) / 60).clamp(0.0, 1.0);
-      final now = DateTime.now(); // the meter and timer redraw at most 10 times a second
-      if (now.difference(_drawn).inMilliseconds >= 100) {
-        _drawn = now;
+      meter.value = level;
+      final whole = seconds.floor();
+      if (whole != _shownSecond) {
+        _shownSecond = whole;
         notifyListeners();
       }
     });
@@ -310,6 +314,7 @@ class Recorder extends ChangeNotifier {
     await _rec.pause();
     state = RecState.paused;
     level = 0;
+    meter.value = 0;
     note = 'Paused. Nothing is recorded until you press Resume.';
     notifyListeners();
   }
@@ -350,6 +355,7 @@ class Recorder extends ChangeNotifier {
     state = RecState.idle;
     await releaseBluetooth();
     level = 0;
+    meter.value = 0;
     note = '';
     _wav = null;
     folder = null;
@@ -399,6 +405,7 @@ class Recorder extends ChangeNotifier {
   @override
   void dispose() {
     _poll?.cancel();
+    meter.dispose();
     _rec.dispose();
     super.dispose();
   }
