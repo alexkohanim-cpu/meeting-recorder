@@ -36,6 +36,14 @@ class Places {
   static String? configDirOverride;
   static Map<String, String> env = Platform.environment;
 
+  /// Statics do not cross into a new isolate: send [overrides] to it and call [useOverrides] there
+  /// first, or on Android it looks for the voice library in a folder that does not exist.
+  static List<String?> get overrides => [dataDirOverride, configDirOverride];
+  static void useOverrides(List<String?> from) {
+    dataDirOverride = from[0];
+    configDirOverride = from[1];
+  }
+
   static String get home {
     final h = Platform.isWindows ? env['USERPROFILE'] : env['HOME'];
     return h ?? Directory.current.path;
