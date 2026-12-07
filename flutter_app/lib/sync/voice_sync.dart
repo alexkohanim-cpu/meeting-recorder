@@ -1,6 +1,7 @@
-// Keeps the voice library in step with Google Drive while the app runs: at start, a few seconds
-// after the library changes (a name learned, someone forgotten, the Names list edited, an import),
-// every 10 minutes, and on Sync now. One sync at a time; failures are shown, never fatal.
+// Keeps the voice library in step with the user's cloud storage while the app runs: Google Drive or
+// OneDrive, one per device (chosen at sign-in). Syncs at start, a few seconds after the library
+// changes (a name learned, someone forgotten, the Names list edited, an import), every 10 minutes,
+// and on Sync now. One sync at a time; failures are shown, never fatal.
 import 'dart:async';
 import 'dart:io';
 import 'package:material_ui/material_ui.dart' show ChangeNotifier;
@@ -9,12 +10,23 @@ import '../engine/cloud_sync.dart';
 import '../engine/voices.dart' as voices;
 import 'google_auth.dart';
 import 'google_drive.dart';
+import 'microsoft_auth.dart';
+import 'onedrive.dart';
+
+enum CloudProvider {
+  google('Google Drive'),
+  onedrive('OneDrive');
+
+  const CloudProvider(this.label);
+  final String label;
+}
 
 class VoiceSync extends ChangeNotifier {
   VoiceSync._();
   static final instance = VoiceSync._();
 
   bool busy = false, signedIn = false;
+  CloudProvider? provider; // the one this device signed in to
   DateTime? last;
   String? error;
   SyncResult? lastResult;
@@ -23,13 +35,33 @@ class VoiceSync extends ChangeNotifier {
   void Function()? onChanged;
   Timer? _timer, _soon;
 
-  bool get available => GoogleAuth.available;
-  String? get email => GoogleAuth.instance.email;
+  File get _choice => File(p.join(voices.Places.configDir, 'sync', 'provider'));
+
+  /// The providers this build can offer.
+  List<CloudProvider> get offered => [
+        if (GoogleAuth.available) CloudProvider.google,
+        if (MicrosoftAuth.available) CloudProvider.onedrive,
+      ];
+  bool get available => offered.isNotEmpty;
+
+  String? get email => switch (provider) {
+        CloudProvider.google => GoogleAuth.instance.email,
+        CloudProvider.onedrive => MicrosoftAuth.instance.email,
+        null => null,
+      };
 
   Future<void> start() async {
     if (!available) return;
+    final saved = _choice.existsSync() ? _choice.readAsStringSync().trim() : '';
+    // a device signed in to Google Drive before OneDrive existed has no choice saved: Google
+    provider = CloudProvider.values.where((x) => x.name == saved).firstOrNull ??
+        (GoogleAuth.available && await GoogleAuth.instance.signedIn() ? CloudProvider.google : null);
     try {
-      signedIn = await GoogleAuth.instance.signedIn();
+      signedIn = switch (provider) {
+        CloudProvider.google => await GoogleAuth.instance.signedIn(),
+        CloudProvider.onedrive => await MicrosoftAuth.instance.signedIn(),
+        null => false,
+      };
     } catch (_) {
       signedIn = false;
     }
@@ -38,12 +70,19 @@ class VoiceSync extends ChangeNotifier {
     if (signedIn) await syncNow();
   }
 
-  Future<void> signIn() async {
+  Future<void> signIn(CloudProvider which) async {
     error = null;
     notifyListeners();
     try {
-      await GoogleAuth.instance.signIn();
+      if (which == CloudProvider.google) {
+        await GoogleAuth.instance.signIn();
+      } else {
+        await MicrosoftAuth.instance.signIn();
+      }
+      provider = which;
       signedIn = true;
+      _choice.parent.createSync(recursive: true);
+      _choice.writeAsStringSync(which.name);
     } catch (e) {
       error = '$e';
     }
@@ -52,9 +91,12 @@ class VoiceSync extends ChangeNotifier {
   }
 
   Future<void> signOut() async {
-    await GoogleAuth.instance.signOut();
+    if (provider == CloudProvider.google) await GoogleAuth.instance.signOut();
+    if (provider == CloudProvider.onedrive) await MicrosoftAuth.instance.signOut();
     signedIn = false;
     last = null;
+    if (_choice.existsSync()) _choice.deleteSync();
+    provider = null;
     notifyListeners();
   }
 
@@ -66,13 +108,17 @@ class VoiceSync extends ChangeNotifier {
   }
 
   Future<void> syncNow() async {
-    if (!signedIn || busy) return;
+    final which = provider;
+    if (!signedIn || busy || which == null) return;
     busy = true;
     notifyListeners();
     try {
-      final account = (email ?? 'google').replaceAll(RegExp(r'[^A-Za-z0-9@._-]'), '_');
-      final state = SyncState.load(File(p.join(voices.Places.configDir, 'sync', 'google-$account.json')));
-      lastResult = await syncLibrary(GoogleDriveFolder(GoogleAuth.instance.token), lib: voices.libraryDir(), state: state);
+      final account = (email ?? which.name).replaceAll(RegExp(r'[^A-Za-z0-9@._-]'), '_');
+      final state = SyncState.load(File(p.join(voices.Places.configDir, 'sync', '${which.name}-$account.json')));
+      final CloudFolder folder = which == CloudProvider.google
+          ? GoogleDriveFolder(GoogleAuth.instance.token)
+          : OneDriveFolder(MicrosoftAuth.instance.token);
+      lastResult = await syncLibrary(folder, lib: voices.libraryDir(), state: state);
       last = DateTime.now();
       error = null;
       if (lastResult!.changedHere) onChanged?.call();
@@ -80,8 +126,7 @@ class VoiceSync extends ChangeNotifier {
       error = '$e';
       if ('$e'.contains('insufficient authentication scopes')) {
         error = noDriveAccess; // signed in earlier without the Drive box ticked
-        await GoogleAuth.instance.signOut();
-        signedIn = false;
+        await signOut();
       } else if ('$e'.contains('sign in again')) {
         signedIn = false;
       }
