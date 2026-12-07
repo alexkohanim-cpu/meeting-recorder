@@ -8,6 +8,17 @@
 	</array>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Meeting Recorder records meetings with the microphone. Recordings stay on this device.</string>
+	<key>GIDClientID</key>
+	<string>81690406547-3kgh94jpqqncst023ra4bct1nt92b97u.apps.googleusercontent.com</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>com.googleusercontent.apps.81690406547-3kgh94jpqqncst023ra4bct1nt92b97u</string>
+			</array>
+		</dict>
+	</array>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>UIBackgroundModes</key>

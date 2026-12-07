@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import '../engine/voice_export.dart';
 import '../engine/voices.dart' as voices;
+import '../sync/voice_sync.dart';
 import 'devices_help.dart';
 import 'paths.dart' show onMobile;
 import 'meeting_view.dart' show speakerColors;
@@ -257,6 +258,7 @@ class _VoicesDialogState extends State<VoicesDialog> {
     if (path == null) return;
     try {
       final r = importLibrary(File(path).readAsBytesSync());
+      VoiceSync.instance.soon();
       setState(() => message = r.people + r.added + r.names == 0
           ? 'Nothing new: this device already has every voice in that file.'
           : 'Added ${r.people} new ${r.people == 1 ? 'person' : 'people'}, ${r.added} more meeting'
@@ -306,13 +308,17 @@ class _VoicesDialogState extends State<VoicesDialog> {
                           ],
                         ),
                       );
-                      if (yes == true) setState(() => voices.forget(p.name));
+                      if (yes == true) {
+                        setState(() => voices.forget(p.name));
+                        VoiceSync.instance.soon();
+                      }
                     },
                   ),
                 ),
             ]),
           ),
           const Divider(),
+          if (VoiceSync.instance.available) const _DriveSync(),
           SelectableText('Folder: $where', style: Theme.of(context).textTheme.bodySmall),
           const SizedBox(height: 4),
           Text('Put it in OneDrive or a synced folder and point the app on your other devices at the same folder: '
@@ -344,3 +350,53 @@ class _VoicesDialogState extends State<VoicesDialog> {
     );
   }
 }
+
+/// Voices… > Google Drive: sign in once and every device signed in to the same account keeps the
+/// same voices (sync/voice_sync.dart).
+class _DriveSync extends StatelessWidget {
+  const _DriveSync();
+
+  @override
+  Widget build(BuildContext context) {
+    final sync = VoiceSync.instance;
+    final small = Theme.of(context).textTheme.bodySmall;
+    return ListenableBuilder(
+      listenable: sync,
+      builder: (context, _) {
+        String status;
+        if (!sync.signedIn) {
+          status = 'Keep these voices in step on all your devices through your Google Drive. '
+              'The app sees only its own "Meeting Recorder" folder there.';
+        } else if (sync.busy) {
+          status = 'Syncing with ${sync.email ?? 'Google Drive'}…';
+        } else if (sync.last != null) {
+          final mins = DateTime.now().difference(sync.last!).inMinutes;
+          status = 'Synced with ${sync.email ?? 'Google Drive'} ${mins < 1 ? 'just now' : '$mins min ago'}.';
+        } else {
+          status = 'Signed in to Google Drive as ${sync.email ?? '?'}.';
+        }
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              const Icon(Icons.cloud_sync_outlined, size: 18),
+              const SizedBox(width: 6),
+              Text('Google Drive', style: Theme.of(context).textTheme.titleSmall),
+              const Spacer(),
+              if (!sync.signedIn)
+                TextButton(onPressed: sync.busy ? null : sync.signIn, child: const Text('Sign in'))
+              else ...[
+                TextButton(onPressed: sync.busy ? null : sync.syncNow, child: const Text('Sync now')),
+                TextButton(onPressed: sync.busy ? null : sync.signOut, child: const Text('Sign out')),
+              ],
+            ]),
+            Text(status, style: small),
+            if (sync.error != null)
+              Text(sync.error!, style: small?.copyWith(color: Theme.of(context).colorScheme.error)),
+          ]),
+        );
+      },
+    );
+  }
+}
+

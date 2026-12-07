@@ -1,0 +1,48 @@
+# Privacy
+
+Meeting Recorder is a free, open-source app (MIT license) made by Alex Kohanim as a personal
+project. It is built so that your recordings stay yours.
+
+## What the app collects
+
+Nothing. The app has no account, no analytics, no tracking and no server of its own. It sends no
+data to its author or anyone else.
+
+## What stays on your device
+
+Recordings, transcripts, the names you type, the voice library (voice prints: a few numbers per
+person, never audio), the Names list and settings are stored on the device that made them. Speech
+recognition and speaker recognition run on the device.
+
+## The one-time model download
+
+On first use the app downloads its speech models from the sherpa-onnx project's public releases on
+GitHub. That download sends nothing about you beyond what any download does (your IP address to
+GitHub).
+
+## Google Drive (optional)
+
+If you choose Voices… > Google Drive > Sign in, the app keeps your voice library in a "Meeting
+Recorder" folder in **your own** Google Drive, so your devices share it. It asks Google only for the
+`drive.file` permission: it can see and change only the files it created there, nothing else in your
+Drive. It also reads your e-mail address, to show which account is signed in. The sign-in stays on
+your device; Sign out removes it. Your Drive files are covered by Google's own privacy policy. The
+app's use of information received from Google APIs adheres to the
+[Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy),
+including the Limited Use requirements.
+
+## Sharing
+
+The app shares something only when you ask it to (Share, Export, Copy), and only with the app or
+person you choose.
+
+## Other people's voices
+
+Voice prints are personal data, and in some places biometric data. Tell people when you record and
+when you use voice recognition, and get their consent where the law requires it.
+
+## Contact
+
+Questions: open an issue at https://github.com/alexkohanim-cpu/meeting-recorder/issues.
+
+Last updated: December 6, 2026.

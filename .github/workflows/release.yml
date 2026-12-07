@@ -59,7 +59,7 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter test test/
-      - run: flutter build windows --release
+      - run: flutter build windows --release --dart-define=GOOGLE_DESKTOP_SECRET=${{ secrets.GOOGLE_DESKTOP_SECRET }}
       - name: Include the Visual C++ runtime, so it runs on a fresh Windows
         shell: pwsh
         run: |
@@ -94,7 +94,7 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter test test/
-      - run: flutter build macos --release
+      - run: flutter build macos --release --dart-define=GOOGLE_DESKTOP_SECRET=${{ secrets.GOOGLE_DESKTOP_SECRET }}
       - name: Zip (ditto keeps the app bundle intact)
         run: ditto -c -k --keepParent "build/macos/Build/Products/Release/Meeting Recorder.app" "../MeetingRecorder-${{ needs.check.outputs.version }}-macos.zip"
       - uses: actions/upload-artifact@v4
@@ -121,7 +121,7 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter test test/
-      - run: flutter build linux --release
+      - run: flutter build linux --release --dart-define=GOOGLE_DESKTOP_SECRET=${{ secrets.GOOGLE_DESKTOP_SECRET }}
       - name: Pack
         run: |
           mv build/linux/x64/release/bundle meeting-recorder

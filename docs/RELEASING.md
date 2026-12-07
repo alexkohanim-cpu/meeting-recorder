@@ -55,6 +55,16 @@ Access > Integrations), and four repository secrets: `APPLE_TEAM_ID`, `ASC_KEY_I
 `ASC_ISSUER_ID` and `ASC_KEY_P8` (the .p8 file's text). The build number is the workflow's run
 number, so every upload is new; the version is pubspec's.
 
+## Google Drive sync (voice library)
+
+The Google Cloud project "Meeting Recorder" (personal account of the maintainer) holds the app's
+sign-in clients: Desktop (computers), Android (package `com.alexkohanim.meeting_recorder` with the
+release key's SHA-1), iOS (bundle `com.alexkohanim.meetingRecorder`) and Web (Android's
+`serverClientId`). Their IDs are in `flutter_app/lib/sync/google_config.dart`; the desktop client's
+secret is the repository secret `GOOGLE_DESKTOP_SECRET`, passed to desktop release builds with
+`--dart-define`. A build without it simply has no Google Drive section. Scope: `drive.file` only
+(the app's own files), so the consent screen needs no Google review.
+
 ## Not automated yet
 
 - **Code signing.** Builds are unsigned. Windows shows SmartScreen once ("More info" > "Run
