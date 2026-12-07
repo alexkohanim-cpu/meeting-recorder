@@ -28,7 +28,7 @@ Future<String?> runJob(JobKind kind, String target, String models,
     Future<void>? stop}) async {
   final port = ReceivePort();
   final done = ReceivePort();
-  final iso = await Isolate.spawn(_work, [kind.index, target, models, people, threads, port.sendPort, done.sendPort, second],
+  final iso = await Isolate.spawn(_work, [kind.index, target, models, people, threads, port.sendPort, done.sendPort, second, voices.Places.overrides],
       onError: done.sendPort);
   port.listen((m) {
     final l = m as List;
@@ -60,6 +60,7 @@ Future<void> _work(List args) async {
   final people = args[3] as int, threads = args[4] as int;
   final progress = args[5] as SendPort, done = args[6] as SendPort;
   final second = args[7] as String?;
+  voices.Places.useOverrides(args[8] as List<String?>);
   void report(String stage, double f) => progress.send([stage, f]);
   // Meetings from before the voice library get their prints from the audio when needed.
   Future<voices.Prints> embed(String folder, List words) async {

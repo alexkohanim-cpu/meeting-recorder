@@ -36,7 +36,7 @@ class LivePreview {
         show(PreviewLine(m[0] as String, m[1] as String?));
       }
     });
-    final iso = await Isolate.spawn(_run, [models, from.sendPort]);
+    final iso = await Isolate.spawn(_run, [models, from.sendPort, voices.Places.overrides]);
     return LivePreview._(iso, await ready.future, from);
   }
 
@@ -54,6 +54,7 @@ class LivePreview {
 
 Future<void> _run(List args) async {
   final models = args[0] as String, out = args[1] as SendPort;
+  voices.Places.useOverrides(args[2] as List<String?>);
   final inbox = ReceivePort();
   out.send(inbox.sendPort);
   try {

@@ -10,7 +10,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:meeting_recorder/engine/audio.dart';
 import 'package:meeting_recorder/engine/import.dart';
+import 'package:meeting_recorder/engine/job.dart';
 import 'package:meeting_recorder/engine/library.dart';
+import 'package:meeting_recorder/engine/voices.dart' as voices;
 import 'package:meeting_recorder/ui/decoder.dart';
 import 'package:path/path.dart' as p;
 import 'fixtures.dart';
@@ -29,6 +31,43 @@ double tone(Int16List x, double hz) {
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  // Background jobs run in their own isolate, which must be told where a phone keeps the library
+  // (Places.overrides): on Android 0.1.7 they looked elsewhere and never knew or learned a voice.
+  testWidgets('background jobs suggest from and teach the voice library the app uses', (t) async {
+    final dir = Directory.systemTemp.createTempSync('voices_it');
+    final before = voices.Places.overrides;
+    try {
+      voices.Places.useOverrides([p.join(dir.path, 'data'), p.join(dir.path, 'config')]);
+      final lib = voices.libraryDir();
+      expect(p.isWithin(dir.path, lib), isTrue);
+      final print = Float32List(192)..[0] = 1;
+      final person = Directory(p.join(lib, 'jordan-lee'))..createSync(recursive: true);
+      File(p.join(person.path, 'person.json')).writeAsStringSync(jsonEncode({'name': 'Jordan Lee'}));
+      File(p.join(person.path, 'earlier.json')).writeAsStringSync(
+          jsonEncode({'name': 'Jordan Lee', 'model': 'titanet-large', 'center': print, 'seconds': 60}));
+      final meeting = Directory(p.join(dir.path, 'notes', '2026-12-06_120000_Test'))..createSync(recursive: true);
+      final transcript = File(p.join(meeting.path, 'transcript.json'));
+      final words = [for (var i = 0; i < 40; i++) {'t': i * 0.5, 'end': i * 0.5 + 0.4, 'w': 'word', 'spk': 0}];
+      transcript.writeAsStringSync(jsonEncode({
+        'seconds': 20.0, 'names': {}, 'guessed': {}, 'words': words, 'segments': [[0.0, 20.0, 0]], 'tidied': 0,
+        'turns': [{'start': 0.0, 'end': 19.9, 'spk': 0, 'text': List.filled(40, 'word').join(' ')}],
+      }));
+      voices.savePrints(meeting.path, voices.Prints(print, Float32List.fromList([0, 20])));
+
+      final found = <String>[];
+      expect(await t.runAsync(() => runJob(JobKind.suggestAll, p.dirname(meeting.path), dir.path, onFound: found.add)), isNull);
+      expect(found, ['${meeting.path}\tJordan Lee']);
+
+      final named = jsonDecode(transcript.readAsStringSync()) as Map;
+      transcript.writeAsStringSync(jsonEncode({...named, 'names': {'0': 'Sam Park'}, 'guessed': {}}));
+      expect(await t.runAsync(() => runJob(JobKind.learn, meeting.path, dir.path)), isNull);
+      expect(voices.people(lib).keys, contains('sam-park'));
+    } finally {
+      voices.Places.useOverrides(before);
+      dir.deleteSync(recursive: true);
+    }
+  });
 
   for (final name in ['tone-1k.m4a', 'tone-1k.mp3']) {
     testWidgets('imports $name as 16 kHz mono audio.wav', (t) async {
