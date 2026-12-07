@@ -6,7 +6,7 @@ others read this file directly. Keep rules here, not in tool-specific files, so 
 ## What this is
 
 An offline meeting recorder: record (or import) audio, get a transcript with who said what, learn
-voices so names fill in by themselves. Nothing is uploaded. Two apps share one engine design:
+voices so names fill in by themselves. Recordings stay local unless you enable cloud sync. Two apps share one engine design:
 
 - `flutter_app/`: **the app people install** (Windows, macOS, Linux, iPad). Dart + Flutter.
 - the Python app (repo root: `app.py`, `engine.py`, `speakers.py`, ...): **the reference engine**.
@@ -22,8 +22,8 @@ The whole stack, folder by folder: `docs/ARCHITECTURE.md`. Releases: `docs/RELEA
    pre-commit hook (`sh tools/install-hooks.sh` once per clone); on the developer's computer it also
    blocks every name in their own voice library and Names list. Never bypass the hook
    (`--no-verify`) and never weaken the check to make a commit pass: change the commit.
-2. **Users' data stays on their device.** No network calls except the one-time model download
-   (`lib/engine/model_download.dart`). No analytics, no telemetry, no cloud transcription.
+2. **Local by default.** Network access is limited to model downloads and explicitly enabled
+   voice or meeting sync to the user's own cloud account. No analytics, telemetry or cloud transcription.
 3. **Engine parity.** Changing how words, speakers or names come out means changing the Python
    reference and the Dart port together, with tests on both sides showing the same result (see
    "Changing the engine" in `CONTRIBUTING.md`), or recording the change as Flutter-only in

@@ -221,3 +221,14 @@ NeMo TitaNet-L. `speakers.py` groups the voices. `MEETING_MODELS`, `MEETING_DATA
 MIT; see `LICENSE`. The speech and voice models are not part of this repository: `setup_models.py`
 downloads them from the sherpa-onnx releases, and each keeps its own license: see each model's card
 (NVIDIA NeMo Parakeet and TitaNet, Silero VAD) before redistributing a model.
+
+### Sync meetings across devices
+
+Open **More → Sync meetings**, sign in to Google Drive and choose **Turn on meeting sync**.
+Do this on every device using the same account. The app syncs while it is open; choose
+**Sync now** when you want to check immediately. The first pass can take time for large
+recordings. Close any open meeting to allow a downloaded edit to replace its local copy.
+
+Meeting sync has its own opt-in. It includes existing recordings, meeting details, speaker
+labels and transcripts. A meeting removed locally is kept in Drive, and conflicting edits are
+shown in separate copies. See [Privacy](PRIVACY.md).

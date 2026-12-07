@@ -11,7 +11,7 @@ data to its author or anyone else.
 ## What stays on your device
 
 Recordings, transcripts, the names you type, the voice library (voice prints: a few numbers per
-person, never audio), the Names list and settings are stored on the device that made them. Speech
+person, never audio), the Names list and settings are stored on the device that made them unless you opt into cloud sync. Speech
 recognition and speaker recognition run on the device.
 
 ## The one-time model download
@@ -30,6 +30,16 @@ your device; Sign out removes it. Your Drive files are covered by Google's own p
 app's use of information received from Google APIs adheres to the
 [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy),
 including the Limited Use requirements.
+
+## Meeting sync (optional)
+
+In **More → Sync meetings**, sign into your Google account and explicitly turn on meeting sync
+on each device. The app transfers recordings, meeting metadata and transcripts (including speaker
+names and edits) to an app-created folder in your Drive using the same file-scoped permission.
+It retains cloud revisions and preserves separate copies of conflicting edits. Syncing meetings
+is optional even when the voice library already syncs. Turning it off stops future transfers
+and keeps existing copies. To remove cloud copies, delete the Meeting Recorder Meetings folder
+from Drive while meeting sync is off on all devices.
 
 ## Sharing
 

@@ -16,6 +16,10 @@ class Paths {
     if (Platform.isIOS) {
       final docs = (await getApplicationDocumentsDirectory()).path;
       final support = (await getApplicationSupportDirectory()).path;
+      // Resolve from iOS's sandbox; keep settings and the existing voice library together.
+      final recorderSupport = p.join(support, 'Meeting Recorder');
+      Places.dataDirOverride = recorderSupport;
+      Places.configDirOverride = recorderSupport;
       return Paths(docs, p.join(support, 'models'));
     }
     if (Platform.isAndroid) {

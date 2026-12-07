@@ -91,3 +91,6 @@ Windows and macOS decoders also resample differently from ffmpeg (see engine/imp
   within a frame or two there.
 - Two unrelated recordings can pass MIN_CONFIDENCE (0.3) when the best match overlaps only ~30 s:
   0.384 on two synthetic 12-minute recordings. A longer minimum overlap would change both apps.
+
+Meeting library sync is Flutter-only. It transfers files through an explicitly authorized Google
+Drive folder and does not change the Python reference transcription engine.
