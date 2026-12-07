@@ -12,10 +12,32 @@ import io.flutter.plugin.common.MethodChannel
 import kotlin.concurrent.thread
 
 class MainActivity : FlutterActivity() {
+    /** OneDrive sign-in waiting for the browser to come back (lib/sync/web_auth.dart). */
+    private var pendingAuth: MethodChannel.Result? = null
+    private var authScheme: String? = null
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val data = intent.data ?: return
+        if (data.scheme == authScheme) {
+            pendingAuth?.success(data.toString())
+            pendingAuth = null
+        }
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         val main = Handler(Looper.getMainLooper())
+
+        // lib/sync/web_auth.dart: open the sign-in page in the browser; onNewIntent gets the answer.
+        MethodChannel(messenger, "meeting_recorder/web_auth").setMethodCallHandler { call, result ->
+            if (call.method != "authenticate") return@setMethodCallHandler result.notImplemented()
+            pendingAuth?.error("cancelled", "Sign-in was started again.", null)
+            pendingAuth = result
+            authScheme = call.argument<String>("scheme")
+            startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(call.argument<String>("url"))))
+        }
 
         // lib/ui/decoder.dart: "Transcribe a file…" without ffmpeg.
         MethodChannel(messenger, "meeting_recorder/decode").setMethodCallHandler { call, result ->

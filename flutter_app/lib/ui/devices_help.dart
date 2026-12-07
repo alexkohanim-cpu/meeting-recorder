@@ -27,14 +27,15 @@ class DevicesHelp extends StatelessWidget {
             para('Meetings stay on the device that recorded them. To move one, open it and use Share '
                 '(phones and tablets) or Open folder (computers).'),
             para('Settings and the speech models stay on each device. Every device downloads the models once.'),
-            h('Keep your voices in step: Google Drive'),
-            para('Voices… > Google Drive > Sign in, on every device, with the same Google account. From then on '
+            h('Keep your voices in step: Google Drive or OneDrive'),
+            para('Voices… > Sync > Google Drive or OneDrive, on every device, with the same account. From then on '
                 'the voices sync by themselves: when the app opens, a few seconds after you name or forget someone, '
-                'and every 10 minutes while it is open. They are kept in a "Meeting Recorder" folder in your Drive; '
-                'the app can see nothing else there. Deleted voices go to Drive\'s trash.'),
+                'and every 10 minutes while it is open. They are kept in the app\'s own folder (Google Drive: "Meeting '
+                'Recorder"; OneDrive: Apps > Local Meeting Recorder); the app can see nothing else there. Deleted '
+                'voices go to the trash or recycle bin. Use the same service on all your devices.'),
             para('Forget, renaming a speaker and the Names list travel too. If two devices change the same thing '
                 'before they sync, the later change wins, and the Names list keeps the names from both.'),
-            h('Without Google Drive'),
+            h('Without cloud storage'),
             para('Voices… > Export… on the device that knows the voices, then Voices… > Import… on the other. '
                 'Send the file any way you like: e-mail, Google Drive, OneDrive, AirDrop, a USB stick.'),
             para('On computers you can instead keep the voice library in a folder that OneDrive or Google Drive '

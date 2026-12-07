@@ -351,8 +351,8 @@ class _VoicesDialogState extends State<VoicesDialog> {
   }
 }
 
-/// Voices… > Google Drive: sign in once and every device signed in to the same account keeps the
-/// same voices (sync/voice_sync.dart).
+/// Voices… > Sync: sign in once to Google Drive or OneDrive, and every device signed in to the same
+/// account keeps the same voices (sync/voice_sync.dart).
 class _DriveSync extends StatelessWidget {
   const _DriveSync();
 
@@ -364,16 +364,17 @@ class _DriveSync extends StatelessWidget {
       listenable: sync,
       builder: (context, _) {
         String status;
+        final where = sync.provider?.label ?? 'cloud storage';
         if (!sync.signedIn) {
-          status = 'Keep these voices in step on all your devices through your Google Drive. '
-              'The app sees only its own "Meeting Recorder" folder there.';
+          status = 'Keep these voices in step on all your devices through your own Google Drive or OneDrive. '
+              'The app sees only its own folder there.';
         } else if (sync.busy) {
-          status = 'Syncing with ${sync.email ?? 'Google Drive'}…';
+          status = 'Syncing with $where (${sync.email ?? '?'})…';
         } else if (sync.last != null) {
           final mins = DateTime.now().difference(sync.last!).inMinutes;
-          status = 'Synced with ${sync.email ?? 'Google Drive'} ${mins < 1 ? 'just now' : '$mins min ago'}.';
+          status = 'Synced with $where (${sync.email ?? '?'}) ${mins < 1 ? 'just now' : '$mins min ago'}.';
         } else {
-          status = 'Signed in to Google Drive as ${sync.email ?? '?'}.';
+          status = 'Signed in to $where as ${sync.email ?? '?'}.';
         }
         return Padding(
           padding: const EdgeInsets.only(bottom: 8),
@@ -381,10 +382,11 @@ class _DriveSync extends StatelessWidget {
             Row(children: [
               const Icon(Icons.cloud_sync_outlined, size: 18),
               const SizedBox(width: 6),
-              Text('Google Drive', style: Theme.of(context).textTheme.titleSmall),
+              Text(sync.signedIn ? where : 'Sync', style: Theme.of(context).textTheme.titleSmall),
               const Spacer(),
               if (!sync.signedIn)
-                TextButton(onPressed: sync.busy ? null : sync.signIn, child: const Text('Sign in'))
+                for (final c in sync.offered)
+                  TextButton(onPressed: sync.busy ? null : () => sync.signIn(c), child: Text(c.label))
               else ...[
                 TextButton(onPressed: sync.busy ? null : sync.syncNow, child: const Text('Sync now')),
                 TextButton(onPressed: sync.busy ? null : sync.signOut, child: const Text('Sign out')),

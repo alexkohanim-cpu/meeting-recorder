@@ -65,6 +65,15 @@ secret is the repository secret `GOOGLE_DESKTOP_SECRET`, passed to desktop relea
 `--dart-define`. A build without it simply has no Google Drive section. Scope: `drive.file` only
 (the app's own files), so the consent screen needs no Google review.
 
+## OneDrive sync (voice library)
+
+The Microsoft Entra app registration "Local Meeting Recorder" (public client; any work/school
+tenant and personal Microsoft accounts) has redirect URIs `http://localhost` (computers),
+`com.alexkohanim.meetingrecorder://auth` (Android; Entra allows no underscore in a scheme) and `msauth.com.alexkohanim.meetingRecorder://auth`
+(iPhone/iPad), and the delegated Graph permissions Files.ReadWrite.AppFolder, offline_access and
+User.Read. Its client ID is in `flutter_app/lib/sync/microsoft_config.dart`; there is no secret.
+A work or school tenant whose policy blocks user consent needs its admin to approve the app once.
+
 ## Not automated yet
 
 - **Code signing.** Builds are unsigned. Windows shows SmartScreen once ("More info" > "Run
