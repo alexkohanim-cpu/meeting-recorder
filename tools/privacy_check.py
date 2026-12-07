@@ -38,7 +38,7 @@ PATTERNS = [
         r"\b(10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3})\b")),
     ("Apple team ID", re.compile(r"DEVELOPMENT_TEAM\s*[=:]\s*(?!X{10})[A-Z0-9]{10}\b")),
     ("key or token", re.compile(r"(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|"
-                                r"-----BEGIN [A-Z ]*PRIVATE KEY-----|xox[abp]-[A-Za-z0-9-]{10,})")),
+                                r"-----BEGIN [A-Z ]*PRIVATE KEY-----|xox[abp]-[A-Za-z0-9-]{10,}|GOCSPX-[A-Za-z0-9_-]{10,})")),
 ]
 MAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 PLACEHOLDER_PATH = re.compile(r"/(home|Users)/(you|me|user|username|name|runner|<[^>]+>)\b")

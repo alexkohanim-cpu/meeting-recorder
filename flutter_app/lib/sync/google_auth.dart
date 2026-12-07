@@ -17,6 +17,9 @@ import 'google_drive.dart' show driveScope;
 
 bool get _mobile => Platform.isAndroid || Platform.isIOS;
 
+const noDriveAccess = 'Google Drive access was not allowed. Sign in again and, on Google\'s page, tick '
+    '"See, edit, create, and delete only the specific Google Drive files that you use with this app".';
+
 class GoogleAuth {
   GoogleAuth._();
   static final instance = GoogleAuth._();
@@ -184,6 +187,14 @@ class GoogleAuth {
       final j = jsonDecode(res.body) as Map;
       if (res.statusCode != 200 || j['refresh_token'] == null) {
         throw StateError('Google sign-in failed: ${j['error_description'] ?? j['error'] ?? res.statusCode}');
+      }
+      if (!'${j['scope'] ?? ''}'.split(' ').contains(driveScope)) {
+        // Google's consent page has a box per permission; signing in with the Drive one unticked
+        // succeeds, then every Drive request is refused (403).
+        try {
+          await http.post(Uri.parse('https://oauth2.googleapis.com/revoke'), body: {'token': j['refresh_token'] as String});
+        } catch (_) {}
+        throw StateError(noDriveAccess);
       }
       email = _emailOf(j['id_token'] as String?);
       _access = j['access_token'] as String;

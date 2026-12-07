@@ -78,7 +78,13 @@ class VoiceSync extends ChangeNotifier {
       if (lastResult!.changedHere) onChanged?.call();
     } catch (e) {
       error = '$e';
-      if ('$e'.contains('sign in again')) signedIn = false;
+      if ('$e'.contains('insufficient authentication scopes')) {
+        error = noDriveAccess; // signed in earlier without the Drive box ticked
+        await GoogleAuth.instance.signOut();
+        signedIn = false;
+      } else if ('$e'.contains('sign in again')) {
+        signedIn = false;
+      }
     } finally {
       busy = false;
       notifyListeners();

@@ -18,7 +18,7 @@ and [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md). **Contribute:** [CONTRIB
 (AI agents: [AGENTS.md](AGENTS.md)); how it works: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md);
 builds and releases: [docs/RELEASING.md](docs/RELEASING.md).
 
-MIT licensed (see `LICENSE`). The speech models are downloaded separately and have their own
+MIT licensed (see `LICENSE`). Privacy: [PRIVACY.md](PRIVACY.md). The speech models are downloaded separately and have their own
 licenses; see *Install notes*.
 
 ## Using it
