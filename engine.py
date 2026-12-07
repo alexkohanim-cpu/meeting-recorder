@@ -413,14 +413,25 @@ def read_words(audio, model, stage, progress):
     return words
 
 
+def same_word(a, b, near=0.5):
+    """The same spoken word in two readings: the models time it up to about 0.4 s apart."""
+    plain = [w["w"].strip(".,?!;:").lower() for w in (a, b)]
+    return plain[0] == plain[1] and abs(a["t"] - b["t"]) < near
+
+
 def fill_gaps(words, other, gap=1.5, pad=0.3, least=3):
-    """Keep every word; where there is a silence of gap seconds but the other reading heard speech, add it."""
+    """Keep every word; where there is a silence of gap seconds but the other reading heard speech, add it,
+    without the word at either edge when it is the one already there ("So So tell us")."""
     edges = [-1e9, *(w["t"] for w in words), 1e9]
     added = []
-    for lo, hi in zip(edges, edges[1:]):
+    for i, (lo, hi) in enumerate(zip(edges, edges[1:])):
         if hi - lo >= gap:
             heard = [w for w in other if lo + pad < w["t"] < hi - pad]
             if len(heard) >= least:
+                if i < len(words) and same_word(heard[-1], words[i]):
+                    heard.pop()
+                if heard and i > 0 and same_word(heard[0], words[i - 1]):
+                    heard.pop(0)
                 added += heard
     return sorted(words + added, key=lambda w: w["t"])
 

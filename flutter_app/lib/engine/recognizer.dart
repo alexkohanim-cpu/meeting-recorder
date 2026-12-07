@@ -91,8 +91,15 @@ class Recognizer {
   void free() => _rec.free();
 }
 
+/// engine.same_word: the same spoken word in two readings; the models time it up to about 0.4 s apart.
+bool sameWord(Word a, Word b, {double near = 0.5}) {
+  String plain(Word w) => w.w.replaceAll(RegExp(r'^[.,?!;:]+|[.,?!;:]+$'), '').toLowerCase();
+  return plain(a) == plain(b) && (a.t - b.t).abs() < near;
+}
+
 /// engine.fill_gaps: keep every word; where there is a silence of [gap] seconds but the other
-/// reading heard at least [least] words there, add them. Sorted by time, stably, as Python's sorted.
+/// reading heard at least [least] words there, add them, without the word at either edge when it is
+/// the one already there ("So So tell us"). Sorted by time, stably, as Python's sorted.
 List<Word> fillGaps(List<Word> words, List<Word> other, {double gap = 1.5, double pad = 0.3, int least = 3}) {
   final edges = [-1e9, for (final w in words) w.t, 1e9];
   final added = <Word>[];
@@ -100,7 +107,11 @@ List<Word> fillGaps(List<Word> words, List<Word> other, {double gap = 1.5, doubl
     final lo = edges[i], hi = edges[i + 1];
     if (hi - lo >= gap) {
       final heard = [for (final w in other) if (lo + pad < w.t && w.t < hi - pad) w];
-      if (heard.length >= least) added.addAll(heard);
+      if (heard.length >= least) {
+        if (i < words.length && sameWord(heard.last, words[i])) heard.removeLast();
+        if (heard.isNotEmpty && i > 0 && sameWord(heard.first, words[i - 1])) heard.removeAt(0);
+        added.addAll(heard);
+      }
     }
   }
   final all = [...words, ...added];
