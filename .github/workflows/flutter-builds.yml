@@ -35,7 +35,7 @@ jobs:
       - name: Python tests that need no speech models
         run: |
           pip install numpy scipy soundfile sherpa-onnx pytest
-          python -m pytest -q tests/test_names_list.py
+          python -m pytest -q tests/test_names_list.py tests/test_fill_gaps.py
           python tests/test_exact_engine.py
 
   windows:
