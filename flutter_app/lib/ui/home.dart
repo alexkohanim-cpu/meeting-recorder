@@ -25,6 +25,9 @@ import 'paths.dart';
 import 'recording_panel.dart';
 import '../engine/model_download.dart';
 import '../sync/voice_sync.dart';
+import '../sync/google_auth.dart';
+import '../sync/meeting_sync_controller.dart';
+import 'meeting_sync_dialog.dart';
 import 'devices_help.dart';
 import 'names_dialog.dart';
 import 'settings.dart';
@@ -39,6 +42,7 @@ class _HomePageState extends State<HomePage> {
   Paths? paths;
   Settings? settings;
   Recorder? recorder;
+  MeetingSyncController? meetingSync;
   final player = Player();
   List<Meeting> meetings = [];
 
@@ -124,7 +128,15 @@ class _HomePageState extends State<HomePage> {
         paths = p;
         settings = s;
         recorder = r;
+        meetingSync = MeetingSyncController(p.notes, s, (folder) {
+          final id = pth.basename(folder);
+          return (r.busy && r.folder == folder) || jobs.containsKey(id);
+        }, (folder) {
+          final id = pth.basename(folder);
+          return id == selected || id == _pageOpen;
+        }, refresh);
       });
+      unawaited(meetingSync!.start());
       refresh();
       timer = Timer.periodic(const Duration(seconds: 4), (_) {
         refresh();
@@ -137,6 +149,7 @@ class _HomePageState extends State<HomePage> {
   void dispose() {
     _changed.dispose();
     timer?.cancel();
+    meetingSync?.dispose();
     recorder?.dispose();
     player.dispose();
     super.dispose();
@@ -175,6 +188,7 @@ class _HomePageState extends State<HomePage> {
       if (error != null) errors[m.id] = error;
     });
     refresh();
+    meetingSync?.soon();
   }
 
   Future<void> transcribeMeeting(Meeting m) => meetingJob(m, JobKind.transcribe, 'Starting');
@@ -389,6 +403,9 @@ class _HomePageState extends State<HomePage> {
             case 'voices':
               await showDialog(context: context, builder: (_) => const VoicesDialog());
               refresh();
+            case 'meeting-sync':
+              final sync = meetingSync;
+              if (sync != null) await showMeetingSync(context, sync);
             case 'names':
               await showDialog(context: context, builder: (_) => const NamesDialog());
             case 'devices':
@@ -402,6 +419,8 @@ class _HomePageState extends State<HomePage> {
           const PopupMenuItem(value: 'suggest', child: Text('Suggest names in all meetings')),
           const PopupMenuItem(value: 'tidy', child: Text('Tidy short bits in all meetings')),
           const PopupMenuItem(value: 'voices', child: Text('Voices…')),
+          if (GoogleAuth.available && meetingSync != null)
+            const PopupMenuItem(value: 'meeting-sync', child: Text('Sync meetings…')),
           const PopupMenuItem(value: 'names', child: Text('Names list…')),
           const PopupMenuItem(value: 'devices', child: Text('Using several devices')),
           if (!onMobile) const PopupMenuItem(value: 'notes', child: Text('Open notes folder')),
@@ -632,7 +651,10 @@ class _HomePageState extends State<HomePage> {
       onRespeak: () => respeakMeeting(m),
       onAddSecond: () => addSecondRecording(m),
       onLearn: () => learn(m),
-      onChanged: refresh,
+      onChanged: () {
+        refresh();
+        meetingSync?.soon();
+      },
       onDeleted: () {
         setState(() => selected = null);
         if (_pageOpen == m.id) Navigator.of(context).pop(); // back to the list, not a deleted meeting
@@ -707,7 +729,8 @@ class MeetingRow extends StatelessWidget {
             : m.ready
                 ? ('Ready', scheme.primary)
                 : ('Unfinished', scheme.error);
-    final meta = [whenText(m.started), clock(liveSeconds ?? m.seconds), m.peopleText];
+    final conflictCopy = RegExp(r'-conflict-[0-9a-f]{10}(?:-[0-9]+)?$').hasMatch(m.id);
+    final meta = [if (conflictCopy) 'Conflicting copy', whenText(m.started), clock(liveSeconds ?? m.seconds), m.peopleText];
     return ListTile(
       selected: selected,
       onTap: onTap,

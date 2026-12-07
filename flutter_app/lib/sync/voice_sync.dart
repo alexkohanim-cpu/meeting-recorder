@@ -21,6 +21,25 @@ enum CloudProvider {
   final String label;
 }
 
+File _voiceState(Directory directory, CloudProvider provider, String? email) {
+  final account = (email ?? provider.name).replaceAll(RegExp(r'[^A-Za-z0-9@._-]'), '_');
+  return File(p.join(directory.path, '${provider.name}-$account.json'));
+}
+
+/// Connecting Google for meeting sync does not also turn on voice sync. Recover a
+/// pre-provider-picker Google choice only if this exact account already synced voices.
+CloudProvider? savedVoiceProvider(Directory directory, {String? googleEmail}) {
+  final choice = File(p.join(directory.path, 'provider'));
+  final saved = choice.existsSync() ? choice.readAsStringSync().trim() : '';
+  if (saved == 'off') return null;
+  final explicit = CloudProvider.values.where((provider) => provider.name == saved).firstOrNull;
+  if (explicit != null) return explicit;
+  if (googleEmail != null && _voiceState(directory, CloudProvider.google, googleEmail).existsSync()) {
+    return CloudProvider.google;
+  }
+  return null;
+}
+
 class VoiceSync extends ChangeNotifier {
   VoiceSync._();
   static final instance = VoiceSync._();
@@ -52,11 +71,11 @@ class VoiceSync extends ChangeNotifier {
 
   Future<void> start() async {
     if (!available) return;
-    final saved = _choice.existsSync() ? _choice.readAsStringSync().trim() : '';
-    // a device signed in to Google Drive before OneDrive existed has no choice saved: Google
-    provider = CloudProvider.values.where((x) => x.name == saved).firstOrNull ??
-        (GoogleAuth.available && await GoogleAuth.instance.signedIn() ? CloudProvider.google : null);
     try {
+      provider = savedVoiceProvider(_choice.parent);
+      if (provider == null && GoogleAuth.available && await GoogleAuth.instance.signedIn()) {
+        provider = savedVoiceProvider(_choice.parent, googleEmail: GoogleAuth.instance.email);
+      }
       signedIn = switch (provider) {
         CloudProvider.google => await GoogleAuth.instance.signedIn(),
         CloudProvider.onedrive => await MicrosoftAuth.instance.signedIn(),
@@ -95,7 +114,8 @@ class VoiceSync extends ChangeNotifier {
     if (provider == CloudProvider.onedrive) await MicrosoftAuth.instance.signOut();
     signedIn = false;
     last = null;
-    if (_choice.existsSync()) _choice.deleteSync();
+    _choice.parent.createSync(recursive: true);
+    _choice.writeAsStringSync('off');
     provider = null;
     notifyListeners();
   }
@@ -113,8 +133,7 @@ class VoiceSync extends ChangeNotifier {
     busy = true;
     notifyListeners();
     try {
-      final account = (email ?? which.name).replaceAll(RegExp(r'[^A-Za-z0-9@._-]'), '_');
-      final state = SyncState.load(File(p.join(voices.Places.configDir, 'sync', '${which.name}-$account.json')));
+      final state = SyncState.load(_voiceState(_choice.parent, which, email));
       final CloudFolder folder = which == CloudProvider.google
           ? GoogleDriveFolder(GoogleAuth.instance.token)
           : OneDriveFolder(MicrosoftAuth.instance.token);

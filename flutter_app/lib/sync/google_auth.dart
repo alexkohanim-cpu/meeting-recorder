@@ -27,7 +27,7 @@ class GoogleAuth {
   String? _access;
   DateTime _expires = DateTime(0);
   String? email;
-  bool _mobileReady = false;
+  Future<void>? _mobileInit;
   GoogleSignInAccount? _account;
 
   File get _store => File(p.join(Places.configDir, 'google-drive.json'));
@@ -51,11 +51,14 @@ class GoogleAuth {
   }
 
   Future<void> _initMobile() async {
-    if (_mobileReady) return;
-    await GoogleSignIn.instance.initialize(
-        clientId: Platform.isIOS ? googleIosClientId : null,
-        serverClientId: Platform.isAndroid ? googleWebClientId : null);
-    _mobileReady = true;
+    try {
+      await (_mobileInit ??= GoogleSignIn.instance.initialize(
+          clientId: Platform.isIOS ? googleIosClientId : null,
+          serverClientId: Platform.isAndroid ? googleWebClientId : null));
+    } catch (_) {
+      _mobileInit = null;
+      rethrow;
+    }
   }
 
   /// Ask the user to sign in (opens the browser or the phone's account picker).

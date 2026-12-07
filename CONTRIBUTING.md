@@ -35,7 +35,8 @@ The repository is public and the app handles other people's voices, so:
   in your own voice library and Names list (they never leave your computer). Put extra private
   words in `~/.config/meeting-recorder/private-words.txt`, one per line.
 - A false alarm: add `privacy-ok` to that line with a short reason, and mention it in the PR.
-- The app itself must not send anything anywhere except the model download.
+- The app may connect for model downloads and user-enabled cloud sync. Meeting sync requires a
+  separate opt-in, even when the voice library already syncs.
 
 ## Making a change
 
