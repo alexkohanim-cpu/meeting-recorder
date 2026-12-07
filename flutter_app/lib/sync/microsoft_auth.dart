@@ -29,7 +29,7 @@ class MicrosoftAuth {
   File get _store => File(p.join(Places.configDir, 'onedrive.json'));
 
   static String get _mobileRedirect =>
-      Platform.isIOS ? 'msauth.com.alexkohanim.meetingRecorder://auth' : 'com.alexkohanim.meeting_recorder://auth';
+      Platform.isIOS ? 'msauth.com.alexkohanim.meetingRecorder://auth' : 'com.alexkohanim.meetingrecorder://auth';
 
   Future<bool> signedIn() async {
     final s = _saved();
