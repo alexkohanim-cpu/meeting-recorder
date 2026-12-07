@@ -1,18 +1,18 @@
 // Signing in to OneDrive (Microsoft identity platform v2, the "common" endpoint: work/school and
 // personal Microsoft accounts) for voice-library sync. A public client with PKCE, no secret:
 // computers open the browser and receive the code on http://localhost; phones and the iPad use the
-// system's sign-in sheet (flutter_web_auth_2) with the app's own URL scheme. The refresh token is
+// browser (Android) or Apple's sign-in sheet with the app's own URL scheme (web_auth.dart). The refresh token is
 // kept in the settings folder, readable by the user only; Microsoft rotates it on every refresh.
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'package:crypto/crypto.dart';
-import 'package:flutter_web_auth_2/flutter_web_auth_2.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:url_launcher/url_launcher.dart';
 import '../engine/voices.dart' show Places;
 import 'microsoft_config.dart';
+import 'web_auth.dart';
 
 const _authority = 'https://login.microsoftonline.com/common/oauth2/v2.0';
 const _scopes = 'Files.ReadWrite.AppFolder offline_access User.Read openid profile email';
@@ -56,8 +56,7 @@ class MicrosoftAuth {
     Map<String, String> answer;
     if (Platform.isAndroid || Platform.isIOS) {
       redirect = _mobileRedirect;
-      final back = await FlutterWebAuth2.authenticate(
-          url: authorize(redirect).toString(), callbackUrlScheme: redirect.split(':').first);
+      final back = await webAuth(authorize(redirect).toString(), redirect.split(':').first);
       answer = Uri.parse(back).queryParameters;
     } else {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
