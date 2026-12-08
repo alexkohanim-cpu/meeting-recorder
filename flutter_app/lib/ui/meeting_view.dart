@@ -340,7 +340,7 @@ class _MeetingViewState extends State<MeetingView> {
 
   Widget playBar(BuildContext context) {
     final len = player.length > 0 ? player.length : (m.seconds ?? 0);
-    return Row(children: [
+    final bar = Row(children: [
       IconButton.filledTonal(
         tooltip: player.playing ? 'Pause' : 'Play',
         icon: Icon(player.playing ? Icons.pause : Icons.play_arrow),
@@ -354,7 +354,11 @@ class _MeetingViewState extends State<MeetingView> {
         ),
       ),
       Text('${clock(player.position)} / ${clock(len)}', style: const TextStyle(fontFeatures: [FontFeature.tabularFigures()])),
-      if (player.error != null) Padding(padding: const EdgeInsets.only(left: 8), child: Tooltip(message: player.error!, child: const Icon(Icons.error_outline))),
+    ]);
+    if (player.error == null) return bar;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      bar,
+      Text(player.error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
     ]);
   }
 

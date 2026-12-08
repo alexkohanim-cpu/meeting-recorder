@@ -1,0 +1,43 @@
+# The iPad app on a simulator: does a recording play back, also after recording? About 20 minutes, so
+# only for pull requests that touch recording or playback, or by hand.
+name: iPad playback
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - flutter_app/lib/record/**
+      - flutter_app/integration_test/playback_test.dart
+      - flutter_app/pubspec.lock
+      - flutter_app/ios/**
+      - .github/workflows/ipad-playback.yml
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  simulator:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: flutter_app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.2"
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: Start an iPad simulator
+        run: |
+          id=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print([x['udid'] for k in sorted(d) if 'iOS' in k for x in d[k] if 'iPad' in x['name']][-1])")
+          xcrun simctl boot "$id" && xcrun simctl bootstatus "$id" -b
+          echo "SIM=$id" >> "$GITHUB_ENV"
+          system_profiler SPAudioDataType
+      - name: The app is installed and may use the microphone
+        run: |
+          flutter build ios --simulator --debug
+          xcrun simctl install "$SIM" build/ios/iphonesimulator/*.app
+          xcrun simctl privacy "$SIM" grant microphone com.alexkohanim.meetingRecorder
+      - name: Play a recording in the app
+        run: flutter test integration_test/playback_test.dart -d "$SIM"

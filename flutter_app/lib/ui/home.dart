@@ -136,11 +136,13 @@ class _HomePageState extends State<HomePage> {
           return id == selected || id == _pageOpen;
         }, refresh);
       });
+      player.prepare = r.readyToPlay;
       unawaited(meetingSync!.start());
       refresh();
       timer = Timer.periodic(const Duration(seconds: 4), (_) {
         refresh();
-        if (!r.busy) r.refreshMics();
+        // listing microphones puts an iPad's audio session back in recording mode: not while playing
+        if (!r.busy && !(Platform.isIOS && player.playing)) r.refreshMics();
       });
     }();
   }
