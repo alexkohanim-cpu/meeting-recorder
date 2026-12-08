@@ -1,8 +1,18 @@
-# The iPad app on a simulator: does a recording play back?
+# The iPad app on a simulator: does a recording play back, also after recording? About 20 minutes, so
+# only for pull requests that touch recording or playback, or by hand.
 name: iPad playback
 on:
-  push:
-    branches: [ipad-playback]
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - flutter_app/lib/record/**
+      - flutter_app/integration_test/playback_test.dart
+      - flutter_app/pubspec.lock
+      - flutter_app/ios/**
+      - .github/workflows/ipad-playback.yml
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   simulator:
     runs-on: macos-latest

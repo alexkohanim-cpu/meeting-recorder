@@ -14,6 +14,9 @@ class Player extends ChangeNotifier {
   String? error;
   Timer? _timer;
 
+  /// Called before playing: puts the iPad's audio session in playback mode (Recorder.readyToPlay).
+  Future<void> Function()? prepare;
+
   Future<bool> _init() async {
     final s = SoLoud.instance;
     if (s.isInitialized) return true;
@@ -31,13 +34,23 @@ class Player extends ChangeNotifier {
     if (file == path) return;
     await unload();
     path = file;
-    if (file == null || !await _init()) return;
+    error = null;
+    if (file != null) await _open(file);
+  }
+
+  Future<void> _open(String file) async {
+    if (!await _init() || path != file) return;
     try {
-      _src = await SoLoud.instance.loadFile(file, mode: LoadMode.disk);
-      length = SoLoud.instance.getLength(_src!).inMilliseconds / 1000;
+      final src = await SoLoud.instance.loadFile(file, mode: LoadMode.disk);
+      if (path != file || _src != null) {
+        await SoLoud.instance.disposeSource(src); // another meeting was opened meanwhile
+        return;
+      }
+      _src = src;
+      length = SoLoud.instance.getLength(src).inMilliseconds / 1000;
       error = null;
     } catch (e) {
-      error = 'Could not open the recording: $e';
+      if (path == file) error = 'Could not open the recording: $e';
     }
     notifyListeners();
   }
@@ -58,19 +71,30 @@ class Player extends ChangeNotifier {
   bool get _alive => _h != null && SoLoud.instance.getIsValidVoiceHandle(_h!);
 
   Future<void> playFrom(double seconds) async {
-    if (_src == null) return;
+    final file = path;
+    if (file == null) return;
+    if (_src == null) await _open(file); // it did not open before: try again
+    try {
+      await prepare?.call();
+    } catch (_) {} // play anyway: at worst the sound comes from the speaker
+    if (_src == null || path != file) return;
     final s = SoLoud.instance;
-    if (!_alive) _h = s.play(_src!, paused: true);
-    s.seek(_h!, Duration(milliseconds: (seconds * 1000).round()));
-    s.setPause(_h!, false);
-    playing = true;
-    position = seconds;
-    _follow();
+    try {
+      if (!_alive) _h = s.play(_src!, paused: true);
+      s.seek(_h!, Duration(milliseconds: (seconds * 1000).round()));
+      s.setPause(_h!, false);
+      playing = true;
+      position = seconds;
+      error = null;
+      _follow();
+    } catch (e) {
+      playing = false;
+      error = 'Could not play the recording: $e';
+    }
     notifyListeners();
   }
 
   Future<void> toggle() async {
-    if (_src == null) return;
     if (playing && _alive) {
       SoLoud.instance.setPause(_h!, true);
       playing = false;

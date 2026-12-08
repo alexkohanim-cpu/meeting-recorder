@@ -23,7 +23,7 @@ void main() {
     File(wav).writeAsBytesSync(wavBytes([for (var i = 0; i < 16000 * 20; i++) 0.2 * sin(2 * pi * 440 * i / 16000)]));
   });
   tearDownAll(() => dir.deleteSync(recursive: true));
-  setUp(() => player = Player());
+  setUp(() => player = Player()..prepare = recorder.readyToPlay);
   tearDown(() => player.unload());
 
   Future<void> plays(String when) async {
@@ -44,6 +44,16 @@ void main() {
   testWidgets('plays after the microphones were listed', (t) => t.runAsync(() async {
         await recorder.refreshMics();
         await plays('after listing microphones');
+      }));
+
+  testWidgets('a recording that cannot be opened says so, and Play tries again', (t) => t.runAsync(() async {
+        final late = p.join(dir.path, 'late.wav');
+        await player.load(late);
+        expect(player.error, contains('Could not open the recording'));
+        File(wav).copySync(late);
+        await player.playFrom(0);
+        expect(player.error, isNull);
+        expect(player.playing, isTrue);
       }));
 
   testWidgets('plays after a recording', (t) => t.runAsync(() async {

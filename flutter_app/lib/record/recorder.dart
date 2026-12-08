@@ -157,6 +157,15 @@ class Recorder extends ChangeNotifier {
     } catch (_) {}
   }
 
+  /// Before playing a meeting on an iPad or iPhone: the audio session goes from recording to playback,
+  /// so the sound follows the connected headphones or speaker (a recording leaves it on the device's own
+  /// speaker). Never while recording: that would cut the microphone. Recording switches it back.
+  Future<void> readyToPlay() async {
+    if (!Platform.isIOS || busy || _testing) return;
+    await _rec.ios?.setAudioSessionCategory(category: IosAudioCategory.playback, options: const []);
+    await _rec.ios?.setAudioSessionActive(true);
+  }
+
   RecordConfig _config(Mic? mic) => RecordConfig(
         encoder: AudioEncoder.pcm16bits,
         sampleRate: 16000,
