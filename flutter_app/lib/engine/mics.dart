@@ -4,8 +4,27 @@ import 'dart:math' show sqrt;
 
 enum MicKind { usb, bluetooth, builtin, jack, other }
 
-MicKind micKind(String id, String name) {
+/// [type] is what the system says the device is connected by (the record package's
+/// InputDeviceType name: Windows reads it from the device path, macOS from its transport). Linux
+/// and the Python app have no type, so names decide there. A speakerphone on Windows is named like
+/// "Microphone (Jabra Link 390)", with no "usb" in it: without the type, Auto chose the laptop's
+/// own mic over it.
+MicKind micKind(String id, String name, [String type = 'unknown']) {
   final text = '$id $name'.toLowerCase();
+  switch (type) {
+    case 'usb':
+    case 'thunderbolt':
+      return MicKind.usb;
+    case 'bluetoothSco':
+    case 'bluetoothA2dp':
+    case 'bluetoothLe':
+      return MicKind.bluetooth;
+    case 'wiredHeadset':
+    case 'lineIn':
+      return MicKind.jack;
+    case 'builtIn': // Windows calls the laptop's headset jack built in too
+      return _jackWords.any(text.contains) ? MicKind.jack : MicKind.builtin;
+  }
   if (text.contains('usb')) return MicKind.usb;
   if (['bluez', 'bluetooth', 'airpods', 'hands-free', 'handsfree'].any(text.contains)) return MicKind.bluetooth;
   if (['digital microphone', 'microphone array', 'internal microphone', 'built-in microphone', 'macbook', 'ipad microphone', 'iphone microphone']
@@ -13,15 +32,18 @@ MicKind micKind(String id, String name) {
       id.endsWith('_6__source')) {
     return MicKind.builtin;
   }
-  if (['headphones stereo microphone', 'headset microphone', 'headphone mic', 'external microphone', 'mic jack', 'front mic', 'rear mic']
-      .any(text.contains)) {
-    return MicKind.jack;
-  }
+  if (_jackWords.any(text.contains)) return MicKind.jack;
+  if (_speakerphoneWords.any(text.contains)) return MicKind.usb;
   return MicKind.other;
 }
 
-String micLabel(String id, String name) {
-  switch (micKind(id, name)) {
+const _jackWords = ['headphones stereo microphone', 'headset microphone', 'headphone mic', 'external microphone', 'mic jack', 'front mic', 'rear mic'];
+
+/// Room speakerphones and their wireless dongles, for when the system gives no type.
+const _speakerphoneWords = ['jabra', 'speakerphone'];
+
+String micLabel(String id, String name, [String type = 'unknown']) {
+  switch (micKind(id, name, type)) {
     case MicKind.builtin:
       return 'Built-in mic (this computer)';
     case MicKind.jack:
@@ -37,10 +59,10 @@ String micLabel(String id, String name) {
 
 /// Auto: a USB mic, else the built-in one, else another, else a Bluetooth headset (it mostly hears
 /// whoever wears it), never the empty headset jack unless nothing else exists.
-T? bestMic<T>(List<T> mics, String Function(T) id, String Function(T) name) {
+T? bestMic<T>(List<T> mics, String Function(T) id, String Function(T) name, [String Function(T)? type]) {
   for (final wanted in [MicKind.usb, MicKind.builtin, MicKind.other, MicKind.bluetooth]) {
     for (final m in mics) {
-      if (micKind(id(m), name(m)) == wanted) return m;
+      if (micKind(id(m), name(m), type?.call(m) ?? 'unknown') == wanted) return m;
     }
   }
   return mics.isEmpty ? null : mics.first;

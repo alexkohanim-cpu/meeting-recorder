@@ -20,7 +20,7 @@ import 'stay_running.dart';
 enum RecState { idle, recording, paused }
 
 class Mic {
-  Mic(this.device) : label = micLabel(device.id, device.label);
+  Mic(this.device) : label = micLabel(device.id, device.label, device.type.name);
   final InputDevice device;
   final String label;
   String get id => device.id;
@@ -73,7 +73,7 @@ class Recorder extends ChangeNotifier {
   double get seconds => _wav?.seconds ?? 0;
   bool get busy => state != RecState.idle;
 
-  Mic? get auto => bestMic<Mic>(mics, (m) => m.id, (m) => m.device.label);
+  Mic? get auto => bestMic<Mic>(mics, (m) => m.id, (m) => m.device.label, (m) => m.device.type.name);
   Mic? get wanted => (chosen?.startsWith('bt:') ?? false) ? (_headsetMic(chosen!.substring(3)) ?? auto) : (mics.where((m) => m.id == chosen).firstOrNull ?? auto);
   String nameOf(String? id) {
     final card = btInUse.keys.where((c) => _headsetMic(c)?.id == id).firstOrNull;

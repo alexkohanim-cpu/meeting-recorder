@@ -110,15 +110,24 @@ def chunks(audio, low=18.0, high=28.0):
         start = cut
 
 
-def words_of(result, offset):
-    words = []
-    for token, t in zip(result.tokens, result.timestamps):
+def words_of(result, offset, scored=False):
+    """Words from tokens ("▁" starts a word). scored: each word also gets "lp", the mean
+    log-probability of its tokens (how sure the model is), which combine uses to choose words."""
+    words, lps = [], []
+    probs = list(result.ys_log_probs) if scored else []
+    for k, (token, t) in enumerate(zip(result.tokens, result.timestamps)):
         token = token.replace("▁", " ")
         if token.startswith(" ") or not words:
             words.append({"t": offset + t, "end": offset + t + 0.08, "w": token.strip()})
+            lps.append([])
         else:
             words[-1]["w"] += token
             words[-1]["end"] = offset + t + 0.08
+        if scored:
+            lps[-1].append(float(probs[k]) if k < len(probs) else 0.0)
+    if scored:
+        for w, p in zip(words, lps):
+            w["lp"] = twomic._mean(p)
     return [w for w in words if w["w"]]
 
 
@@ -404,12 +413,12 @@ def import_file(path):
     return folder
 
 
-def read_words(audio, model, stage, progress):
+def read_words(audio, model, stage, progress, scored=False):
     rec = recognizer(threads=6, model=model)
     words = []
     for offset, piece in chunks(audio):
         progress(stage, offset / max(len(audio), 1))
-        words += words_of(decode(rec, piece), offset / RATE)
+        words += words_of(decode(rec, piece), offset / RATE, scored)
     return words
 
 
@@ -560,13 +569,16 @@ def combine(folder, second, people=0, progress=lambda *a: None):
     meta_path.write_text(json.dumps(meta), encoding="utf-8")
     if path.exists() and not (folder / "transcript-before-combine.json").exists():
         shutil.copy2(path, folder / "transcript-before-combine.json")
-    words_a = old.get("words") or read_words(a, ASR_NAME, "Writing the transcript", progress)
-    words_b = read_words(b2, ASR_NAME, "Reading the second recording", progress)
+    # both read again with how sure the model is of each word (the saved words do not keep that)
+    words_a = read_words(a, ASR_NAME, "Reading this recording again", progress, scored=True)
+    words_b = read_words(b2, ASR_NAME, "Reading the second recording", progress, scored=True)
     if FILL and (MODELS / ASR_MODELS[FILL_NAME]).exists():
+        words_a = fill_gaps(words_a, read_words(a, FILL_NAME, "Checking this recording for missed words",
+                                                progress, scored=True))
         words_b = fill_gaps(words_b, read_words(b2, FILL_NAME, "Checking the second recording for missed words",
-                                                progress))
-    choice, frame = twomic.frame_choice(a, b2)
-    words = [{k: v for k, v in w.items() if k != "src"} for w in twomic.fuse_words(words_a, words_b, choice, frame)]
+                                                progress, scored=True))
+    words = [{k: v for k, v in w.items() if k not in ("src", "lp")}
+             for w in twomic.fuse_stretches(words_a, words_b, a, b2)]
     na, nb = normalize(a), normalize(b2)
     pa, spans = speakers.embed(na, words, VOICE_MODEL, lambda st, f: progress("Telling speakers apart", f / 2))
     pb, _ = speakers.embed(nb, words, VOICE_MODEL, lambda st, f: progress("Telling speakers apart", 0.5 + f / 2))

@@ -66,8 +66,8 @@ class Recognizer {
       _rec.decode(stream);
       final exact = ExactResults.open();
       if (exact != null) {
-        final (tokens, times) = exact.read(stream);
-        words.addAll(wordsOf(tokens, times, a / rate));
+        final (tokens, times, logProbs) = exact.read(stream);
+        words.addAll(wordsOf(tokens, times, a / rate, logProbs));
       } else {
         final r = _rec.getResult(stream);
         words.addAll(wordsOf(r.tokens, [for (final t in r.timestamps) t.toDouble()], a / rate));
