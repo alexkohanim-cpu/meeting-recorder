@@ -4,8 +4,9 @@ other), combined after the meeting into one transcript.
 1. align()      finds where the second recording sits on the first one's clock, and how fast its
                 clock runs, from the loudness pattern of both (no shared clock is needed).
 2. warp()       puts the second recording on the first one's timeline.
-3. frame_choice() for every stretch of speech, which recording hears it better (louder, by DECIDE dB).
-4. fuse_words() takes the words of each stretch from the recording that heard it better.
+3. fuse_stretches() takes the words of each stretch of speech from the recording that heard it
+                better: the one the speech model is surer of, helped by loudness and word count.
+                (frame_choice() and fuse_words(), the loudness-only rule it replaced, stay for comparison.)
 5. seat_prints() voice prints from both recordings plus where the voice sits between them (how much
                 louder it is on one than the other): people with similar voices in different seats
                 come apart.
@@ -21,7 +22,16 @@ reference = names checked by hand on the phone's transcript, which favours the p
   first device alone       23.9%      24.2%           88.5%     94.4%    98.2%
   second device alone      25.2%      20.7%           90.2%     65.8%    93.6%
   combined (this file)     21.6%      22.5%           93.3%     96.1%    97.0%
-Combined always beat the first recording alone. Grouping by both voice prints without the seat
+Combined always beat the first recording alone. Words chosen by fuse_stretches (2026-12-10; the
+rule was tuned on IS1009a and ES2004a, then checked on three meetings it had not seen):
+  word error rate     A alone   B alone   loudness (fuse_words)   fuse_stretches
+  IS1009a              22.8%     26.4%          21.8%                 21.1%
+  ES2004a              24.2%     20.9%          22.6%                 18.5%
+  ES2004b (unseen)     17.5%     17.4%          18.7%                 16.0%
+  IS1009b (unseen)     16.7%     16.4%          16.0%                 14.9%
+  TS3003a (unseen)     20.5%     26.4%          18.9%                 18.1%
+On two speakerphones in a real room it also took "90 seconds" where the louder one heard "10".
+Grouping by both voice prints without the seat
 collapsed to 67% on ES2004a (one poor device spoils it); the seat prevents that. Tighter word
 choice (DECIDE 0-2 dB) helped one meeting and hurt the other; 3 dB is the best compromise.
 Alignment on the real meeting matched the hand alignment to 0.02 s.
@@ -30,7 +40,11 @@ import numpy as np
 
 RATE = 16000
 HOP = 160           # 10 ms loudness frames for alignment
-DECIDE = 3.0        # dB: the second recording's words are used where it is this much louder
+DECIDE = 3.0        # dB: frame_choice's loudness rule (the words are chosen by fuse_stretches)
+GAP = 0.3           # s of silence in both readings that ends a stretch of speech
+LEVEL_WEIGHT = 0.03  # mean log-probability per dB the second recording is louder than usual
+COUNT_WEIGHT = 0.05  # per word one reading heard more than the other
+NO_WORDS = -9.0     # the mean log-probability of a reading that heard nothing in a stretch
 SEAT_WEIGHT = 0.25  # seat vs the two voice prints (each 1); best on AMI IS1009a + ES2004a and kept the real meeting at 7 voices
 SEAT_RANGE = 15.0   # dB of level difference that maps to opposite ends of the table
 MIN_CONFIDENCE = 0.3  # loudness patterns must line up at least this well (the real meeting: 0.76)
@@ -136,6 +150,56 @@ def fuse_words(words_a, words_b, choice, frame):
     out = [dict(w, src="a") for w in words_a if not pick(w)]
     out += [dict(w, src="b") for w in words_b if pick(w)]
     out.sort(key=lambda w: w["t"])
+    return out
+
+
+def stretches(words_a, words_b, gap=GAP):
+    """Stretches of speech: [start, end] of runs of words from either reading with no silence of
+    more than gap seconds between them."""
+    out = []
+    for t, end in sorted((w["t"], w["end"]) for w in words_a + words_b):
+        if out and t - out[-1][1] <= gap:
+            out[-1][1] = max(out[-1][1], end)
+        else:
+            out.append([t, end])
+    return out
+
+
+def _mean(xs):
+    total = 0.0
+    for x in xs:
+        total += x
+    return total / len(xs)
+
+
+def _median(xs):
+    s = sorted(xs)
+    n = len(s)
+    return s[n // 2] if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 2
+
+
+def fuse_stretches(words_a, words_b, a, b2):
+    """For each stretch of speech, all the words of the reading that heard it better: the one the
+    speech model is surer of (mean log-probability of its words, "lp"), helped a little by being
+    louder than usual and by having heard more words. Loudness alone (fuse_words) kept the louder
+    device's wrong words ("10 seconds" where the other device heard "90 seconds"); a device that
+    dropped words tends to be sure of the few it kept, hence the word count."""
+    spans = stretches(words_a, words_b)
+    if not spans:
+        return []
+    gaps = [float(y - x) for x, y in zip(level_db(a, spans), level_db(b2, spans))]
+    usual = _median(gaps)
+    out, i, j = [], 0, 0
+    for (s, e), gap in zip(spans, gaps):
+        xa, xb = [], []
+        while i < len(words_a) and words_a[i]["t"] <= e:
+            xa.append(words_a[i]); i += 1
+        while j < len(words_b) and words_b[j]["t"] <= e:
+            xb.append(words_b[j]); j += 1
+        ma = _mean([w["lp"] for w in xa]) if xa else NO_WORDS
+        mb = _mean([w["lp"] for w in xb]) if xb else NO_WORDS
+        score = (mb - ma) + LEVEL_WEIGHT * (gap - usual) + COUNT_WEIGHT * (len(xb) - len(xa))
+        out += [dict(w, src="b") for w in xb] if score > 0 else [dict(w, src="a") for w in xa]
     return out
 
 

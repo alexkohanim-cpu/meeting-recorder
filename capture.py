@@ -48,7 +48,15 @@ def mic_kind(mid, name):
     if any(k in text for k in ("headphones stereo microphone", "headset microphone", "headphone mic",
                                "external microphone", "mic jack", "front mic", "rear mic")):
         return "jack"
+    if any(k in text for k in SPEAKERPHONE_WORDS):
+        return "usb"
     return "other"
+
+
+# Room speakerphones and their wireless dongles: Windows names one "Microphone (Jabra Link 390)", with
+# no "usb" in it, and Auto chose the laptop's own mic over it. (The Flutter app also asks the system
+# how a device is connected, which the soundcard library here cannot.)
+SPEAKERPHONE_WORDS = ("jabra", "speakerphone")
 
 
 def mic_label(mid, name):

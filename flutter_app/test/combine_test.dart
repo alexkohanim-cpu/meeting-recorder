@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meeting_recorder/engine/combine.dart';
+import 'package:meeting_recorder/engine/numerics.dart' show f32;
 
 /// Speech-like loudness: bursts of noise of random length and level, with pauses.
 Float32List talk(int seconds, int seed) {
@@ -57,5 +58,47 @@ void main() {
     ];
     final out = fuseWords(a, b, [false, true, false], 0.2);
     expect([for (final w in out) w['w']], ['a1', 'b2', 'a3']);
+  });
+
+  // tests/test_combine_words.py: the same input, the same words expected from Python.
+  Map<String, dynamic> w(double t, String word, double lp) => {'t': t, 'end': t + 0.08, 'w': word, 'lp': lp};
+  final wa = [
+    w(0.0, 'a1', -0.1), w(0.2, 'a2', -0.1), // a surer: a
+    w(1.0, 'ten', -0.6), w(1.2, 'seconds', -0.2), // b surer: b
+    w(2.0, 'a5', -0.01), // b heard 3 more words: b
+    w(3.0, 'a6', -0.3), w(3.2, 'a7', -0.3), // b heard nothing: a
+    w(4.0, 'a8', -0.2), w(4.2, 'a9', -0.2), // same, b 10 dB louder: b
+  ];
+  final wb = [
+    w(0.0, 'b1', -0.5), w(0.2, 'b2', -0.5),
+    w(1.0, 'ninety', -0.05), w(1.2, 'seconds', -0.05),
+    w(2.0, 'b5', -0.15), w(2.1, 'b6', -0.15), w(2.2, 'b7', -0.15), w(2.3, 'b8', -0.15),
+    w(4.0, 'b9', -0.2), w(4.2, 'b10', -0.2),
+  ];
+  (Float32List, Float32List) squareWaves() {
+    final a = Float32List(5 * 16000);
+    for (var i = 0; i < a.length; i++) {
+      a[i] = (i ~/ 40).isEven ? 0.1 : -0.1;
+    }
+    final b = Float32List.fromList(a);
+    final louder = f32(3.1622777);
+    for (var i = 4 * 16000; i < (4.5 * 16000).toInt(); i++) {
+      b[i] = f32(b[i] * louder);
+    }
+    return (a, b);
+  }
+
+  test('stretches of speech, as Python finds them', () {
+    expect(stretches(wa, wb), [
+      [0.0, 0.28], [1.0, 1.28], [2.0, 2.38], [3.0, 3.2800000000000002], [4.0, 4.28]
+    ]);
+  });
+
+  test('fuseStretches keeps the surer reading, helped by loudness and word count', () {
+    final (a, b) = squareWaves();
+    final out = fuseStretches(wa, wb, a, b);
+    expect([for (final x in out) x['w']], ['a1', 'a2', 'ninety', 'seconds', 'b5', 'b6', 'b7', 'b8', 'a6', 'a7', 'b9', 'b10']);
+    expect([for (final x in out) x['src']], ['a', 'a', 'b', 'b', 'b', 'b', 'b', 'b', 'a', 'a', 'b', 'b']);
+    expect(fuseStretches([], [], a, b), isEmpty);
   });
 }

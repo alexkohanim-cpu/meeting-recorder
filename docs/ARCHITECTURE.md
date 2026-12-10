@@ -28,8 +28,9 @@ record or import  ->  audio (16 kHz mono)  ->  words  ->  voices  ->  speakers  
 6. **Transcript.** `transcript.json` (words, times, speakers, names) and `transcript.md`.
 
 **Add 2nd recording** (`combine.py` / `combine.dart`) lines a second device's recording up with the
-first by their loudness patterns (no shared clock needed), corrects clock drift, takes each stretch's
-words from whichever device heard it louder, and groups speakers with both devices' voice prints plus
+first by their loudness patterns (no shared clock needed), corrects clock drift, reads both again
+keeping how sure the model is of each word, takes each stretch's words from the device it is surer
+of (helped by loudness and word count), and groups speakers with both devices' voice prints plus
 "seat" (which device someone was nearer).
 
 ## Folders
@@ -89,5 +90,9 @@ engine can be measured as a change, not lost in noise.
 - Joining two voices automatically because both match one known person: it joined different people.
 - A speaker-change cost to keep trailing words with the previous speaker: worse on every set; the
   "Same as before" quick pick is the better tool.
+- Choosing a second recording's words by the model's confidence alone (mean log-probability per
+  stretch): better on AMI ES2004a (WER 0.226 to 0.201), worse on IS1009a (0.218 to 0.238). A
+  reading that dropped words is sure of the few it kept; adding the word count (and a little
+  loudness) fixed both.
 - `np.polyfit` for the clock fit: LAPACK's rounding made Python and Dart differ in the last bit,
   which moved 6 words. Both apps now use the same closed-form least squares.

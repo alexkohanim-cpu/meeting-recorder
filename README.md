@@ -112,11 +112,17 @@ else. Typing a name also offers these names. Remove people who have left, or **C
 end of the table, a phone at the other), open the meeting and press **Add 2nd recording…**, then pick
 the other recording (a phone recorder's `.zip` download works as it is). The app lines the two up by
 their sound, so the devices need no shared clock and can start at different times; then it rewrites
-the transcript: each stretch's words come from the device that heard it louder, and speakers are told
-apart with both recordings. Typed names stay with their voices, the previous transcript is kept as
-`transcript-before-combine.json`, and the aligned second recording is saved as `second.flac`. It takes
-about as long as transcribing the meeting, so do it plugged in. A recording that does not line up
-(another meeting) is refused.
+the transcript: each stretch's words come from the device that heard it more clearly (the one the
+speech model is surer of, helped by which was louder), and speakers are told apart with both
+recordings. Typed names stay with their voices, the previous transcript is kept as
+`transcript-before-combine.json`, and the aligned second recording is saved as `second.flac`. Both
+recordings are read again, so it takes about twice as long as transcribing the meeting: do it
+plugged in. A recording that does not line up (another meeting) is refused.
+
+Two people can each record with their own computer and speakerphone (for example a Jabra Speak2 75
+on its USB dongle) and merge afterwards: one sends their recording (**Share → Recording**), the
+other adds it with **Add 2nd recording…**. Auto picks a USB or wireless speakerphone over the
+computer's own microphone; check the list says so before a meeting.
 
 **Same voices on another computer.** The library is a folder of small files (voice prints and
 times, never audio): `~/.local/share/meeting-recorder/voices/`, one folder per person, one file per
