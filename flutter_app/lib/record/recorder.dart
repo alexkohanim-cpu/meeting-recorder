@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart' show ChangeNotifier, ValueNotifier
 import 'package:path/path.dart' as p;
 import 'package:record/record.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
+import '../engine/meeting_metadata.dart';
 import '../engine/mics.dart';
 import '../engine/mix.dart';
 import '../engine/wav_writer.dart';
@@ -342,12 +343,12 @@ class Recorder extends ChangeNotifier {
     _wav?.close();
     final done = folder;
     if (done != null) {
-      final meta = File(p.join(done, 'meeting.json'));
       try {
-        final j = jsonDecode(meta.readAsStringSync()) as Map<String, dynamic>;
-        j['finished'] = true;
-        j['seconds'] = _wav?.seconds ?? 0;
-        meta.writeAsStringSync(jsonEncode(j));
+        editMeetingMetadata(done, (metadata, save) {
+          metadata['finished'] = true;
+          metadata['seconds'] = _wav?.seconds ?? 0;
+          save();
+        });
       } catch (_) {}
     }
     WakelockPlus.disable().catchError((_) {});
@@ -421,12 +422,13 @@ void recoverUnfinished(String notes, {String? except}) {
     final wav = File(p.join(d.path, 'audio.wav'));
     if (!meta.existsSync() || !wav.existsSync()) continue;
     try {
-      final j = jsonDecode(meta.readAsStringSync()) as Map<String, dynamic>;
-      if (j['finished'] == false) {
+      if (readMeetingMetadata(d.path)['finished'] != false) continue;
+      editMeetingMetadata(d.path, (j, save) {
+        if (j['finished'] != false) return;
         j['seconds'] = WavWriter.repair(wav.path);
         j['finished'] = true;
-        meta.writeAsStringSync(jsonEncode(j));
-      }
+        save();
+      });
     } catch (_) {}
   }
 }

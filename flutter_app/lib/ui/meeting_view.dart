@@ -13,7 +13,9 @@ import '../engine/library.dart';
 import '../engine/naming.dart' show correctWords;
 import '../record/player.dart';
 import 'bookmarks.dart';
+import 'calendar_match.dart';
 import 'edit.dart';
+import 'meeting_attachments.dart';
 import 'meeting_notes.dart';
 import 'paths.dart' show onMobile;
 
@@ -365,6 +367,18 @@ class _MeetingViewState extends State<MeetingView> {
             onJump: playFrom,
             onChanged: widget.onChanged,
           ),
+        MeetingAttachmentsButton(
+          folder: m.folder,
+          canEdit: () => canEditMeeting,
+          onChanged: widget.onChanged,
+        ),
+        OutlinedButton.icon(
+          icon: const Icon(Icons.event_outlined, size: 18),
+          label: const Text('Match calendar event…'),
+          onPressed: canEditMeeting
+              ? () => showCalendarMatch(context, meeting: m, onChanged: () async => widget.onChanged())
+              : null,
+        ),
         if (widget.onOpenSeries != null)
           OutlinedButton.icon(
             icon: const Icon(Icons.history, size: 18),

@@ -6,6 +6,8 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 import 'library.dart';
+import 'meeting_attachments.dart';
+import 'meeting_metadata.dart';
 
 /// Immutable objects in an app-owned cloud folder. Large objects move file to file.
 abstract interface class MeetingCloud {
@@ -29,6 +31,86 @@ class MeetingSyncResult {
   int downloaded = 0;
   int conflicts = 0;
   int deferred = 0;
+  int attachmentsUploaded = 0;
+  int attachmentsDownloaded = 0;
+  int attachmentsPending = 0;
+  int attachmentsUnverified = 0;
+}
+
+/// Attachment references live in meeting.json. Their bytes use the existing
+/// blob namespace, so version 1 manifests remain readable by older devices.
+Future<void> _uploadAttachments(Directory dir, Directory scratch, MeetingCloud cloud,
+    Set<String> keys, MeetingSyncResult result) async {
+  for (final attachment in readMeetingAttachments(dir.path)) {
+    final key = 'blob-${attachment.hash}';
+    if (keys.contains(key)) continue;
+    try {
+      final local = meetingAttachmentFile(dir.path, attachment);
+      if (!await verifyMeetingAttachment(local, attachment)) continue;
+      final staged = await local.copy(p.join(scratch.path, 'attachment-upload'));
+      if (!await verifyMeetingAttachment(staged, attachment)) continue;
+      if (!readMeetingAttachments(dir.path).any((item) =>
+          item.id == attachment.id && item.hash == attachment.hash &&
+          item.bytes == attachment.bytes && item.mimeType == attachment.mimeType)) {
+        continue;
+      }
+      await cloud.upload(key, staged);
+      keys.add(key);
+      result.attachmentsUploaded++;
+    } on Exception {
+      // Leave the validated local attachment in place for the next sync.
+    } on StateError {
+      // A removed or in-flight attachment must not block transcript sync.
+    }
+  }
+}
+
+Future<void> _downloadAttachments(Directory dir, Directory scratch, MeetingCloud cloud,
+    Set<String> keys, MeetingSyncResult result) async {
+  final seen = <String>{};
+  for (final attachment in readMeetingAttachments(dir.path)) {
+    final key = 'blob-${attachment.hash}';
+    if (!seen.add('$key:${attachment.mimeType}')) continue;
+    try {
+      if (await verifyMeetingAttachment(meetingAttachmentFile(dir.path, attachment), attachment)) {
+        if (!keys.contains(key)) result.attachmentsPending++;
+        continue;
+      }
+      if (keys.contains(key)) {
+        final staged = File(p.join(scratch.path, 'attachment-download'));
+        await cloud.download(key, staged, maxBytes: attachment.bytes);
+        if (!await verifyMeetingAttachment(staged, attachment)) {
+          result.attachmentsUnverified++;
+          continue;
+        }
+        if (await installMeetingAttachment(dir.path, attachment, staged)) {
+          result.attachmentsDownloaded++;
+          continue;
+        }
+      }
+    } on FormatException {
+      result.attachmentsUnverified++;
+      continue;
+    } on Exception {
+      // The meeting can still open. Retry the attachment independently next time.
+    } on StateError {
+      // The descriptor may have changed while downloading.
+    }
+    result.attachmentsPending++;
+  }
+}
+
+Future<void> _reuseAttachments(Directory source, Directory staged) async {
+  for (final attachment in readMeetingAttachments(staged.path)) {
+    try {
+      final local = meetingAttachmentFile(source.path, attachment);
+      await installMeetingAttachment(staged.path, attachment, local);
+    } on StateError {
+      // Leave unavailable or unsafe cache entries to the normal download pass.
+    } on FileSystemException {
+      // A simultaneous local change does not block the core revision.
+    }
+  }
 }
 
 class _Asset {
@@ -299,6 +381,11 @@ Future<MeetingSyncResult> _sync(Directory root, Directory work, MeetingCloud clo
         result.deferred++;
         continue;
       }
+      await _uploadAttachments(dir, scratch, cloud, keys, result);
+      if (blocked(dir.path) || !_sameStats(stats, dir)) {
+        result.deferred++;
+        continue;
+      }
       final folder = existing?.folder ?? _recordingFolder(dir);
       final local = existing ?? _Local(dir, _initialIdentity(folder, assets), null, folder);
       if (existing == null) {
@@ -381,17 +468,25 @@ Future<MeetingSyncResult> _sync(Directory root, Directory work, MeetingCloud clo
       }
       _Local(stage, revision.id, revision.hash, revision.folder).save();
       if (canReplace) {
-        if (blocked(candidate.dir.path) || protectReplacement(candidate.dir.path) || !_sameStats(stats, candidate.dir)) {
+        await _reuseAttachments(candidate.dir, stage);
+        final replaced = withMeetingMetadataLock(candidate.dir.path, () {
+          if (blocked(candidate.dir.path) || protectReplacement(candidate.dir.path) ||
+              !_sameStats(stats, candidate.dir)) {
+            return false;
+          }
+          final swap = Directory(p.join(work.path, 'swap'))..createSync();
+          File(p.join(swap.path, 'target')).writeAsStringSync(p.basename(candidate.dir.path), flush: true);
+          candidate.dir.renameSync(p.join(swap.path, 'previous'));
+          try {
+            stage.renameSync(candidate.dir.path);
+          } finally {
+            _recoverSwap(work, root.path);
+          }
+          return true;
+        });
+        if (!replaced) {
           result.deferred++;
           continue;
-        }
-        final swap = Directory(p.join(work.path, 'swap'))..createSync();
-        File(p.join(swap.path, 'target')).writeAsStringSync(p.basename(candidate.dir.path), flush: true);
-        candidate.dir.renameSync(p.join(swap.path, 'previous'));
-        try {
-          stage.renameSync(candidate.dir.path);
-        } finally {
-          _recoverSwap(work, root.path);
         }
         candidate.base = revision.hash;
       } else {
@@ -412,6 +507,15 @@ Future<MeetingSyncResult> _sync(Directory root, Directory work, MeetingCloud clo
       }
       receipt(revision.hash).writeAsStringSync('');
       result.downloaded++;
+    }
+    // Also hydrate meetings already received by an older client, whose
+    // revision receipts mean the normal download loop will skip them.
+    for (final dir in root.listSync(followLinks: false).whereType<Directory>()) {
+      if (p.basename(dir.path).startsWith('.') || blocked(dir.path) || _inProgress(dir) ||
+          !_meetingFiles.any((name) => File(p.join(dir.path, name)).existsSync())) {
+        continue;
+      }
+      await _downloadAttachments(dir, scratch, cloud, keys, result);
     }
     return result;
   } finally {

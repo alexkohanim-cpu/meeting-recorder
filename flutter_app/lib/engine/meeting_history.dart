@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import 'calendar_match.dart';
 import 'library.dart';
 import 'meeting_metadata.dart';
 import 'meeting_notes.dart';
@@ -214,18 +215,30 @@ void _save(Meeting meeting, MeetingHistory history) {
 String _seriesKey(String value) =>
     value.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
 
+String? _seriesIdentity(Meeting meeting) {
+  final manual = _seriesKey(readMeetingHistory(meeting).series);
+  if (manual.isNotEmpty) return 'manual:$manual';
+  final calendar = readCalendarLink(meeting)?.seriesKey;
+  return calendar == null ? null : 'calendar:$calendar';
+}
+
+String? meetingSeriesLabel(Meeting meeting) {
+  final manual = readMeetingHistory(meeting).series;
+  return manual.isNotEmpty ? manual : readCalendarLink(meeting)?.seriesLabel;
+}
+
 List<Meeting> previousSeriesMeetings(
   Meeting current,
   Iterable<Meeting> meetings,
 ) {
-  final target = _seriesKey(readMeetingHistory(current).series);
-  if (target.isEmpty) return [];
+  final target = _seriesIdentity(current);
+  if (target == null) return [];
   return meetings
       .where(
         (meeting) =>
             meeting.folder != current.folder &&
             meeting.started.isBefore(current.started) &&
-            _seriesKey(readMeetingHistory(meeting).series) == target,
+            _seriesIdentity(meeting) == target,
       )
       .toList()
     ..sort((left, right) => right.started.compareTo(left.started));

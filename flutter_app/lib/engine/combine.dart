@@ -6,17 +6,16 @@
 // something (loudness, levels, seat prints), and the clock-drift fit is the same closed form as
 // combine.py's. The FFT cross-correlation cannot be bit-identical and is checked by its result (only
 // its best lag is used; test/combine_test.dart).
-import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:path/path.dart' as p;
 import 'audio.dart';
 import 'import.dart';
+import 'meeting_metadata.dart';
 import 'naming.dart';
 import 'numerics.dart';
 import 'pipeline.dart';
-import 'pyjson.dart';
 import 'recognizer.dart';
 import 'speakers.dart' as spk;
 import 'transcript.dart';
@@ -367,10 +366,9 @@ void combineMeeting(String folder, String raw, String name, String models, {int 
     ..writeFromSync(WavWriter.header(q2.length * 2, 16000))
     ..writeFromSync(q2.buffer.asUint8List());
   wav.closeSync();
-  final metaFile = File(p.join(folder, 'meeting.json'));
-  final meta = metaFile.existsSync() ? jsonDecode(metaFile.readAsStringSync()) as Map<String, dynamic> : <String, dynamic>{};
-  meta['second'] = {'file': name, 'offset': pyRound(offset, 3), 'rate': rate_, 'match': pyRound(conf, 3)};
-  metaFile.writeAsStringSync(pyDumps(meta));
+  writeMeetingMetadataValue(folder, 'second', {
+    'file': name, 'offset': pyRound(offset, 3), 'rate': rate_, 'match': pyRound(conf, 3),
+  });
   final before = File(p.join(folder, 'transcript-before-combine.json'));
   if (File(path).existsSync() && !before.existsSync()) {
     File(path).copySync(before.path);

@@ -94,6 +94,35 @@ void main() {
     );
   });
 
+  test('calendar series group by invitation identity and respect manual assignments', () {
+    final earlier = meeting('earlier', 3);
+    final current = meeting('current', 10);
+    final sameTitle = meeting('unrelated', 5);
+    void link(Meeting item, String uid) {
+      final instant = item.started.toUtc().toIso8601String();
+      writeMeetingMetadataValue(item.folder, 'recorderCalendar', {
+        'version': 1,
+        'uid': uid,
+        'title': 'Open library',
+        'start': instant,
+        'originalStart': instant,
+        'series': 'Open library',
+      });
+    }
+
+    link(earlier, 'a' * 64);
+    link(current, 'a' * 64);
+    link(sameTitle, 'b' * 64);
+    expect(meetingSeriesLabel(current), 'Open library');
+    expect(previousSeriesMeetings(current, [earlier, sameTitle]), [earlier]);
+
+    setMeetingSeries(current, 'Manual series');
+    expect(meetingSeriesLabel(current), 'Manual series');
+    expect(previousSeriesMeetings(current, [earlier, sameTitle]), isEmpty);
+    setMeetingSeries(sameTitle, 'Manual series');
+    expect(previousSeriesMeetings(current, [earlier, sameTitle]), [sameTitle]);
+  });
+
   test('carries reviewed actions without duplicating them and can complete and reopen', () {
     final source = meeting('earlier', 3);
     final target = meeting('current', 10);

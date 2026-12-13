@@ -103,13 +103,13 @@ void main() {
                   meetings: [meeting],
                   openPassage: (item, seconds) => selected = (item, seconds),
                 ),
-                child: const Text('Find passages across meetings'),
+                child: const Text('Ask your meeting library'),
               ),
             ),
           ),
         ),
       );
-      await tester.tap(find.text('Find passages across meetings'));
+      await tester.tap(find.text('Ask your meeting library'));
       await tester.pumpAndSettle();
       await tester.enterText(
         find.byType(TextField),
@@ -129,7 +129,11 @@ void main() {
         }
       });
       await tester.pumpAndSettle();
-      await tester.tap(find.text('We agreed to extend library opening hours.'));
+      expect(
+        find.text('Meetings where the decision was recorded'),
+        findsOneWidget,
+      );
+      await tester.tap(find.textContaining('Jordan Lee said'));
       await tester.pumpAndSettle();
       expect(selected?.$1.id, meeting.id);
       expect(selected?.$2, 12.0);

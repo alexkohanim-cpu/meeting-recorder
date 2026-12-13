@@ -33,6 +33,9 @@ Status: ✅ done and checked · 🔎 built, not yet checked on a device · 🔨 
 | Timestamped bookmarks and document links | Flutter recording and playback UI | Flutter-only. Uses the existing audio timeline. |
 | Series, follow-up history, and passage search across meetings | Flutter library UI | Flutter-only. Stores optional metadata in the existing meeting sync format. |
 | Spelling corrections with original word timings | Flutter transcript editor | Flutter-only. Saves the shared transcript format and keeps an original backup. |
+| Calendar matching from local iCalendar invitations | Flutter calendar matching | Flutter-only. Confirm each match and optionally use the calendar title or recurring series. |
+| Attached documents and images, optionally linked to bookmarks | Flutter attachments | Flutter-only. Uses checksum-addressed blobs compatible with version 1 meeting sync. |
+| Answers citing passages across meetings | Flutter reference search | Flutter-only. Summarizes evidence on the device and shows related passages when an answer is unresolved. |
 
 ## Transcribing
 

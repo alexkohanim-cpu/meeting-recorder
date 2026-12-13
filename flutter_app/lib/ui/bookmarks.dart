@@ -3,6 +3,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../engine/bookmarks.dart';
 import '../engine/library.dart' show clock;
+import 'meeting_attachments.dart';
 
 void _message(BuildContext context, String message, {SnackBarAction? action}) {
   ScaffoldMessenger.of(context)
@@ -210,22 +211,34 @@ class _BookmarksDialogState extends State<_BookmarksDialog> {
                           tooltip: 'Open document link',
                           onPressed: () => _openDocument(uri),
                         ),
-                      if (canEdit)
-                        PopupMenuButton<String>(
-                          tooltip: 'Bookmark options',
-                          onSelected: (action) {
-                            if (action == 'edit') {
-                              _edit(bookmark: bookmark);
-                            } else if (action == 'remove') {
-                              _save(
-                                () => removeMeetingBookmark(
-                                  widget.folder,
-                                  bookmark.id,
-                                ),
-                              );
-                            }
-                          },
-                          itemBuilder: (_) => const [
+                      PopupMenuButton<String>(
+                        tooltip: 'Bookmark options',
+                        onSelected: (action) {
+                          if (action == 'attachments') {
+                            showMeetingAttachments(
+                              context,
+                              folder: widget.folder,
+                              bookmarkId: bookmark.id,
+                              canEdit: widget.canEdit,
+                              onChanged: widget.onChanged,
+                            );
+                          } else if (action == 'edit') {
+                            _edit(bookmark: bookmark);
+                          } else if (action == 'remove') {
+                            _save(
+                              () => removeMeetingBookmark(
+                                widget.folder,
+                                bookmark.id,
+                              ),
+                            );
+                          }
+                        },
+                        itemBuilder: (_) => [
+                          const PopupMenuItem(
+                            value: 'attachments',
+                            child: Text('Attachments'),
+                          ),
+                          if (canEdit) ...const [
                             PopupMenuItem(
                               value: 'edit',
                               child: Text('Edit note and link'),
@@ -235,7 +248,8 @@ class _BookmarksDialogState extends State<_BookmarksDialog> {
                               child: Text('Remove bookmark'),
                             ),
                           ],
-                        ),
+                        ],
+                      ),
                     ],
                   ),
                 ),

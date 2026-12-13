@@ -465,7 +465,7 @@ class _HomePageState extends State<HomePage> {
         itemBuilder: (_) => [
           const PopupMenuItem(value: 'import', child: Text('Transcribe a file…')),
           if (meetings.any((m) => m.turns.isNotEmpty))
-            const PopupMenuItem(value: 'reference', child: Text('Find passages across meetings…')),
+            const PopupMenuItem(value: 'reference', child: Text('Ask your meeting library…')),
           const PopupMenuItem(value: 'suggest', child: Text('Suggest names in all meetings')),
           const PopupMenuItem(value: 'tidy', child: Text('Tidy short bits in all meetings')),
           const PopupMenuItem(value: 'voices', child: Text('Voices…')),

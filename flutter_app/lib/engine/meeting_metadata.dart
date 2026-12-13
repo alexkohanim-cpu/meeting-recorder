@@ -1,12 +1,17 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 File _metadataFile(String folder) => File(p.join(folder, 'meeting.json'));
 
 Map<String, dynamic> _read(File file) {
-  if (!file.existsSync()) return <String, dynamic>{};
+  final type = FileSystemEntity.typeSync(file.path, followLinks: false);
+  if (type == FileSystemEntityType.notFound) return <String, dynamic>{};
+  if (type != FileSystemEntityType.file) {
+    throw const FormatException('The meeting metadata is not a regular file.');
+  }
   final value = jsonDecode(file.readAsStringSync());
   if (value is! Map<String, dynamic>) {
     throw const FormatException('The meeting metadata is not a JSON object.');
@@ -24,23 +29,53 @@ Map<String, dynamic> readMeetingMetadata(String folder) {
   }
 }
 
-/// Use an existing sync asset so older clients can still sync this meeting.
-/// Read again when saving so actions in different views preserve each other.
-void writeMeetingMetadataValue(String folder, String key, Object? value) {
-  final target = _metadataFile(folder);
-  // A failed read must not turn a damaged file into an empty object on save.
-  final metadata = _read(target);
-  if (value == null) {
-    if (!metadata.containsKey(key)) return;
-    metadata.remove(key);
-  } else {
-    metadata[key] = value;
-  }
-  final temp = File('${target.path}.metadata-partial');
+/// Keep the lock beside the meeting so replacing a synced folder does not
+/// replace the lock. Hold it only for local, synchronous edits or swaps.
+T withMeetingMetadataLock<T>(String folder, T Function() operation) {
+  final path = p.normalize(p.absolute(folder));
+  final locks = Directory(p.join(p.dirname(path), '.meeting-metadata-locks'))
+    ..createSync();
+  final identity = sha256.convert(utf8.encode(p.basename(path)));
+  final handle = File(p.join(locks.path, '$identity'))
+      .openSync(mode: FileMode.append);
   try {
-    temp.writeAsStringSync(jsonEncode(metadata), flush: true);
-    temp.renameSync(target.path);
+    handle.lockSync(FileLock.blockingExclusive);
+    return operation();
   } finally {
-    if (temp.existsSync()) temp.deleteSync();
+    handle.closeSync();
   }
+}
+
+/// Use an existing sync asset so older clients can still sync this meeting.
+/// Call [save] inside [edit] after reading or updating the locked metadata.
+T editMeetingMetadata<T>(
+  String folder,
+  T Function(Map<String, dynamic> metadata, void Function() save) edit,
+) => withMeetingMetadataLock(folder, () {
+  final target = _metadataFile(folder);
+  final metadata = _read(target); // Preserve damaged metadata on a failed read.
+  void save() {
+    final stage = Directory(folder).createTempSync('.metadata-');
+    try {
+      final temp = File(p.join(stage.path, 'meeting.json'))
+        ..writeAsStringSync(jsonEncode(metadata), flush: true);
+      temp.renameSync(target.path);
+    } finally {
+      stage.deleteSync(recursive: true);
+    }
+  }
+
+  return edit(metadata, save);
+});
+
+void writeMeetingMetadataValue(String folder, String key, Object? value) {
+  editMeetingMetadata(folder, (metadata, save) {
+    if (value == null) {
+      if (!metadata.containsKey(key)) return;
+      metadata.remove(key);
+    } else {
+      metadata[key] = value;
+    }
+    save();
+  });
 }

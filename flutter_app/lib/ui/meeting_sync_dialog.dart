@@ -25,7 +25,7 @@ class _MeetingSyncDialog extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Text('Keep this device’s recordings and transcripts in your Google Drive. '
+                    const Text('Keep this device’s recordings, transcripts, and attached files in your Google Drive. '
                         'Turn on sync with the same account on every device.'),
                     if (account != null) ...[
                       const SizedBox(height: 12),
@@ -35,7 +35,7 @@ class _MeetingSyncDialog extends StatelessWidget {
                     if (sync.enabled)
                       const Text('Sync runs while Meeting Recorder is open. Conflicting edits are kept as separate copies.')
                     else
-                      const Text('Turning this on uploads existing meetings, including their audio and transcript edits. '
+                      const Text('Turning this on uploads existing meetings, including their audio, transcript edits, and attached files. '
                           'Use an account authorized to store these recordings.'),
                     if (sync.busy) ...[
                       const SizedBox(height: 12),
@@ -46,6 +46,10 @@ class _MeetingSyncDialog extends StatelessWidget {
                       Text('Last sync: ${last.uploaded} uploaded, ${last.downloaded} downloaded.'
                           '${last.conflicts == 0 ? '' : ' ${last.conflicts} conflicting copies kept.'}'
                           '${last.deferred == 0 ? '' : ' ${last.deferred} in use and skipped.'}'),
+                      if (last.attachmentsUploaded + last.attachmentsDownloaded + last.attachmentsPending + last.attachmentsUnverified > 0)
+                        Text('Attachments: ${last.attachmentsUploaded} uploaded, ${last.attachmentsDownloaded} downloaded.'
+                            '${last.attachmentsPending == 0 ? '' : ' ${last.attachmentsPending} pending. Sync again to retry.'}'
+                            '${last.attachmentsUnverified == 0 ? '' : ' ${last.attachmentsUnverified} failed the file check. The original remains on the device that attached it.'}'),
                     ],
                     if (error != null) ...[
                       const SizedBox(height: 12),
