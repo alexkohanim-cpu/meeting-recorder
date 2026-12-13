@@ -11,6 +11,7 @@ import 'package:share_plus/share_plus.dart';
 import '../engine/voice_export.dart';
 import '../engine/voices.dart' as voices;
 import '../sync/voice_sync.dart';
+import '../record/player.dart';
 import 'devices_help.dart';
 import 'paths.dart' show onMobile;
 import 'meeting_view.dart' show speakerColors;
@@ -63,11 +64,13 @@ List<String> knownNames() {
 }
 
 class NameField extends StatelessWidget {
-  const NameField({super.key, required this.controller, required this.hint, required this.onSubmit, this.focus});
+  const NameField({super.key, required this.controller, required this.hint, required this.onSubmit,
+    this.focus, this.autofocus = true});
   final TextEditingController controller;
   final String hint;
   final VoidCallback onSubmit;
   final FocusNode? focus;
+  final bool autofocus;
 
   @override
   Widget build(BuildContext context) {
@@ -83,7 +86,7 @@ class NameField extends StatelessWidget {
       fieldViewBuilder: (context, c, f, submit) => TextField(
         controller: c,
         focusNode: f,
-        autofocus: true,
+        autofocus: autofocus,
         decoration: InputDecoration(hintText: hint, isDense: true, border: const OutlineInputBorder()),
         onSubmitted: (_) => onSubmit(),
       ),
@@ -117,53 +120,122 @@ List<(int, double, double, String)> longestPassages(Meeting m, int spk, {int cou
   return out.take(count).toList();
 }
 
-/// app.rename_popup: rename a speaker, or Confirm the library's suggestion. [play] plays one of
-/// the speaker's longest passages (and shows it in the transcript), the easiest way to tell who it is.
-Future<String?> askSpeakerName(BuildContext context, Meeting m, int spk, {void Function(int passage, double start)? play}) {
-  final current = m.names['$spk'] ?? '';
-  final guessed = m.guessed.containsKey('$spk');
-  final c = TextEditingController(text: current);
-  return showDialog<String>(
-    context: context,
-    builder: (ctx) => StatefulBuilder(builder: (ctx, set) {
-      final confirming = guessed && c.text.trim() == current;
-      void done() => Navigator.pop(ctx, c.text.trim());
-      c.addListener(() => set(() {}));
-      return AlertDialog(
-        title: Text(guessed ? 'Is this $current?' : 'Who is ${m.nameOf(spk)}?'),
-        content: SizedBox(
-          width: 340,
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            NameField(controller: c, hint: 'Speaker ${m.speakerOrder.indexOf(spk) + 1}', onSubmit: done),
-            if (play != null) ...[
-              const SizedBox(height: 12),
-              Text('Their longest passages: listen to tell who it is.', style: Theme.of(ctx).textTheme.labelMedium),
-              for (final (i, start, secs, words) in longestPassages(m, spk))
-                ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  leading: IconButton(icon: const Icon(Icons.play_circle_outline), tooltip: 'Play from ${clock(start)}', onPressed: () => play(i, start)),
-                  title: Text('${secs.round()} s at ${clock(start)}'),
-                  subtitle: Text(words, maxLines: 2, overflow: TextOverflow.ellipsis),
-                  onTap: () => play(i, start),
-                ),
-            ],
-            const SizedBox(height: 8),
-            Text(
-              guessed
-                  ? 'Suggested by the voice library (match ${m.guessed['$spk']!.toStringAsFixed(2)}). Confirm teaches it this voice; type another name if it is wrong.'
-                  : 'The voice library learns the voice under this name for later meetings. Give two chips the same name if one person was split in two.',
-              style: Theme.of(ctx).textTheme.bodySmall,
+/// app.rename_popup: rename a speaker, or confirm a suggestion after listening.
+Future<String?> askSpeakerName(BuildContext context, Meeting meeting, int speaker, {
+  Player? player,
+}) async {
+  var usedPreview = false;
+  try {
+    return await showDialog<String>(
+      context: context,
+      builder: (_) => _SpeakerNameDialog(meeting, speaker, player: player,
+        onPreview: () => usedPreview = true,
+      ),
+    );
+  } finally {
+    if (usedPreview && player?.path == meeting.playable) player?.pause();
+  }
+}
+
+class _SpeakerNameDialog extends StatefulWidget {
+  const _SpeakerNameDialog(this.meeting, this.speaker, {this.player, required this.onPreview});
+
+  final Meeting meeting;
+  final int speaker;
+  final Player? player;
+  final VoidCallback onPreview;
+
+  @override
+  State<_SpeakerNameDialog> createState() => _SpeakerNameDialogState();
+}
+
+class _SpeakerNameDialogState extends State<_SpeakerNameDialog> {
+  late final current = widget.meeting.names['${widget.speaker}'] ?? '';
+  late final controller = TextEditingController(text: current);
+  final focus = FocusNode();
+  int? previewPassage;
+
+  @override
+  void dispose() {
+    controller.dispose();
+    focus.dispose();
+    super.dispose();
+  }
+
+  void _submit() => Navigator.pop(context, controller.text.trim());
+
+  @override
+  Widget build(BuildContext context) {
+    final m = widget.meeting, speaker = widget.speaker, player = widget.player;
+    final guessed = m.guessed['$speaker'];
+    return AlertDialog(
+      title: Text(guessed != null ? 'Is this $current?' : 'Who is ${m.nameOf(speaker)}?'),
+      scrollable: true,
+      content: SizedBox(
+        width: 380,
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          NameField(
+            controller: controller,
+            focus: focus,
+            autofocus: !onMobile || player == null,
+            hint: 'Speaker ${m.speakerOrder.indexOf(speaker) + 1}',
+            onSubmit: _submit,
+          ),
+          if (player != null) ...[
+            const SizedBox(height: 12),
+            Text('Longest passages', style: Theme.of(context).textTheme.labelMedium),
+            ListenableBuilder(
+              listenable: player,
+              builder: (context, _) => Column(
+                children: [
+                  for (final (index, start, seconds, words) in longestPassages(m, speaker))
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: IconButton(
+                        icon: Icon(previewPassage == index && player.playing
+                            ? Icons.pause_circle_outline : Icons.play_circle_outline),
+                        tooltip: '${previewPassage == index && player.playing ? 'Pause' : 'Play'} passage at ${clock(start)}',
+                        onPressed: () {
+                          if (previewPassage == index && player.playing) {
+                            player.pause();
+                          } else {
+                            widget.onPreview();
+                            setState(() => previewPassage = index);
+                            player.playPreview(start, start + seconds);
+                          }
+                        },
+                      ),
+                      title: Text('${seconds.round()} s at ${clock(start)}'),
+                      subtitle: previewPassage == index
+                          ? Text(m.turns[index]['text'] as String)
+                          : Text(words, maxLines: 2, overflow: TextOverflow.ellipsis),
+                    ),
+                ],
+              ),
             ),
-          ]),
+          ],
+          const SizedBox(height: 8),
+          Text(
+            guessed != null
+                ? 'Suggested by the voice library (match ${guessed.toStringAsFixed(2)}). Confirm or correct the name.'
+                : 'The voice library learns names you enter for later meetings.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ]),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: controller,
+          builder: (context, value, _) => FilledButton(
+            onPressed: _submit,
+            child: Text(guessed != null && value.text.trim() == current ? 'Confirm' : 'Rename'),
+          ),
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          FilledButton(onPressed: done, child: Text(confirming ? 'Confirm' : 'Rename')),
-        ],
-      );
-    }),
-  );
+      ],
+    );
+  }
 }
 
 /// app.speaker_picker: who said these words? Same as before / after first, then everyone else,
