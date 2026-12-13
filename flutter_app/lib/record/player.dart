@@ -13,6 +13,8 @@ class Player extends ChangeNotifier {
   bool playing = false;
   String? error;
   Timer? _timer;
+  Future<void> _loading = Future.value();
+  bool _disposed = false;
 
   Future<bool> _init() async {
     final s = SoLoud.instance;
@@ -22,16 +24,25 @@ class Player extends ChangeNotifier {
       return true;
     } catch (e) {
       error = 'Sound output is not available: $e';
-      notifyListeners();
+      if (!_disposed) notifyListeners();
       return false;
     }
   }
 
-  Future<void> load(String? file) async {
+  Future<void> load(String? file) {
+    // Selecting an evidence link may open a different meeting while its audio
+    // is still loading. Finish each unload/load before starting the next one.
+    final pending = _loading.then((_) => _load(file));
+    _loading = pending.catchError((Object _) {});
+    return pending;
+  }
+
+  Future<void> _load(String? file) async {
+    if (_disposed) return;
     if (file == path) return;
-    await unload();
+    await _unload();
     path = file;
-    if (file == null || !await _init()) return;
+    if (file == null || !await _init() || _disposed) return;
     try {
       _src = await SoLoud.instance.loadFile(file, mode: LoadMode.disk);
       length = SoLoud.instance.getLength(_src!).inMilliseconds / 1000;
@@ -39,10 +50,12 @@ class Player extends ChangeNotifier {
     } catch (e) {
       error = 'Could not open the recording: $e';
     }
-    notifyListeners();
+    if (!_disposed) notifyListeners();
   }
 
-  Future<void> unload() async {
+  Future<void> unload() => load(null);
+
+  Future<void> _unload() async {
     _timer?.cancel();
     final s = SoLoud.instance;
     if (_h != null && s.isInitialized) await s.stop(_h!);
@@ -109,7 +122,8 @@ class Player extends ChangeNotifier {
 
   @override
   void dispose() {
-    unload();
+    _disposed = true;
+    unawaited(_loading.then((_) => _unload()));
     super.dispose();
   }
 }

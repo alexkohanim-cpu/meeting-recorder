@@ -1,9 +1,11 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import '../engine/library.dart';
 import '../engine/preview.dart';
 import '../record/player.dart';
 import '../record/recorder.dart';
 import '../engine/mics.dart';
+import 'bookmarks.dart';
 
 class RecordingPanel extends StatelessWidget {
   const RecordingPanel({super.key, required this.recorder, required this.onStop, this.lines = const [], this.note});
@@ -15,6 +17,11 @@ class RecordingPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final r = recorder, theme = Theme.of(context);
+    void bookmark() {
+      final folder = r.folder;
+      if (folder == null || !r.busy) return;
+      captureLiveBookmark(context, folder, r.seconds, canEdit: () => r.busy && r.folder == folder);
+    }
     final controls = ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 520),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -35,12 +42,27 @@ class RecordingPanel extends StatelessWidget {
             const SizedBox(width: 16),
             FilledButton.icon(icon: const Icon(Icons.stop), label: const Text('Stop and transcribe'), onPressed: onStop),
           ]),
-          const SizedBox(height: 32),
+          const SizedBox(height: 12),
+          if (r.folder != null)
+            Tooltip(
+              message: 'Ctrl+B or ⌘B to bookmark',
+              child: OutlinedButton.icon(
+                icon: const Icon(Icons.bookmark_add_outlined),
+                label: const Text('Bookmark this moment'),
+                onPressed: bookmark,
+              ),
+            ),
+          const SizedBox(height: 20),
           Text('Tell the room you are recording. California requires everyone\'s consent.',
               style: theme.textTheme.bodySmall, textAlign: TextAlign.center),
         ]),
       );
-    return Padding(
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyB, control: true): bookmark,
+        const SingleActivator(LogicalKeyboardKey.keyB, meta: true): bookmark,
+      },
+      child: Focus(autofocus: true, child: Padding(
       padding: const EdgeInsets.fromLTRB(28, 24, 28, 16),
       child: Column(children: [
         controls,
@@ -65,7 +87,7 @@ class RecordingPanel extends StatelessWidget {
           ),
         ),
       ]),
-    );
+    )));
   }
 }
 

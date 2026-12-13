@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:meeting_recorder/engine/library.dart' show scanLibrary;
+import 'package:meeting_recorder/engine/meeting_metadata.dart';
 import 'package:meeting_recorder/engine/meeting_sync.dart';
 
 class _Cloud implements MeetingCloud {
@@ -100,6 +101,36 @@ void main() {
     expect(result.uploaded, 0);
     expect(result.downloaded, 0);
     expect(_meetings(b), hasLength(1));
+  });
+
+  test('features sync in version 1 metadata without changing the meeting folder', () async {
+    final source = _meeting(a);
+    await syncMeetings(a.path, cloud);
+    await syncMeetings(b.path, cloud);
+    final notes = {'overview': 'Reviewed a fictional agenda'};
+    final bookmark = {'seconds': 14, 'label': 'Decision'};
+    writeMeetingMetadataValue(source.path, 'recorderNotes', notes);
+    writeMeetingMetadataValue(source.path, 'recorderBookmarks', [bookmark]);
+    writeMeetingMetadataValue(source.path, 'recorderHistory', {'series': 'Demo series'});
+    expect((await syncMeetings(a.path, cloud)).uploaded, 1);
+    expect((await syncMeetings(b.path, cloud)).downloaded, 1);
+    final received = _meetings(b).single;
+    expect(p.basename(received.path), _folder);
+    expect(readMeetingMetadata(received.path), {
+      'finished': true,
+      'title': 'Synthetic session',
+      'recorderNotes': notes,
+      'recorderBookmarks': [bookmark],
+      'recorderHistory': {'series': 'Demo series'},
+    });
+    expect(_transcript(received), 'Synthetic transcript');
+  });
+
+  test('malformed meeting metadata is kept when an edit cannot be saved', () {
+    final source = _meeting(a);
+    _write(source, 'meeting.json', 'interrupted');
+    expect(() => writeMeetingMetadataValue(source.path, 'recorderNotes', {}), throwsFormatException);
+    expect(File(p.join(source.path, 'meeting.json')).readAsStringSync(), 'interrupted');
   });
 
   test('an interrupted identity write does not permanently block sync', () async {

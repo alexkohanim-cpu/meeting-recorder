@@ -78,6 +78,18 @@ and it stops following until the highlight is back on screen).
 **Finding a meeting.** Press Ctrl+F and type. The search looks in titles, dates, speaker names
 and the full transcript text, and shows the matching sentence under the meeting.
 
+**Taking notes and following up.** Open a transcript and choose **Meeting notes** for a suggested
+title and excerpts grouped by topic, decision, question and follow-up. Choose a template that
+fits the meeting, click an excerpt to jump to its source, and copy the recap when it is ready.
+Review suggested follow-ups before they enter the series history. **Series & follow-ups** groups
+recurring meetings and brings forward reviewed actions with links to the earlier conversation.
+Use **More → Find passages across meetings** to find what people said, with the meeting and
+timestamp for each result. Notes and reference search run on the device.
+
+**Keeping a reference.** Add a bookmark while recording or during playback. Give it a label
+and add a note or document link so you can find the moment later. The pencil beside a transcript
+passage lets you correct a misheard word or spelling while keeping the original audio timing.
+
 **Voices (recognising people).** Click a speaker chip and type a name: the app remembers that
 voice. In later meetings it fills in the name by itself and marks it with a **?** on the chip
 (hover shows how close the match was). Click the chip and press **Confirm** if it is right, or type
