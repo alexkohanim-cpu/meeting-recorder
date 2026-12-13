@@ -4,10 +4,12 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 
 import '../engine/calendar_match.dart';
 import '../engine/dates.dart';
 import '../engine/library.dart';
+import '../engine/voices.dart' show Places;
 
 Future<void> showCalendarMatch(
   BuildContext context, {
@@ -36,23 +38,44 @@ class _CalendarDialogState extends State<_CalendarDialog> {
   bool _loading = false;
   String? _error;
 
-  Future<void> _chooseFile() async {
+  List<int>? _openedCalendar;
+  bool _usingSavedCalendar = false;
+  File get _savedCalendar =>
+      File(p.join(Places.configDir, 'match-calendar.ics'));
+
+  @override
+  void initState() {
+    super.initState();
+    if (_savedCalendar.existsSync()) {
+      _loadCalendar(() async => _savedCalendar, saved: true);
+    }
+  }
+
+  Future<void> _chooseFile() => _loadCalendar(() async {
+    final choice = await FilePicker.pickFiles(
+      dialogTitle: 'Choose a calendar file',
+      type: FileType.custom,
+      allowedExtensions: ['ics'],
+    );
+    if (choice.isEmpty) return null;
+    final path = choice.first.path;
+    if (path == null) {
+      throw const FormatException('The calendar file could not be opened.');
+    }
+    return File(path);
+  });
+
+  Future<void> _loadCalendar(
+    Future<File?> Function() open, {
+    bool saved = false,
+  }) async {
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final choice = await FilePicker.pickFiles(
-        dialogTitle: 'Choose a calendar file',
-        type: FileType.custom,
-        allowedExtensions: ['ics'],
-      );
-      if (!mounted || choice.isEmpty) return;
-      final path = choice.first.path;
-      if (path == null) {
-        throw const FormatException('The calendar file could not be opened.');
-      }
-      final calendar = File(path);
+      final calendar = await open();
+      if (!mounted || calendar == null) return;
       if (await calendar.length() > maxCalendarMatchBytes) {
         throw const FormatException('Choose a calendar file under 4 MB.');
       }
@@ -68,12 +91,72 @@ class _CalendarDialogState extends State<_CalendarDialog> {
         _matches = matches;
         _selection = null;
         _useSeries = false;
+        _openedCalendar = bytes;
+        _usingSavedCalendar = saved;
       });
     } on Exception {
       if (mounted) {
         setState(
           () => _error = 'Could not read that calendar. Choose a valid .ics file under 4 MB.',
         );
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _rememberCalendar() async {
+    final bytes = _openedCalendar;
+    if (bytes == null) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    Directory? staging;
+    try {
+      final target = _savedCalendar;
+      await target.parent.create(recursive: true);
+      staging = await target.parent.createTemp('.calendar-');
+      final staged = File(p.join(staging.path, 'calendar.ics'));
+      await staged.writeAsBytes(bytes, flush: true);
+      await staged.rename(target.path);
+      if (mounted) setState(() => _usingSavedCalendar = true);
+    } on FileSystemException {
+      if (mounted) {
+        setState(() => _error = 'Could not save the calendar on this device.');
+      }
+    } finally {
+      try {
+        await staging?.delete(recursive: true);
+      } on FileSystemException {
+        // A staged copy is outside the meetings library.
+      }
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _forgetCalendar() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final saved = _savedCalendar;
+      if (await saved.exists()) await saved.delete();
+      if (mounted) {
+        setState(() {
+          if (_usingSavedCalendar) {
+            _matches = null;
+            _selection = null;
+            _openedCalendar = null;
+            _useSeries = false;
+          }
+          _usingSavedCalendar = false;
+        });
+      }
+    } on FileSystemException {
+      if (mounted) {
+        setState(() => _error = 'Could not remove the saved calendar.');
       }
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -104,6 +187,11 @@ class _CalendarDialogState extends State<_CalendarDialog> {
     final link = readCalendarLink(widget.meeting);
     final matches = _matches;
     final selected = _selection;
+    final candidates = matches?.candidates ?? const <CalendarMatchCandidate>[];
+    final announced = {
+      for (final candidate in candidates)
+        if (matchesSpokenIntroduction(widget.meeting, candidate)) candidate,
+    };
     return AlertDialog(
       title: const Text('Match calendar event'),
       content: SizedBox(
@@ -151,6 +239,24 @@ class _CalendarDialogState extends State<_CalendarDialog> {
                   label: const Text('Choose .ics file'),
                 ),
               ),
+              if (_usingSavedCalendar)
+                const Text('Using the calendar saved on this device.'),
+              if (_openedCalendar != null && !_usingSavedCalendar)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: _loading ? null : _rememberCalendar,
+                    child: const Text('Remember calendar on this device'),
+                  ),
+                ),
+              if (_savedCalendar.existsSync())
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: _loading ? null : _forgetCalendar,
+                    child: const Text('Forget saved calendar'),
+                  ),
+                ),
               if (_loading) const LinearProgressIndicator(),
               if (_error case final error?)
                 Text(
@@ -164,7 +270,12 @@ class _CalendarDialogState extends State<_CalendarDialog> {
                   Text(
                     '${matches.skippedGroups} calendar entries had unsupported or invalid details.',
                   ),
-                for (final candidate in matches.candidates)
+                for (final candidate in [
+                  ...candidates.where(announced.contains),
+                  ...candidates.where(
+                    (candidate) => !announced.contains(candidate),
+                  ),
+                ])
                   ListTile(
                     contentPadding: EdgeInsets.zero,
                     selected: identical(selected, candidate),
@@ -176,7 +287,8 @@ class _CalendarDialogState extends State<_CalendarDialog> {
                     title: Text(candidate.title),
                     subtitle: Text(
                       '${_displayTime(candidate.start)}'
-                      '${candidate.floating ? ' · Device local time' : ''}',
+                      '${candidate.floating ? ' · Device local time' : ''}'
+                      '${announced.contains(candidate) ? '\nMatches an opening announcement' : ''}',
                     ),
                     onTap: () => setState(() {
                       _selection = candidate;
