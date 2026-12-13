@@ -5,6 +5,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:meeting_recorder/engine/calendar_match.dart';
 import 'package:meeting_recorder/engine/library.dart';
 import 'package:meeting_recorder/engine/meeting_metadata.dart';
+import 'package:meeting_recorder/engine/voices.dart' show Places;
+import 'package:meeting_recorder/ui/calendar_match.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 String _calendar(Iterable<String> events) => [
@@ -29,6 +32,161 @@ String _event(
 ].join('\r\n');
 
 void main() {
+  test('uses an early spoken lecture announcement among nearby events', () {
+    final calendar = _calendar([
+      _event('brief', [
+        'DTSTART:20250310T150000Z',
+        'DTEND:20250310T160000Z',
+        'SUMMARY:IT Morning Brief · Week 9',
+      ]),
+      _event('lecture', [
+        'DTSTART:20250310T160000Z',
+        'DTEND:20250310T170000Z',
+        r'SUMMARY:IT Lecture · Expansion Cards\, Peripherals & Drivers',
+      ]),
+    ]);
+    final start = DateTime.utc(2025, 3, 10, 15, 35);
+    final meeting = Meeting(
+      'unused',
+      start,
+      'Recording',
+      3300,
+      [
+        {
+          'start': 12,
+          'text': "Today we'll cover expansion cards and peripheral drivers.",
+        },
+        {'start': 150, 'text': 'This is our morning brief.'},
+      ],
+      {},
+      {},
+    );
+    final matches = matchCalendar(calendar, start).candidates;
+    expect(matches, hasLength(2));
+    expect(
+      matches
+          .where((candidate) => matchesSpokenIntroduction(meeting, candidate))
+          .map((candidate) => candidate.uidHash),
+      [
+        matches
+            .singleWhere(
+              (candidate) => candidate.title.contains('Expansion Cards'),
+            )
+            .uidHash,
+      ],
+    );
+  });
+
+  test('keeps a late briefing match and requires an opening cue', () {
+    final start = DateTime.utc(2025, 3, 10, 16, 20);
+    final brief = matchCalendar(
+      _calendar([
+        _event('brief', [
+          'DTSTART:20250310T150000Z',
+          'DTEND:20250310T160000Z',
+          'SUMMARY:IT Morning Brief',
+        ]),
+      ]),
+      start,
+    ).candidates.single;
+    Meeting recording(String text) => Meeting(
+      'unused',
+      start,
+      'Recording',
+      1200,
+      [
+        {'start': 25, 'text': text},
+      ],
+      {},
+      {},
+    );
+    expect(
+      matchesSpokenIntroduction(
+        recording('This is the morning brief for Monday.'),
+        brief,
+      ),
+      isTrue,
+    );
+    expect(
+      matchesSpokenIntroduction(
+        recording('I saw something in the morning brief last week.'),
+        brief,
+      ),
+      isFalse,
+    );
+  });
+
+  testWidgets(
+    'opens nearby suggestions from the remembered calendar without linking',
+    (tester) async {
+      final scratch = Directory.systemTemp.createTempSync('saved-calendar-');
+      addTearDown(() => scratch.deleteSync(recursive: true));
+      final priorConfig = Places.configDirOverride;
+      Places.configDirOverride = scratch.path;
+      addTearDown(() => Places.configDirOverride = priorConfig);
+      final remembered = File(p.join(scratch.path, 'match-calendar.ics'))
+        ..writeAsStringSync(
+          _calendar([
+            _event('lecture', [
+              'DTSTART:20250310T160000Z',
+              'DTEND:20250310T170000Z',
+              'SUMMARY:IT Lecture: Expansion Cards',
+            ]),
+          ]),
+        );
+      final meeting = Meeting(
+        scratch.path,
+        DateTime.utc(2025, 3, 10, 15, 45),
+        'New recording',
+        2700,
+        [
+          {'start': 30, 'text': 'Today we will cover expansion cards.'},
+        ],
+        {},
+        {},
+      );
+      var savedLinks = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showCalendarMatch(
+                  context,
+                  meeting: meeting,
+                  onChanged: () async {
+                    savedLinks++;
+                  },
+                ),
+                child: const Text('Open calendar match'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open calendar match'));
+      await tester.runAsync(() async {
+        for (
+          var i = 0;
+          i < 80 && find.text('IT Lecture: Expansion Cards').evaluate().isEmpty;
+          i++
+        ) {
+          await tester.pump(const Duration(milliseconds: 20));
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+      });
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Using the calendar saved on this device.'),
+        findsOneWidget,
+      );
+      expect(find.text('IT Lecture: Expansion Cards'), findsOneWidget);
+      expect(find.text('Link event'), findsNothing);
+      expect(savedLinks, 0);
+      expect(remembered.existsSync(), isTrue);
+    },
+  );
+
   test('keeps simultaneous timed candidates, ignores all-day and cancelled events, and unfolds and unescapes titles', () {
     final result = matchCalendar(
       _calendar([
