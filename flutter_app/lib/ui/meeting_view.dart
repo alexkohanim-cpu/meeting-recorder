@@ -10,7 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../engine/dates.dart';
 import '../engine/job.dart';
 import '../engine/library.dart';
-import '../engine/naming.dart' show correctWords;
+import '../engine/naming.dart' show correctWords, render;
 import '../record/player.dart';
 import 'bookmarks.dart';
 import 'calendar_match.dart';
@@ -24,6 +24,9 @@ const speakerColors = [
   Color(0xFF1F5FA6), Color(0xFF00897B), Color(0xFFB4561E), Color(0xFF7B4BB0),
   Color(0xFF2E7D32), Color(0xFFAD2E5A), Color(0xFF5D6B7A), Color(0xFF8D6E00),
 ];
+
+enum _MeetingPage { summary, transcript, files }
+enum _MeetingAction { copyTranscript, shareTranscript, shareRecording, redoSpeakers, addRecording, openFolder, delete }
 
 class MeetingView extends StatefulWidget {
   const MeetingView({
@@ -40,6 +43,7 @@ class MeetingView extends StatefulWidget {
     required this.modelsFolder,
     this.onOpenSeries,
     this.sourcePassage,
+    this.libraryBusy = false,
     this.job,
     this.error,
   });
@@ -50,6 +54,7 @@ class MeetingView extends StatefulWidget {
   final List<String> missingModels;
   final String modelsFolder;
   final VoidCallback? onOpenSeries;
+  final bool libraryBusy;
   final VoidCallback onTranscribe, onChanged, onDeleted, onLearn, onRespeak, onAddSecond;
   final ({double seconds, int serial})? sourcePassage;
 
@@ -66,6 +71,7 @@ class _MeetingViewState extends State<MeetingView> {
   bool editingTitle = false;
   late final title = TextEditingController(text: widget.meeting.title);
   bool follow = true;
+  _MeetingPage page = _MeetingPage.summary;
   int lastFollowed = -1;
 
   Meeting get m => widget.meeting;
@@ -97,7 +103,7 @@ class _MeetingViewState extends State<MeetingView> {
 
   int get _header => 1;
 
-  bool get canEditMeeting => mounted && widget.job == null && m.working == null && workingOn(m.folder) == null;
+  bool get canEditMeeting => mounted && !widget.libraryBusy && widget.job == null && m.working == null && workingOn(m.folder) == null;
 
   void _openSourcePassage() {
     final request = widget.sourcePassage;
@@ -106,7 +112,7 @@ class _MeetingViewState extends State<MeetingView> {
       if (!mounted || widget.sourcePassage != request) return;
       await player.load(m.playable);
       if (!mounted || widget.sourcePassage != request) return;
-      playFrom(request.seconds);
+      openTranscriptFrom(request.seconds);
     });
   }
 
@@ -299,35 +305,128 @@ class _MeetingViewState extends State<MeetingView> {
 
   void commitTitle() {
     setState(() => editingTitle = false);
-    if (title.text.trim().isNotEmpty && title.text.trim() != m.title) {
-      setTitle(m, title.text);
+    final renamed = title.text.trim();
+    if (!canEditMeeting || renamed.isEmpty || renamed == m.title) return;
+    try {
+      setTitle(m, renamed);
+      if (m.ready) render(m.folder);
       widget.onChanged();
+    } catch (_) {
+      toast('Could not save the title.');
     }
   }
 
-  Widget header(BuildContext context) {
+  void openTranscriptFrom(double seconds) {
+    setState(() => page = _MeetingPage.transcript);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || page != _MeetingPage.transcript) return;
+      final index = passageAt(seconds);
+      if (index >= 0 && items.isAttached) {
+        items.jumpTo(index: index + _header, alignment: 0.2);
+      }
+      playFrom(seconds);
+    });
+  }
+
+  Widget meetingMenu(BuildContext context) => Builder(builder: (anchor) {
+    return PopupMenuButton<_MeetingAction>(
+      tooltip: 'More meeting actions',
+      onSelected: (action) {
+        switch (action) {
+          case _MeetingAction.copyTranscript:
+            Clipboard.setData(ClipboardData(text: asText()));
+            toast('Transcript copied');
+          case _MeetingAction.shareTranscript:
+          case _MeetingAction.shareRecording:
+            final box = anchor.findRenderObject() as RenderBox?;
+            final origin = box == null ? null : box.localToGlobal(Offset.zero) & box.size;
+            share(recording: action == _MeetingAction.shareRecording, origin: origin);
+          case _MeetingAction.redoSpeakers:
+            widget.onRespeak();
+          case _MeetingAction.addRecording:
+            widget.onAddSecond();
+          case _MeetingAction.openFolder:
+            openFolder();
+          case _MeetingAction.delete:
+            moveToTrash();
+        }
+      },
+      itemBuilder: (_) => [
+        if (m.ready)
+          const PopupMenuItem(value: _MeetingAction.copyTranscript, child: Text('Copy transcript')),
+        if (onMobile && m.ready)
+          const PopupMenuItem(value: _MeetingAction.shareTranscript, child: Text('Share transcript')),
+        if (onMobile && m.playable != null)
+          PopupMenuItem(
+            value: _MeetingAction.shareRecording,
+            child: Text(m.ready ? 'Share transcript and recording' : 'Share recording'),
+          ),
+        if (m.ready) ...[
+          PopupMenuItem(value: _MeetingAction.redoSpeakers, enabled: canEditMeeting, child: const Text('Redo speakers')),
+          PopupMenuItem(value: _MeetingAction.addRecording, enabled: canEditMeeting, child: const Text('Add second recording')),
+        ],
+        if (!onMobile)
+          const PopupMenuItem(value: _MeetingAction.openFolder, child: Text('Open folder')),
+        PopupMenuItem(value: _MeetingAction.delete, enabled: canEditMeeting, child: const Text('Delete meeting')),
+      ],
+    );
+  });
+
+  Widget meetingHeading(BuildContext context, _MeetingPage shown) {
+    final theme = Theme.of(context);
+    Widget pageButton(String label, _MeetingPage value) => ChoiceChip(
+      label: Text(label),
+      selected: value == shown,
+      showCheckmark: false,
+      onSelected: (_) => setState(() => page = value),
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 14, 16, 6),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(
+            child: editingTitle
+                ? TextField(
+                    controller: title,
+                    autofocus: true,
+                    style: theme.textTheme.headlineSmall,
+                    onSubmitted: (_) => commitTitle(),
+                    onTapOutside: (_) => commitTitle(),
+                  )
+                : Text(m.title, style: theme.textTheme.headlineSmall, maxLines: 2, overflow: TextOverflow.ellipsis),
+          ),
+          if (!editingTitle)
+            IconButton(
+              tooltip: 'Rename meeting',
+              icon: const Icon(Icons.edit_outlined),
+              onPressed: canEditMeeting ? () => setState(() => editingTitle = true) : null,
+            ),
+          meetingMenu(context),
+        ]),
+        Text(
+          ['${longDate(m.started)}, ${hour12(m.started)}', clock(m.seconds), m.peopleText]
+              .where((s) => s.isNotEmpty)
+              .join(' · '),
+          style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+        ),
+        const SizedBox(height: 10),
+        Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          if (m.ready) pageButton('Summary', _MeetingPage.summary),
+          pageButton('Transcript', _MeetingPage.transcript),
+          pageButton('Files & links', _MeetingPage.files),
+          if (widget.onOpenSeries != null)
+            TextButton(
+              onPressed: canEditMeeting ? widget.onOpenSeries : null,
+              child: const Text('Follow-ups'),
+            ),
+        ]),
+      ]),
+    );
+  }
+
+  Widget transcriptHeading(BuildContext context) {
     final theme = Theme.of(context), order = m.speakerOrder, talk = m.talk;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      editingTitle
-          ? TextField(
-              controller: title,
-              autofocus: true,
-              style: theme.textTheme.headlineSmall,
-              onSubmitted: (_) => commitTitle(),
-              onTapOutside: (_) => commitTitle(),
-            )
-          : InkWell(
-              onTap: () => setState(() => editingTitle = true),
-              child: Tooltip(message: 'Click to rename', child: Text(m.title, style: theme.textTheme.headlineSmall)),
-            ),
-      const SizedBox(height: 4),
-      Text(
-        ['${longDate(m.started)}, ${hour12(m.started)}', clock(m.seconds), m.peopleText]
-            .where((s) => s.isNotEmpty)
-            .join(' · '),
-        style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-      ),
-      const SizedBox(height: 12),
       if (order.isNotEmpty)
         Wrap(spacing: 8, runSpacing: 8, children: [
           for (final s in order)
@@ -349,101 +448,51 @@ class _MeetingViewState extends State<MeetingView> {
               ),
             ),
         ]),
-      const SizedBox(height: 12),
-      Wrap(spacing: 8, runSpacing: 8, children: [
-        if (m.ready)
-          FilledButton.tonalIcon(
-            icon: const Icon(Icons.notes, size: 18),
-            label: const Text('Meeting notes'),
-            onPressed: canEditMeeting
-                ? () => showMeetingNotes(context, meeting: m, playFrom: playFrom, onChanged: widget.onChanged)
-                : null,
-          ),
-        if (m.playable != null)
-          BookmarksButton(
-            folder: m.folder,
-            position: () => player.path != null && player.path == m.playable ? player.position : null,
-            canEdit: () => canEditMeeting,
-            onJump: playFrom,
-            onChanged: widget.onChanged,
-          ),
-        MeetingAttachmentsButton(
+      if (order.isNotEmpty) const Divider(height: 28),
+      status(context),
+    ]);
+  }
+
+  Widget filesAndLinks() => ListView(
+    padding: const EdgeInsets.fromLTRB(24, 12, 24, 36),
+    children: [
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Important moments'),
+        subtitle: const Text('Save a timestamp and a note.'),
+        trailing: BookmarksButton(
+          folder: m.folder,
+          position: () => player.path != null && player.path == m.playable ? player.position : null,
+          canEdit: () => canEditMeeting,
+          onJump: openTranscriptFrom,
+          onChanged: widget.onChanged,
+        ),
+      ),
+      const Divider(),
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Meeting files'),
+        subtitle: const Text('Add an agenda, document, or image.'),
+        trailing: MeetingAttachmentsButton(
           folder: m.folder,
           canEdit: () => canEditMeeting,
           onChanged: widget.onChanged,
         ),
-        OutlinedButton.icon(
-          icon: const Icon(Icons.event_outlined, size: 18),
-          label: const Text('Match calendar event…'),
+      ),
+      const Divider(),
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Calendar event'),
+        subtitle: const Text('Match this recording to a calendar invitation.'),
+        trailing: OutlinedButton(
           onPressed: canEditMeeting
               ? () => showCalendarMatch(context, meeting: m, onChanged: () async => widget.onChanged())
               : null,
+          child: const Text('Match event'),
         ),
-        if (widget.onOpenSeries != null)
-          OutlinedButton.icon(
-            icon: const Icon(Icons.history, size: 18),
-            label: const Text('Series & follow-ups'),
-            onPressed: canEditMeeting ? widget.onOpenSeries : null,
-          ),
-      ]),
-      const SizedBox(height: 8),
-      Wrap(spacing: 8, runSpacing: 8, children: [
-        if (onMobile && (m.ready || m.playable != null))
-          Builder(builder: (b) {
-            Rect? origin() {
-              final box = b.findRenderObject() as RenderBox?;
-              return box == null ? null : box.localToGlobal(Offset.zero) & box.size;
-            }
-
-            return PopupMenuButton<bool>(
-              tooltip: 'Send the transcript or the recording to another app',
-              onSelected: (recording) => share(recording: recording, origin: origin()),
-              itemBuilder: (_) => [
-                if (m.ready) const PopupMenuItem(value: false, child: Text('Transcript')),
-                if (m.playable != null)
-                  PopupMenuItem(value: true, child: Text(m.ready ? 'Transcript and recording' : 'Recording')),
-              ],
-              child: IgnorePointer(
-                child: OutlinedButton.icon(icon: const Icon(Icons.ios_share, size: 18), label: const Text('Share'), onPressed: () {}),
-              ),
-            );
-          }),
-        if (m.ready) ...[
-          OutlinedButton.icon(
-            icon: const Icon(Icons.copy, size: 18),
-            label: const Text('Copy'),
-            onPressed: () {
-              Clipboard.setData(ClipboardData(text: asText()));
-              toast('Transcript copied');
-            },
-          ),
-        ],
-        if (m.ready)
-          Tooltip(
-            message: 'Sort out who said what again, with the People setting (Auto or the real number). Words and typed names are kept.',
-            child: OutlinedButton.icon(
-                icon: const Icon(Icons.people_outline, size: 18),
-                label: const Text('Redo speakers'),
-                onPressed: widget.job == null && m.working == null ? widget.onRespeak : null),
-          ),
-        if (m.ready)
-          Tooltip(
-            message: 'Another device recorded this meeting too (a phone at the other end of the table)? Add its '
-                'recording: each stretch is taken from the device that heard it better, and speakers are told apart '
-                'with both. The transcript before is kept.',
-            child: OutlinedButton.icon(
-                icon: const Icon(Icons.library_add_outlined, size: 18),
-                label: const Text('Add 2nd recording…'),
-                onPressed: widget.job == null && m.working == null ? widget.onAddSecond : null),
-          ),
-        if (!onMobile)
-          OutlinedButton.icon(icon: const Icon(Icons.folder_open, size: 18), label: const Text('Open folder'), onPressed: openFolder),
-        OutlinedButton.icon(icon: const Icon(Icons.delete_outline, size: 18), label: const Text('Delete'), onPressed: moveToTrash),
-      ]),
-      const Divider(height: 32),
-      status(context),
-    ]);
-  }
+      ),
+    ],
+  );
 
   Widget playBar(BuildContext context) {
     final len = player.length > 0 ? player.length : (m.seconds ?? 0);
@@ -578,28 +627,40 @@ class _MeetingViewState extends State<MeetingView> {
 
   @override
   Widget build(BuildContext context) {
-    return NotificationListener<UserScrollNotification>(
-      onNotification: (_) {
-        follow = false; // scrolling away stops following until the next play
-        return false;
-      },
-      child: Column(children: [
-        if (m.playable != null)
-          Material(
-            elevation: 1,
-            child: Padding(padding: const EdgeInsets.fromLTRB(20, 6, 20, 6), child: playBar(context)),
-          ),
-        Expanded(
-          child: ScrollablePositionedList.builder(
-            itemScrollController: items,
-            itemPositionsListener: positions,
-            padding: const EdgeInsets.fromLTRB(28, 24, 28, 48),
-            itemCount: _header + m.turns.length,
-            itemBuilder: (context, i) => i < _header ? header(context) : passage(context, i - _header),
-          ),
+    final shown = !m.ready && page == _MeetingPage.summary ? _MeetingPage.transcript : page;
+    return Column(children: [
+      if (m.playable != null)
+        Material(
+          elevation: 1,
+          child: Padding(padding: const EdgeInsets.fromLTRB(20, 6, 20, 6), child: playBar(context)),
         ),
-      ]),
-    );
+      meetingHeading(context, shown),
+      const Divider(height: 1),
+      Expanded(
+        child: switch (shown) {
+          _MeetingPage.summary => MeetingSummary(
+            meeting: m,
+            canEdit: canEditMeeting,
+            onChanged: widget.onChanged,
+            onOpenSource: openTranscriptFrom,
+          ),
+          _MeetingPage.files => filesAndLinks(),
+          _MeetingPage.transcript => NotificationListener<UserScrollNotification>(
+            onNotification: (_) {
+              follow = false;
+              return false;
+            },
+            child: ScrollablePositionedList.builder(
+              itemScrollController: items,
+              itemPositionsListener: positions,
+              padding: const EdgeInsets.fromLTRB(24, 14, 24, 36),
+              itemCount: _header + m.turns.length,
+              itemBuilder: (context, i) => i < _header ? transcriptHeading(context) : passage(context, i - _header),
+            ),
+          ),
+        },
+      ),
+    ]);
   }
 }
 

@@ -94,7 +94,7 @@ class VoiceSync extends ChangeNotifier {
     notifyListeners();
     try {
       if (which == CloudProvider.google) {
-        await GoogleAuth.instance.signIn();
+        if (!await GoogleAuth.instance.signedIn()) await GoogleAuth.instance.signIn();
       } else {
         await MicrosoftAuth.instance.signIn();
       }
