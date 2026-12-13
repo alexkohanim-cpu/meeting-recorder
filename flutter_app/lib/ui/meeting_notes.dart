@@ -7,40 +7,47 @@ import '../engine/library.dart';
 import '../engine/meeting_notes.dart';
 import '../engine/naming.dart' show render;
 
-Future<void> showMeetingNotes(
-  BuildContext context, {
-  required Meeting meeting,
-  required void Function(double) playFrom,
-  required VoidCallback onChanged,
-}) async {
-  final at = await showDialog<double>(
-    context: context,
-    builder: (_) => _NotesDialog(meeting: meeting, onChanged: onChanged),
-  );
-  if (at != null && context.mounted) playFrom(at);
-}
-
-class _NotesDialog extends StatefulWidget {
-  const _NotesDialog({required this.meeting, required this.onChanged});
+class MeetingSummary extends StatefulWidget {
+  const MeetingSummary({
+    super.key,
+    required this.meeting,
+    required this.onChanged,
+    required this.onOpenSource,
+    required this.canEdit,
+  });
 
   final Meeting meeting;
   final VoidCallback onChanged;
+  final ValueChanged<double> onOpenSource;
+  final bool canEdit;
 
   @override
-  State<_NotesDialog> createState() => _NotesDialogState();
+  State<MeetingSummary> createState() => _MeetingSummaryState();
 }
 
-class _NotesDialogState extends State<_NotesDialog> {
+class _MeetingSummaryState extends State<MeetingSummary> {
   late Meeting meeting = widget.meeting;
   late MeetingNotes? notes = readMeetingNotes(meeting);
   late MeetingNotesTemplate template =
       notes?.template ?? MeetingNotesTemplate.general;
   String? message;
+  bool? _stale;
+
+  @override
+  void didUpdateWidget(MeetingSummary old) {
+    super.didUpdateWidget(old);
+    if (identical(old.meeting, widget.meeting)) return;
+    meeting = widget.meeting;
+    notes = readMeetingNotes(meeting);
+    _stale = null;
+  }
 
   Meeting? _currentMeeting() => readMeeting(Directory(meeting.folder));
 
   void _save(Meeting current, MeetingNotes updated) {
-    if (current.working != null || workingOn(current.folder) != null) {
+    if (!widget.canEdit ||
+        current.working != null ||
+        workingOn(current.folder) != null) {
       setState(() => message = 'Wait for the transcript to finish updating.');
       return;
     }
@@ -48,6 +55,7 @@ class _NotesDialogState extends State<_NotesDialog> {
       saveMeetingNotes(current, updated);
       setState(() {
         notes = updated;
+        _stale = null;
         meeting = current;
         message = null;
       });
@@ -62,7 +70,10 @@ class _NotesDialogState extends State<_NotesDialog> {
 
   void _generate() {
     final current = _currentMeeting();
-    if (current == null || current.working != null || current.turns.isEmpty) {
+    if (!widget.canEdit ||
+        current == null ||
+        current.working != null ||
+        current.turns.isEmpty) {
       setState(() => message = 'Open a finished transcript to generate notes.');
       return;
     }
@@ -78,7 +89,10 @@ class _NotesDialogState extends State<_NotesDialog> {
 
   void _applyTitle(String suggested) {
     final current = _currentMeeting();
-    if (current == null || current.working != null || current.turns.isEmpty) {
+    if (!widget.canEdit ||
+        current == null ||
+        current.working != null ||
+        current.turns.isEmpty) {
       setState(
         () => message = 'Open a finished transcript to change the title.',
       );
@@ -224,7 +238,7 @@ class _NotesDialogState extends State<_NotesDialog> {
               if (excerpt.hasSource)
                 TextButton.icon(
                   onPressed: canOpen
-                      ? () => Navigator.pop(context, excerpt.start)
+                      ? () => widget.onOpenSource(excerpt.start)
                       : null,
                   icon: Icon(
                     meeting.playable == null
@@ -237,14 +251,14 @@ class _NotesDialogState extends State<_NotesDialog> {
                 const Text('Source changed'),
               if (excerpt.speaker != null) Text(excerpt.speaker!),
               TextButton(
-                onPressed: () => _editExcerpt(excerpt),
+                onPressed: widget.canEdit ? () => _editExcerpt(excerpt) : null,
                 child: const Text('Edit'),
               ),
               if (excerpt.kind == MeetingNoteKind.action)
                 FilterChip(
                   label: const Text('Confirmed follow-up'),
                   selected: excerpt.approved,
-                  onSelected: stale || !excerpt.hasSource
+                  onSelected: !widget.canEdit || stale || !excerpt.hasSource
                       ? null
                       : (confirmed) => _updateExcerpt(
                           excerpt.id,
@@ -262,118 +276,118 @@ class _NotesDialogState extends State<_NotesDialog> {
   @override
   Widget build(BuildContext context) {
     final current = notes;
-    final stale = current?.isStale(meeting) ?? false;
-    final heading = Theme.of(context).textTheme.titleSmall;
-    return AlertDialog(
-      title: const Text('Meeting notes'),
-      content: SizedBox(
-        width: 560,
-        child: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                meeting.title,
-                style: Theme.of(context).textTheme.titleMedium,
+    final stale = _stale ??= current?.isStale(meeting) ?? false;
+    final theme = Theme.of(context);
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(24, 12, 24, 36),
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            if (current == null)
+              FilledButton.icon(
+                icon: const Icon(Icons.notes),
+                onPressed: !widget.canEdit || meeting.turns.isEmpty
+                    ? null
+                    : _generate,
+                label: const Text('Generate summary'),
+              )
+            else ...[
+              OutlinedButton.icon(
+                icon: const Icon(Icons.copy, size: 18),
+                onPressed: _copy,
+                label: const Text('Copy summary'),
               ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  const Text('Template'),
-                  DropdownButton<MeetingNotesTemplate>(
-                    value: template,
-                    items: [
-                      for (final item in MeetingNotesTemplate.values)
-                        DropdownMenuItem(value: item, child: Text(item.label)),
-                    ],
-                    onChanged: (item) {
-                      if (item != null) setState(() => template = item);
-                    },
-                  ),
-                  FilledButton(
-                    onPressed: meeting.turns.isEmpty ? null : _generate,
-                    child: Text(
-                      current == null ? 'Generate notes' : 'Regenerate',
-                    ),
-                  ),
-                ],
+              TextButton(
+                onPressed: widget.canEdit ? _generate : null,
+                child: const Text('Update summary'),
               ),
-              if (message != null)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: Semantics(liveRegion: true, child: Text(message!)),
-                ),
-              if (current == null)
-                const Padding(
-                  padding: EdgeInsets.only(top: 12),
-                  child: Text(
-                    'Pick out key passages and suggest a title from the transcript.',
-                  ),
-                )
-              else ...[
-                if (stale)
-                  const Padding(
-                    padding: EdgeInsets.only(top: 8),
-                    child: Text(
-                      'The transcript has changed. Regenerate to refresh playback links.',
-                    ),
-                  ),
-                if (current.suggestedTitle case final String suggested
-                    when suggested != meeting.title)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Suggested title'),
-                      subtitle: Text(suggested),
-                      trailing: TextButton(
-                        onPressed: stale ? null : () => _applyTitle(suggested),
-                        child: const Text('Use title'),
-                      ),
-                    ),
-                  ),
-                if (current.excerpts.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 8),
-                    child: Text('No passages were clear enough to excerpt.'),
-                  ),
-                for (final kind in MeetingNoteKind.values)
-                  if (current.excerpts.any((entry) => entry.kind == kind)) ...[
-                    const SizedBox(height: 12),
-                    Text(kind.label, style: heading),
-                    const SizedBox(height: 4),
-                    for (final entry in current.excerpts.where(
-                      (entry) => entry.kind == kind,
-                    ))
-                      _excerpt(entry, stale: stale),
-                  ],
-                const SizedBox(height: 12),
-                Text('My notes', style: heading),
-                if (current.personalNotes.isNotEmpty)
-                  SelectableText(current.personalNotes),
-                TextButton(
-                  onPressed: _editPersonalNotes,
-                  child: Text(
-                    current.personalNotes.isEmpty
-                        ? 'Add notes'
-                        : 'Edit my notes',
-                  ),
-                ),
-              ],
             ],
+            PopupMenuButton<MeetingNotesTemplate>(
+              tooltip: 'Summary template',
+              enabled: widget.canEdit,
+              initialValue: template,
+              onSelected: (value) => setState(() => template = value),
+              itemBuilder: (_) => [
+                for (final option in MeetingNotesTemplate.values)
+                  PopupMenuItem(value: option, child: Text(option.label)),
+              ],
+              child: IgnorePointer(
+                child: TextButton.icon(
+                  icon: const Icon(Icons.tune, size: 18),
+                  onPressed: () {},
+                  label: Text(
+                    template == MeetingNotesTemplate.general
+                        ? 'Template'
+                        : template.label,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        if (message != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Semantics(liveRegion: true, child: Text(message!)),
           ),
-        ),
-      ),
-      actions: [
-        if (current != null)
-          TextButton(onPressed: _copy, child: const Text('Copy recap')),
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Close'),
-        ),
+        if (current == null)
+          const Padding(
+            padding: EdgeInsets.only(top: 12),
+            child: Text('Generate a recap from this meeting’s transcript.'),
+          )
+        else ...[
+          if (stale)
+            const Padding(
+              padding: EdgeInsets.only(top: 12),
+              child: Text(
+                'The transcript changed. Update the summary to refresh its source links.',
+              ),
+            ),
+          if (current.suggestedTitle case final String suggested
+              when suggested != meeting.title)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Suggested title'),
+              subtitle: Text(suggested),
+              trailing: TextButton(
+                onPressed: stale || !widget.canEdit
+                    ? null
+                    : () => _applyTitle(suggested),
+                child: const Text('Use title'),
+              ),
+            ),
+          if (current.excerpts.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 8),
+              child: Text('No clear passages were available to summarize.'),
+            ),
+          for (final kind in MeetingNoteKind.values)
+            if (current.excerpts.any((entry) => entry.kind == kind)) ...[
+              const Divider(height: 28),
+              Text(kind.label, style: theme.textTheme.titleMedium),
+              const SizedBox(height: 8),
+              for (final entry in current.excerpts.where(
+                (entry) => entry.kind == kind,
+              ))
+                _excerpt(entry, stale: stale),
+            ],
+          const Divider(height: 28),
+          Text('My notes', style: theme.textTheme.titleMedium),
+          if (current.personalNotes.isNotEmpty)
+            SelectableText(current.personalNotes),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              onPressed: widget.canEdit ? _editPersonalNotes : null,
+              child: Text(
+                current.personalNotes.isEmpty ? 'Add notes' : 'Edit my notes',
+              ),
+            ),
+          ),
+        ],
       ],
     );
   }

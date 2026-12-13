@@ -82,15 +82,21 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Meeting notes'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Generate notes'));
+      expect(find.text('Summary'), findsOneWidget);
+      expect(find.text('Transcript'), findsOneWidget);
+      expect(find.text('Files & links'), findsOneWidget);
+      await tester.tap(find.text('Generate summary'));
       await tester.pumpAndSettle();
       expect(find.text('Library opening hours'), findsOneWidget);
       expect(find.text('Possible decisions'), findsOneWidget);
       await tester.tap(find.widgetWithText(TextButton, '0:12'));
       await tester.pumpAndSettle();
       expect(player.requested, 12);
+      expect(find.text('Correct transcript words'), findsNothing);
+      await tester.tap(find.text('Files & links'));
+      await tester.pumpAndSettle();
+      expect(find.text('Attachments'), findsOneWidget);
+      expect(find.text('Match event'), findsOneWidget);
 
       (Meeting, double)? selected;
       await tester.pumpWidget(

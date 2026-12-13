@@ -302,6 +302,7 @@ class _HomePageState extends State<HomePage> {
     if (!mounted) return;
     setState(() => allJob = null);
     refresh();
+    meetingSync?.soon();
     final named = found.where((f) => !f.split('\t').last.startsWith('!')).length;
     toast(error ?? (named == 0 ? 'No new suggestions: every voice the library knows is already named.' : 'Suggested $named name${named == 1 ? '' : 's'}, marked "?". Confirm them in each meeting.'));
   }
@@ -675,6 +676,33 @@ class _HomePageState extends State<HomePage> {
           onChanged: (v) => setState(() => query = v),
         ),
       ),
+      if (meetings.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Wrap(spacing: 8, children: [
+            TextButton.icon(
+              onPressed: meetings.any((meeting) => meeting.turns.isNotEmpty)
+                  ? () => showLibraryReference(context, meetings: meetings, openPassage: openMeetingReference)
+                  : null,
+              icon: const Icon(Icons.question_answer_outlined, size: 18),
+              label: const Text('Ask meetings'),
+            ),
+            if (GoogleAuth.available && meetingSync != null)
+              TextButton.icon(
+                onPressed: () => showMeetingSync(context, meetingSync!),
+                icon: const Icon(Icons.sync, size: 18),
+                label: const Text('Sync'),
+              ),
+            TextButton.icon(
+              onPressed: () async {
+                await showDialog(context: context, builder: (_) => const VoicesDialog());
+                if (mounted) refresh();
+              },
+              icon: const Icon(Icons.people_outline, size: 18),
+              label: const Text('Voices'),
+            ),
+          ]),
+        ),
       Expanded(
         child: items.isEmpty
             ? Center(child: Text(meetings.isEmpty ? 'No meetings yet. Press Record.' : 'Nothing matches "$query".'))
@@ -694,6 +722,7 @@ class _HomePageState extends State<HomePage> {
       meeting: m,
       player: player,
       job: jobs[m.id],
+      libraryBusy: allJob != null,
       error: errors[m.id],
       missingModels: paths == null ? const [] : missingModels(paths!.models),
       modelsFolder: paths?.models ?? '',
