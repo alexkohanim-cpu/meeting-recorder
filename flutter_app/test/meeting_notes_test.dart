@@ -90,6 +90,62 @@ void main() {
     expect(notes.isStale(meeting), isFalse);
   });
 
+  test('favors a recurring discussion over a misleading opening topic', () {
+    final base = fixture();
+    final meeting = Meeting(
+      base.folder,
+      base.started,
+      base.title,
+      600,
+      [
+        {'start': 0, 'text': "Today's main topic is conference catering."},
+        for (var i = 1; i <= 8; i++)
+          {
+            'start': i,
+            'text': 'Conference catering was mentioned during introductions.',
+          },
+        {'start': 180, 'text': 'The inventory audit starts tomorrow.'},
+        {
+          'start': 360,
+          'text': 'We need barcode scanners for the inventory audit.',
+        },
+        {
+          'start': 590,
+          'text': 'Please review the inventory audit before Friday.',
+        },
+      ],
+      {},
+      {},
+    );
+    expect(generateMeetingNotes(meeting).suggestedTitle, 'Inventory audit');
+  });
+
+  test('withholds a title when recurrence is confined to introductions', () {
+    final base = fixture();
+    final meeting = Meeting(
+      base.folder,
+      base.started,
+      base.title,
+      480,
+      [
+        {'start': 0, 'text': "Today's main topic is conference catering."},
+        {
+          'start': 6,
+          'text': 'Conference catering came up during introductions.',
+        },
+        {
+          'start': 10,
+          'text': 'Conference catering deserves a separate conversation.',
+        },
+        {'start': 260, 'text': 'Migrate warehouse stock before winter.'},
+        {'start': 460, 'text': 'Secure backup transport for pallets.'},
+      ],
+      {},
+      {},
+    );
+    expect(generateMeetingNotes(meeting).suggestedTitle, isNull);
+  });
+
   test(
     'falls back to a real turn timestamp when an older transcript has no words',
     () {

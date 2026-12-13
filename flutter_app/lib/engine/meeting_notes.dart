@@ -324,17 +324,41 @@ String _displayTitle(String value) =>
     value[0].toUpperCase() + value.substring(1);
 
 String? _title(List<_Source> sources, Map<String, int> frequency) {
-  for (final source in sources.take(12)) {
+  if (sources.isEmpty) return null;
+  final start = sources.first.start;
+  final span = sources.last.start - start;
+  final useCoverage = span >= 60;
+  int section(_Source source) => useCoverage
+      ? (((source.start - start) / span) * 4).floor().clamp(0, 3)
+      : 0;
+
+  for (final source in sources) {
     final topic = _explicitTopic.firstMatch(source.text)?[1]?.trim();
-    if (topic != null && _topicWords(topic).length >= 2) {
-      return _displayTitle(topic);
-    }
+    if (topic == null) continue;
+    final terms = _topicWords(topic).map((word) => word.toLowerCase()).toSet();
+    if (terms.length < 2) continue;
+    if (!useCoverage) return _displayTitle(topic);
+    final supportingSections = {
+      for (final other in sources)
+        if (other != source &&
+            terms
+                    .intersection(
+                      _topicWords(other.text)
+                          .map((word) => word.toLowerCase())
+                          .toSet(),
+                    )
+                    .length >=
+                (terms.length < 4 ? 2 : (terms.length + 1) ~/ 2))
+          section(other),
+    };
+    if (supportingSections.length >= 2) return _displayTitle(topic);
   }
 
-  // Score recurring adjacent terms, retaining their original spelling (for example, ASAP).
-  final phrases = <String, (String, int)>{};
+  // Count a phrase once per passage and prefer evidence spread across the recording.
+  final phrases = <String, ({String label, int mentions, Set<int> sections})>{};
   for (final source in sources) {
     final words = _terms.allMatches(source.text).toList();
+    final counted = <String>{};
     for (var i = 1; i < words.length; i++) {
       final first = words[i - 1][0]!, second = words[i][0]!;
       final a = first.toLowerCase(), b = second.toLowerCase();
@@ -348,17 +372,31 @@ String? _title(List<_Source> sources, Map<String, int> frequency) {
         continue;
       }
       final key = '$a $b';
+      if (!counted.add(key)) continue;
       final old = phrases[key];
-      phrases[key] = (old?.$1 ?? '$first $second', (old?.$2 ?? 0) + 1);
+      final sections = old?.sections ?? <int>{};
+      sections.add(section(source));
+      phrases[key] = (
+        label: old?.label ?? '$first $second',
+        mentions: (old?.mentions ?? 0) + 1,
+        sections: sections,
+      );
     }
   }
-  if (phrases.isEmpty) return null;
-  final ranked = phrases.entries.toList()
-    ..sort((a, b) {
-      final count = b.value.$2.compareTo(a.value.$2);
-      return count != 0 ? count : a.key.compareTo(b.key);
-    });
-  return _displayTitle(ranked.first.value.$1);
+  final ranked =
+      phrases.entries.where((entry) {
+        final evidence = entry.value;
+        return evidence.mentions >= 2 &&
+            (!useCoverage || evidence.sections.any((part) => part > 0));
+      }).toList()..sort((a, b) {
+        final coverage = b.value.sections.length.compareTo(
+          a.value.sections.length,
+        );
+        if (coverage != 0) return coverage;
+        final count = b.value.mentions.compareTo(a.value.mentions);
+        return count != 0 ? count : a.key.compareTo(b.key);
+      });
+  return ranked.isEmpty ? null : _displayTitle(ranked.first.value.label);
 }
 
 MeetingNotes generateMeetingNotes(
