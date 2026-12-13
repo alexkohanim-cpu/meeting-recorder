@@ -10,8 +10,13 @@ import 'package:url_launcher/url_launcher.dart';
 import '../engine/dates.dart';
 import '../engine/job.dart';
 import '../engine/library.dart';
+import '../engine/naming.dart' show correctWords;
 import '../record/player.dart';
+import 'bookmarks.dart';
+import 'calendar_match.dart';
 import 'edit.dart';
+import 'meeting_attachments.dart';
+import 'meeting_notes.dart';
 import 'paths.dart' show onMobile;
 
 
@@ -33,6 +38,8 @@ class MeetingView extends StatefulWidget {
     required this.onAddSecond,
     required this.missingModels,
     required this.modelsFolder,
+    this.onOpenSeries,
+    this.sourcePassage,
     this.job,
     this.error,
   });
@@ -42,7 +49,9 @@ class MeetingView extends StatefulWidget {
   final String? error;
   final List<String> missingModels;
   final String modelsFolder;
+  final VoidCallback? onOpenSeries;
   final VoidCallback onTranscribe, onChanged, onDeleted, onLearn, onRespeak, onAddSecond;
+  final ({double seconds, int serial})? sourcePassage;
 
   @override
   State<MeetingView> createState() => _MeetingViewState();
@@ -68,6 +77,7 @@ class _MeetingViewState extends State<MeetingView> {
     _words();
     player.load(m.playable);
     player.addListener(_onPlayer);
+    _openSourcePassage();
   }
 
   @override
@@ -75,6 +85,7 @@ class _MeetingViewState extends State<MeetingView> {
     super.didUpdateWidget(old);
     if (!identical(old.meeting, m)) _words();
     if (!editingTitle) title.text = m.title;
+    if (old.sourcePassage != widget.sourcePassage) _openSourcePassage();
   }
 
   @override
@@ -85,6 +96,19 @@ class _MeetingViewState extends State<MeetingView> {
   }
 
   int get _header => 1;
+
+  bool get canEditMeeting => mounted && widget.job == null && m.working == null && workingOn(m.folder) == null;
+
+  void _openSourcePassage() {
+    final request = widget.sourcePassage;
+    if (request == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted || widget.sourcePassage != request) return;
+      await player.load(m.playable);
+      if (!mounted || widget.sourcePassage != request) return;
+      playFrom(request.seconds);
+    });
+  }
 
   void _words() {
     words = m.passageWords();
@@ -163,12 +187,58 @@ class _MeetingViewState extends State<MeetingView> {
   void playFrom(double t) {
     follow = true;
     lastFollowed = -1;
-    player.playFrom(t);
+    if (m.playable != null) {
+      player.playFrom(t);
+    } else {
+      final i = passageAt(t);
+      if (i >= 0 && items.isAttached) {
+        items.scrollTo(index: i + _header, duration: const Duration(milliseconds: 300), alignment: 0.2);
+      }
+    }
   }
 
   String asText() => exportMarkdown(m, longDate, hour12);
 
   void toast(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+
+  Future<void> editPassage(int i, List<Map<String, dynamic>> passageWords) async {
+    final first = offsets[i];
+    final expected = [for (final word in passageWords) word['w'] as String];
+    final folder = m.folder;
+    var replacement = expected.join(' ');
+    final updated = await showDialog<String>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Correct transcript words'),
+        content: SizedBox(
+          width: 460,
+          child: TextFormField(
+            initialValue: replacement,
+            autofocus: true,
+            minLines: 2,
+            maxLines: 5,
+            decoration: const InputDecoration(helperText: 'Keep the same number of words for audio timing.'),
+            onChanged: (value) => replacement = value,
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(dialog, replacement), child: const Text('Save')),
+        ],
+      ),
+    );
+    if (updated == null || !canEditMeeting) return;
+    try {
+      await correctWords(folder, first, expected, updated);
+      if (!mounted) return;
+      widget.onChanged();
+      toast('Transcript corrected');
+    } on FormatException catch (error) {
+      if (mounted) toast(error.message);
+    } on FileSystemException {
+      if (mounted) toast('Could not save the correction.');
+    }
+  }
 
   /// Phones and iPads keep meetings in the app's own storage, out of reach of other apps: Share
   /// hands the transcript (as text and a .md file) and, if asked, the recording to the system's
@@ -280,6 +350,43 @@ class _MeetingViewState extends State<MeetingView> {
             ),
         ]),
       const SizedBox(height: 12),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        if (m.ready)
+          FilledButton.tonalIcon(
+            icon: const Icon(Icons.notes, size: 18),
+            label: const Text('Meeting notes'),
+            onPressed: canEditMeeting
+                ? () => showMeetingNotes(context, meeting: m, playFrom: playFrom, onChanged: widget.onChanged)
+                : null,
+          ),
+        if (m.playable != null)
+          BookmarksButton(
+            folder: m.folder,
+            position: () => player.path != null && player.path == m.playable ? player.position : null,
+            canEdit: () => canEditMeeting,
+            onJump: playFrom,
+            onChanged: widget.onChanged,
+          ),
+        MeetingAttachmentsButton(
+          folder: m.folder,
+          canEdit: () => canEditMeeting,
+          onChanged: widget.onChanged,
+        ),
+        OutlinedButton.icon(
+          icon: const Icon(Icons.event_outlined, size: 18),
+          label: const Text('Match calendar event…'),
+          onPressed: canEditMeeting
+              ? () => showCalendarMatch(context, meeting: m, onChanged: () async => widget.onChanged())
+              : null,
+        ),
+        if (widget.onOpenSeries != null)
+          OutlinedButton.icon(
+            icon: const Icon(Icons.history, size: 18),
+            label: const Text('Series & follow-ups'),
+            onPressed: canEditMeeting ? widget.onOpenSeries : null,
+          ),
+      ]),
+      const SizedBox(height: 8),
       Wrap(spacing: 8, runSpacing: 8, children: [
         if (onMobile && (m.ready || m.playable != null))
           Builder(builder: (b) {
@@ -455,6 +562,12 @@ class _MeetingViewState extends State<MeetingView> {
               onTap: () => playFrom((t['start'] as num).toDouble()),
               child: Text('▶ ${clock((t['start'] as num).toDouble())}', style: theme.textTheme.bodySmall),
             ),
+            if (ws.isNotEmpty)
+              IconButton(
+                tooltip: 'Correct transcript words',
+                icon: const Icon(Icons.edit_outlined, size: 16),
+                onPressed: canEditMeeting ? () => editPassage(i, ws) : null,
+              ),
           ]),
           const SizedBox(height: 2),
           Text.rich(TextSpan(style: base, children: spans)),

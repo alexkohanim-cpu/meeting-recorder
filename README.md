@@ -78,6 +78,26 @@ and it stops following until the highlight is back on screen).
 **Finding a meeting.** Press Ctrl+F and type. The search looks in titles, dates, speaker names
 and the full transcript text, and shows the matching sentence under the meeting.
 
+**Taking notes and following up.** Open a transcript and choose **Meeting notes** for a suggested
+title and excerpts grouped by topic, decision, question and follow-up. Choose a template that
+fits the meeting, click an excerpt to jump to its source, and copy the recap when it is ready.
+Review suggested follow-ups before they enter the series history. **Series & follow-ups** groups
+recurring meetings and brings forward reviewed actions with links to the earlier conversation.
+Use **More → Ask your meeting library** to ask a question or find what people said. Answers
+link to the supporting meeting and timestamp. When the transcripts don't support an answer,
+the app shows any related passages for you to check. Notes and answers run on the device.
+
+**Keeping a reference.** Add a bookmark while recording or during playback. Give it a label
+and add a note, document link, or attached file so you can find the moment later. Open
+**Attachments** to add PDFs, PNG or JPEG images, and plain-text files to a meeting. Attached
+files are copied into the meeting and included if you enable meeting sync. The pencil beside a transcript
+passage lets you correct a misheard word or spelling while keeping the original audio timing.
+
+**Matching a calendar event.** Open a meeting, choose **Match calendar event**, and select an
+iCalendar (.ics) file. Choose the event that matches the recording time. You can use the event's
+title or group it with other occurrences of the same invitation. The app keeps the confirmed
+match. It reads the calendar file locally and leaves the calendar itself untouched.
+
 **Voices (recognising people).** Click a speaker chip and type a name: the app remembers that
 voice. In later meetings it fills in the name by itself and marks it with a **?** on the chip
 (hover shows how close the match was). Click the chip and press **Confirm** if it is right, or type

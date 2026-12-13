@@ -334,6 +334,33 @@ String render(String folder) {
   return out;
 }
 
+/// Change the spelling of existing words without invalidating timing or voice
+/// prints. The expected words prevent overwriting a newer edit from another view.
+Future<void> correctWords(String folder, int first, List<String> expected, String replacement) {
+  final updated = pySplitSpace(replacement);
+  if (expected.isEmpty || updated.length != expected.length) {
+    throw const FormatException('Keep the same number of words to preserve the audio timing.');
+  }
+  return withMeetingLock(folder, () {
+    final data = readTranscript(folder);
+    final words = data['words'] as List;
+    if (first < 0 || first + expected.length > words.length ||
+        !Iterable<int>.generate(expected.length).every((i) => words[first + i]['w'] == expected[i])) {
+      throw const FormatException('The transcript changed. Reopen this passage and try again.');
+    }
+    if (Iterable<int>.generate(expected.length).every((i) => updated[i] == expected[i])) return;
+    final original = File(p.join(folder, 'transcript.json'));
+    final backup = File(p.join(folder, 'transcript-before-corrections.json'));
+    if (!backup.existsSync()) original.copySync(backup.path);
+    for (var i = 0; i < updated.length; i++) {
+      words[first + i]['w'] = updated[i];
+    }
+    data['turns'] = turnsOf(words);
+    writeTranscript(folder, data);
+    render(folder);
+  });
+}
+
 // ---------------------------------------------------------------- library
 
 Future<voices.Prints?> _printsFor(String folder, List words, Embed? embed) async {

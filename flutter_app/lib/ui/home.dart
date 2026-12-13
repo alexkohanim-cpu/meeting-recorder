@@ -12,11 +12,13 @@ import '../engine/combine.dart' show decodeSecond;
 import '../engine/import.dart';
 import '../engine/job.dart';
 import '../engine/library.dart';
+import '../engine/meeting_notes.dart';
 import '../engine/preview.dart';
 import '../engine/recognizer.dart';
 import '../record/player.dart';
 import '../record/recorder.dart';
 import 'meeting_view.dart';
+import 'meeting_history.dart';
 import 'background.dart';
 import '../record/stay_running.dart';
 import 'decoder.dart';
@@ -54,6 +56,8 @@ class _HomePageState extends State<HomePage> {
   /// The window is wide enough for the list and a meeting side by side (else a meeting is a page).
   bool _wide = true;
   String? _pageOpen; // the meeting shown as its own page, if any
+  ({String id, double seconds, int serial})? _sourcePassage;
+  int _passageSerial = 0;
 
   void openPage(Meeting m) {
     if (_pageOpen != null) return;
@@ -62,10 +66,32 @@ class _HomePageState extends State<HomePage> {
         .push(MaterialPageRoute(
             builder: (_) => ValueListenableBuilder<int>(
                   valueListenable: _changed,
-                  builder: (_, _, _) =>
-                      Scaffold(appBar: AppBar(), body: detail(meetings.where((x) => x.id == m.id).firstOrNull ?? m)),
+                  builder: (_, _, _) => Scaffold(
+                    appBar: AppBar(),
+                    body: detail(meetings.where((x) => x.id == _pageOpen).firstOrNull ?? m),
+                  ),
                 )))
         .whenComplete(() => _pageOpen = null);
+  }
+
+  void openMeetingReference(Meeting meeting, double? seconds) {
+    if (!mounted || !meetings.any((item) => item.id == meeting.id)) return;
+    if (seconds != null) {
+      final latest = readMeeting(Directory(meeting.folder));
+      if (latest == null || meetingNotesSourceDigest(latest) != meetingNotesSourceDigest(meeting)) {
+        toast('The transcript has changed. Run the search again to find this passage.');
+        refresh();
+        return;
+      }
+    }
+    setState(() {
+      selected = meeting.id;
+      if (_pageOpen != null) _pageOpen = meeting.id;
+      _sourcePassage = seconds == null
+          ? null
+          : (id: meeting.id, seconds: seconds, serial: ++_passageSerial);
+    });
+    if (!_wide && _pageOpen == null) openPage(meeting);
   }
 
   /// Long-press on a meeting in the list: delete it without opening it.
@@ -183,12 +209,32 @@ class _HomePageState extends State<HomePage> {
             }));
     BackgroundWork.end(error == null, what, m.title);
     if (!mounted) return;
+    if (error == null && kind == JobKind.transcribe) await _prepareMeetingNotes(m);
+    if (!mounted) return;
     setState(() {
       jobs.remove(m.id);
       if (error != null) errors[m.id] = error;
     });
     refresh();
     meetingSync?.soon();
+  }
+
+  Future<void> _prepareMeetingNotes(Meeting meeting) async {
+    try {
+      final folder = Directory(meeting.folder);
+      final transcript = readMeeting(folder);
+      if (transcript == null || transcript.turns.isEmpty || readMeetingNotes(transcript) != null) return;
+      final draft = await compute(generateMeetingNotes, transcript);
+      final current = readMeeting(folder);
+      if (!mounted || current == null || current.working != null ||
+          draft.isStale(current) || readMeetingNotes(current) != null) {
+        return;
+      }
+      saveMeetingNotes(current, draft);
+    } on Exception {
+      // A failed draft should leave the finished transcript ready to use.
+      if (mounted) toast('The transcript is ready. Open Meeting notes to try generating a recap.');
+    }
   }
 
   Future<void> transcribeMeeting(Meeting m) => meetingJob(m, JobKind.transcribe, 'Starting');
@@ -396,6 +442,8 @@ class _HomePageState extends State<HomePage> {
           switch (v) {
             case 'import':
               importFiles();
+            case 'reference':
+              await showLibraryReference(context, meetings: meetings, openPassage: openMeetingReference);
             case 'suggest':
               suggestAll();
             case 'tidy':
@@ -416,6 +464,8 @@ class _HomePageState extends State<HomePage> {
         },
         itemBuilder: (_) => [
           const PopupMenuItem(value: 'import', child: Text('Transcribe a file…')),
+          if (meetings.any((m) => m.turns.isNotEmpty))
+            const PopupMenuItem(value: 'reference', child: Text('Ask your meeting library…')),
           const PopupMenuItem(value: 'suggest', child: Text('Suggest names in all meetings')),
           const PopupMenuItem(value: 'tidy', child: Text('Tidy short bits in all meetings')),
           const PopupMenuItem(value: 'voices', child: Text('Voices…')),
@@ -599,8 +649,7 @@ class _HomePageState extends State<HomePage> {
         snippet: snippet(m),
         liveSeconds: recorder?.folder == m.folder ? recorder!.seconds : null,
         onTap: () {
-          setState(() => selected = m.id);
-          if (!wide) openPage(m);
+          openMeetingReference(m, null);
         },
         onLongPress: () => deleteFromList(m),
       ));
@@ -639,6 +688,7 @@ class _HomePageState extends State<HomePage> {
     if (r != null && r.folder == m.folder) {
       return RecordingPanel(recorder: r, onStop: toggleRecord, lines: previewLines, note: previewNote);
     }
+    final source = _sourcePassage?.id == m.id ? _sourcePassage : null;
     return MeetingView(
       key: ValueKey(m.id),
       meeting: m,
@@ -647,6 +697,17 @@ class _HomePageState extends State<HomePage> {
       error: errors[m.id],
       missingModels: paths == null ? const [] : missingModels(paths!.models),
       modelsFolder: paths?.models ?? '',
+      sourcePassage: source == null ? null : (seconds: source.seconds, serial: source.serial),
+      onOpenSeries: () => showMeetingHistory(
+        context,
+        current: m,
+        meetings: meetings,
+        onChanged: () async {
+          await refresh();
+          meetingSync?.soon();
+        },
+        openMeeting: openMeetingReference,
+      ),
       onTranscribe: () => transcribeMeeting(m),
       onRespeak: () => respeakMeeting(m),
       onAddSecond: () => addSecondRecording(m),

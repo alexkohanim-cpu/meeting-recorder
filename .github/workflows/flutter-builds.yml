@@ -47,6 +47,10 @@ jobs:
         working-directory: flutter_app
     steps:
       - uses: actions/checkout@v4
+      - name: Provide Windows ZIP extraction for Flutter
+        shell: bash
+        working-directory: .
+        run: bash .github/scripts/ensure-windows-unzip.sh
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'audio.dart';
+import 'meeting_metadata.dart';
 
 class Meeting {
   Meeting(this.folder, this.started, this.title, this.seconds, this.turns, this.names, this.guessed, [this.working]);
@@ -106,7 +107,11 @@ class Meeting {
 void setTitle(Meeting m, String title) {
   final t = title.trim();
   final tj = File(p.join(m.folder, 'transcript.json'));
-  final target = tj.existsSync() ? tj : File(p.join(m.folder, 'meeting.json'));
+  if (!tj.existsSync()) {
+    writeMeetingMetadataValue(m.folder, 'title', t);
+    return;
+  }
+  final target = tj;
   Map<String, dynamic> data = {};
   try {
     data = jsonDecode(target.readAsStringSync()) as Map<String, dynamic>;

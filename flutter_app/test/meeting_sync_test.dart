@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:meeting_recorder/engine/library.dart' show scanLibrary;
+import 'package:meeting_recorder/engine/meeting_attachments.dart';
+import 'package:meeting_recorder/engine/meeting_metadata.dart';
 import 'package:meeting_recorder/engine/meeting_sync.dart';
 
 class _Cloud implements MeetingCloud {
@@ -15,7 +17,10 @@ class _Cloud implements MeetingCloud {
   final Directory folder;
   bool failRevision = false;
   bool corruptDownload = false;
+  String? unreadableKey;
+  String? corruptKey;
   int uploads = 0;
+  final uploadedKeys = <String>[];
 
   File _file(String key) => File(p.join(folder.path, key));
 
@@ -27,11 +32,20 @@ class _Cloud implements MeetingCloud {
   Future<void> upload(String key, File source) async {
     if (failRevision && key.startsWith('revision-')) throw const FileSystemException('connection lost');
     uploads++;
+    uploadedKeys.add(key);
     await source.copy(_file(key).path);
   }
 
   @override
   Future<void> download(String key, File destination, {required int maxBytes}) async {
+    if (key == unreadableKey) {
+      await destination.writeAsString('partial');
+      throw const FileSystemException('connection lost');
+    }
+    if (key == corruptKey) {
+      await destination.writeAsString('wrong contents');
+      return;
+    }
     if (corruptDownload && key.startsWith('blob-')) {
       await destination.writeAsBytes([255]);
     } else {
@@ -100,6 +114,86 @@ void main() {
     expect(result.uploaded, 0);
     expect(result.downloaded, 0);
     expect(_meetings(b), hasLength(1));
+  });
+
+  test('features sync in version 1 metadata without changing the meeting folder', () async {
+    final source = _meeting(a);
+    await syncMeetings(a.path, cloud);
+    await syncMeetings(b.path, cloud);
+    final notes = {'overview': 'Reviewed a fictional agenda'};
+    final bookmark = {'seconds': 14, 'label': 'Decision'};
+    writeMeetingMetadataValue(source.path, 'recorderNotes', notes);
+    writeMeetingMetadataValue(source.path, 'recorderBookmarks', [bookmark]);
+    writeMeetingMetadataValue(source.path, 'recorderHistory', {'series': 'Demo series'});
+    expect((await syncMeetings(a.path, cloud)).uploaded, 1);
+    expect((await syncMeetings(b.path, cloud)).downloaded, 1);
+    final received = _meetings(b).single;
+    expect(p.basename(received.path), _folder);
+    expect(readMeetingMetadata(received.path), {
+      'finished': true,
+      'title': 'Synthetic session',
+      'recorderNotes': notes,
+      'recorderBookmarks': [bookmark],
+      'recorderHistory': {'series': 'Demo series'},
+    });
+    expect(_transcript(received), 'Synthetic transcript');
+  });
+
+  test('malformed meeting metadata is kept when an edit cannot be saved', () {
+    final source = _meeting(a);
+    _write(source, 'meeting.json', 'interrupted');
+    expect(() => writeMeetingMetadataValue(source.path, 'recorderNotes', {}), throwsFormatException);
+    expect(File(p.join(source.path, 'meeting.json')).readAsStringSync(), 'interrupted');
+  });
+
+  test('attachments sync as separate blobs without changing the version 1 manifest', () async {
+    final source = _meeting(a);
+    final agenda = File(p.join(temp.path, 'agenda.txt'))..writeAsStringSync('Synthetic meeting agenda');
+    final attached = await addMeetingAttachment(source.path, agenda, displayName: 'agenda.txt');
+    final key = 'blob-${attached.hash}';
+    final upload = await syncMeetings(a.path, cloud);
+    expect(upload.uploaded, 1);
+    expect(upload.attachmentsUploaded, 1);
+    final manifest = cloud.uploadedKeys.singleWhere((name) => name.startsWith('revision-'));
+    expect(cloud.uploadedKeys.indexOf(key), lessThan(cloud.uploadedKeys.indexOf(manifest)));
+    final revision = jsonDecode(File(p.join(cloud.folder.path, manifest)).readAsStringSync()) as Map;
+    expect(revision['version'], 1);
+    expect((revision['files'] as Map).keys, unorderedEquals([
+      'meeting.json', 'audio.wav', 'transcript.json', 'transcript.md',
+    ]));
+
+    // A partial attachment must not stop the transcript from opening.
+    cloud.unreadableKey = key;
+    final first = await syncMeetings(b.path, cloud);
+    final received = _meetings(b).single;
+    expect(first.downloaded, 1);
+    expect(first.attachmentsPending, 1);
+    expect(_transcript(received), 'Synthetic transcript');
+    expect(meetingAttachmentFile(received.path, attached).existsSync(), isFalse);
+
+    // The existing revision receipt suppresses audio downloads, not attachments.
+    cloud.unreadableKey = null;
+    cloud.corruptKey = key;
+    final corrupt = await syncMeetings(b.path, cloud);
+    expect(corrupt.attachmentsUnverified, 1);
+    expect(corrupt.attachmentsPending, 0);
+    expect(meetingAttachmentFile(received.path, attached).existsSync(), isFalse);
+    cloud.corruptKey = null;
+    final retry = await syncMeetings(b.path, cloud);
+    expect(retry.downloaded, 0);
+    expect(retry.attachmentsDownloaded, 1);
+    expect(retry.attachmentsPending, 0);
+    expect(meetingAttachmentFile(received.path, attached).readAsStringSync(), 'Synthetic meeting agenda');
+    expect((await syncMeetings(b.path, cloud)).attachmentsDownloaded, 0);
+
+    // A transcript-only edit on another client can replace the meeting folder.
+    _write(source, 'transcript.md', 'Revision after attaching the agenda');
+    expect((await syncMeetings(a.path, cloud)).uploaded, 1);
+    final edited = await syncMeetings(b.path, cloud);
+    expect(edited.downloaded, 1);
+    expect(edited.attachmentsDownloaded, 0);
+    expect(_transcript(received), 'Revision after attaching the agenda');
+    expect(meetingAttachmentFile(received.path, attached).readAsStringSync(), 'Synthetic meeting agenda');
   });
 
   test('an interrupted identity write does not permanently block sync', () async {
