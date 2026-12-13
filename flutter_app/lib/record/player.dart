@@ -13,6 +13,7 @@ class Player extends ChangeNotifier {
   bool playing = false;
   String? error;
   Timer? _timer;
+  double? _previewEnd;
   Future<void> _loading = Future.value();
   bool _disposed = false;
 
@@ -57,6 +58,7 @@ class Player extends ChangeNotifier {
 
   Future<void> _unload() async {
     _timer?.cancel();
+    _previewEnd = null;
     final s = SoLoud.instance;
     if (_h != null && s.isInitialized) await s.stop(_h!);
     if (_src != null && s.isInitialized) await s.disposeSource(_src!);
@@ -70,8 +72,14 @@ class Player extends ChangeNotifier {
 
   bool get _alive => _h != null && SoLoud.instance.getIsValidVoiceHandle(_h!);
 
-  Future<void> playFrom(double seconds) async {
+  Future<void> playFrom(double seconds) => _playFrom(seconds);
+
+  Future<void> playPreview(double start, double end) =>
+      _playFrom(start, previewEnd: end > start ? end : null);
+
+  Future<void> _playFrom(double seconds, {double? previewEnd}) async {
     if (_src == null) return;
+    _previewEnd = previewEnd;
     final s = SoLoud.instance;
     if (!_alive) _h = s.play(_src!, paused: true);
     s.seek(_h!, Duration(milliseconds: (seconds * 1000).round()));
@@ -85,13 +93,19 @@ class Player extends ChangeNotifier {
   Future<void> toggle() async {
     if (_src == null) return;
     if (playing && _alive) {
-      SoLoud.instance.setPause(_h!, true);
-      playing = false;
-      _timer?.cancel();
-      notifyListeners();
+      pause();
     } else {
       await playFrom(position >= length - 0.2 ? 0 : position);
     }
+  }
+
+  void pause() {
+    if (!playing) return;
+    if (_alive) SoLoud.instance.setPause(_h!, true);
+    playing = false;
+    _previewEnd = null;
+    _timer?.cancel();
+    notifyListeners();
   }
 
   void seek(double seconds) {
@@ -108,6 +122,11 @@ class Player extends ChangeNotifier {
         _timer?.cancel();
       } else {
         position = SoLoud.instance.getPosition(_h!).inMilliseconds / 1000;
+        final end = _previewEnd;
+        if (end != null && position >= end) {
+          pause();
+          return;
+        }
       }
       notifyListeners();
     });

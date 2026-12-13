@@ -61,6 +61,8 @@ Status: ✅ done and checked · 🔎 built, not yet checked on a device · 🔨 
 | Search titles, dates, names and words, with the matching sentence shown | library.SearchIndex, MeetingRow.set_snippet | 🔎 |
 | Rename the meeting (click the title) | app.commit_title | 🔎 |
 | Speaker chips: name a speaker, Confirm a "?" suggestion, tooltip with score and introduction quote | app.fill_chips, rename_popup, rename_speaker | 🔎 |
+| Review the next suggested speaker and return to the speaker list after saving | Flutter-only review navigation | Uses the existing longest-passage previews and name confirmation |
+| Split a mixed-speaker passage at timed words and assign each part in one edit | Flutter-only editor for multiple speaker changes in one review | Writes existing transcript fields and keeps word timing and audio. The desktop can still read the file. |
 | Click a passage's name: give it to someone else, Same as before / Same as after, type a new name | app.speaker_picker, move_words | 🔎 |
 | Select words, right-click, Who said these words… | app.pick_speaker_for_selection | 🔎 (right-click the first and the last word) |
 | Each fix teaches the voice library | voices.learn, app.learn_voices | 🔎 |

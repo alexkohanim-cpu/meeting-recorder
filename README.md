@@ -93,6 +93,9 @@ and add a note, document link, or attached file so you can find the moment later
 **Attachments** to add PDFs, PNG or JPEG images, and plain-text files to a meeting. Attached
 files are copied into the meeting and included if you enable meeting sync. The pencil beside a transcript
 passage lets you correct a misheard word or spelling while keeping the original audio timing.
+Use **Split speaker passage** beside a passage with mixed speakers. Select each word that starts
+a new part, then choose the speaker for each part. The edit keeps the timed words and uses only
+what the transcript captured.
 
 **Matching a calendar event.** Open **Files & links**, choose **Match event**, and select an
 iCalendar (.ics) file. Choose the event that matches the recording time. You can use the event's
@@ -102,7 +105,9 @@ match. It reads the calendar file locally and leaves the calendar itself untouch
 **Voices (recognising people).** On **Transcript**, click a speaker chip and type a name: the app remembers that
 voice. In later meetings it fills in the name by itself and marks it with a **?** on the chip
 (hover shows how close the match was). Click the chip and press **Confirm** if it is right, or type
-the right name. Only names you type or confirm are learned, so a wrong guess never teaches it. Every
+the right name. Play or pause a speaker's longest passages inside the review dialog.
+The preview stops at the end of the passage. Saving returns you to the speaker list, where **Next suggested speaker** opens the next name to review. Only names you type or confirm
+are learned, so a wrong guess never teaches it. Every
 meeting where you name someone teaches it that voice in a new room, mic or mood; name yourself in
 several meetings (laptop mic, a Teams call, a phone recording) and you will be picked out reliably.
 If the app split one person in two, give both chips the same name. The menu's **Suggest names in all

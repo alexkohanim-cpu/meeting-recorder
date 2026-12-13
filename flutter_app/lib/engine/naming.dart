@@ -11,6 +11,8 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import 'intros.dart' as intros;
+import 'library.dart' show workingOn;
+import 'meeting_metadata.dart';
 import 'pyjson.dart';
 import 'tidy.dart';
 import 'voices.dart' as voices;
@@ -277,6 +279,93 @@ int reassign(Map<String, dynamic> data, int first, int last, {int? spk, String? 
   data['edited'] = true; // Redo speakers would replace these fixes
   return spk!;
 }
+
+/// The timed words the editor displayed. Comparing these under the meeting
+/// lock protects a correction from a newer edit, merge, or synced revision.
+typedef SpeakerSplitWord = ({String text, num start, num end, int speaker});
+
+/// A negative speaker ID is a temporary label for a new, unnamed person.
+typedef SpeakerSplitPart = ({int firstWord, int speaker});
+
+SpeakerSplitWord? speakerSplitWord(Object? value) {
+  if (value is! Map) return null;
+  final text = value['w'], start = value['t'], end = value['end'], speaker = value['spk'];
+  if (text is! String || start is! num || end is! num || speaker is! num ||
+      !start.isFinite || !end.isFinite || !speaker.isFinite ||
+      speaker < 0 || speaker != speaker.toInt()) {
+    return null;
+  }
+  return (text: text, start: start, end: end, speaker: speaker.toInt());
+}
+
+Future<void> splitSpeakerPassage(
+  String folder, {
+  required int passage,
+  required int firstWord,
+  required List<SpeakerSplitWord> expected,
+  required List<SpeakerSplitPart> parts,
+}) => withMeetingLock(folder, () {
+  // Sync uses this same lock immediately before replacing a meeting folder.
+  withMeetingMetadataLock(folder, () {
+    if (workingOn(folder) != null || readMeetingMetadata(folder)['finished'] == false) {
+      throw const FormatException('Finish processing this meeting before splitting a passage.');
+    }
+    final data = readTranscript(folder);
+    final words = data['words'] as List?, turns = data['turns'] as List?;
+    if (words == null || turns == null || passage < 0 || passage >= turns.length ||
+        firstWord < 0 || expected.length < 2 || firstWord + expected.length > words.length ||
+        !Iterable<int>.generate(expected.length).every(
+          (i) => speakerSplitWord(words[firstWord + i]) == expected[i],
+        )) {
+      throw const FormatException('The transcript changed. Reopen this passage and try again.');
+    }
+    final currentTurn = turns[passage] as Map;
+    final offset = turns.take(passage).fold<int>(
+      0, (total, turn) => total + pySplitSpace(turn['text'] as String).length,
+    );
+    if (offset != firstWord ||
+        pySplitSpace(currentTurn['text'] as String).join(' ') !=
+            expected.map((word) => word.text).join(' ')) {
+      throw const FormatException('The transcript changed. Reopen this passage and try again.');
+    }
+    final active = {for (final word in words) (word['spk'] as num).toInt()};
+    if (parts.length < 2 || parts.first.firstWord != 0 ||
+        parts.last.firstWord >= expected.length ||
+        parts.any((part) => part.speaker >= 0 && !active.contains(part.speaker))) {
+      throw const FormatException('Choose a speaker for each part. Reopen the passage if a speaker changed.');
+    }
+    for (var i = 1; i < parts.length; i++) {
+      if (parts[i].firstWord <= parts[i - 1].firstWord ||
+          parts[i].speaker == parts[i - 1].speaker) {
+        throw const FormatException('Choose different speakers on either side of each split.');
+      }
+    }
+    var next = active.reduce((a, b) => a > b ? a : b) + 1;
+    final newSpeakers = <int, int>{};
+    for (var i = 0; i < parts.length; i++) {
+      final part = parts[i];
+      final nextWord = i + 1 == parts.length ? expected.length : parts[i + 1].firstWord;
+      final speaker = part.speaker < 0 ? newSpeakers.putIfAbsent(part.speaker, () => next++) : part.speaker;
+      for (var j = part.firstWord; j < nextWord; j++) {
+        words[firstWord + j]['spk'] = speaker;
+      }
+    }
+
+    final splitTurns = turnsOf(words.sublist(firstWord, firstWord + expected.length));
+    turns.replaceRange(passage, passage + 1, splitTurns);
+    final remaining = {for (final word in words) (word['spk'] as num).toInt().toString()};
+    for (final key in ['names', 'guessed', 'introduced']) {
+      (data[key] as Map?)?.removeWhere((speaker, _) => !remaining.contains(speaker));
+    }
+    data['segments'] = segmentsOfWords(words);
+    data['edited'] = true;
+    final original = File(p.join(folder, 'transcript.json'));
+    final backup = File(p.join(folder, 'transcript-before-speaker-split.json'));
+    if (!backup.existsSync()) original.copySync(backup.path);
+    writeTranscript(folder, data);
+    render(folder);
+  });
+});
 
 // ---------------------------------------------------------------- transcript.md
 

@@ -10,7 +10,8 @@ import 'package:url_launcher/url_launcher.dart';
 import '../engine/dates.dart';
 import '../engine/job.dart';
 import '../engine/library.dart';
-import '../engine/naming.dart' show correctWords, render;
+import '../engine/naming.dart'
+    show SpeakerSplitWord, correctWords, render, speakerSplitWord, splitSpeakerPassage;
 import '../record/player.dart';
 import 'bookmarks.dart';
 import 'calendar_match.dart';
@@ -18,6 +19,7 @@ import 'edit.dart';
 import 'meeting_attachments.dart';
 import 'meeting_notes.dart';
 import 'paths.dart' show onMobile;
+import 'speaker_split.dart';
 
 
 const speakerColors = [
@@ -69,6 +71,8 @@ class _MeetingViewState extends State<MeetingView> {
   late List<int> offsets; // index of each passage's first word in the meeting's word list
   int? anchor; // first word of a "Who said these words" range
   bool editingTitle = false;
+  bool reviewingName = false;
+  final reviewedSuggestions = <int>{};
   late final title = TextEditingController(text: widget.meeting.title);
   bool follow = true;
   _MeetingPage page = _MeetingPage.summary;
@@ -89,7 +93,14 @@ class _MeetingViewState extends State<MeetingView> {
   @override
   void didUpdateWidget(MeetingView old) {
     super.didUpdateWidget(old);
-    if (!identical(old.meeting, m)) _words();
+    if (!identical(old.meeting, m)) {
+      _words();
+      if (old.meeting.folder != m.folder) {
+        reviewedSuggestions.clear();
+      } else {
+        reviewedSuggestions.removeWhere((speaker) => !m.guessed.containsKey('$speaker'));
+      }
+    }
     if (!editingTitle) title.text = m.title;
     if (old.sourcePassage != widget.sourcePassage) _openSourcePassage();
   }
@@ -129,15 +140,55 @@ class _MeetingViewState extends State<MeetingView> {
   List get allWords => [for (final w in words) ...w];
 
   Future<void> nameSpeaker(int spk) async {
-    final name = await askSpeakerName(context, m, spk, play: (i, start) {
-      if (items.isAttached) items.scrollTo(index: i + _header, duration: const Duration(milliseconds: 300), alignment: 0.15);
-      playFrom(start);
-    });
-    if (name == null || !mounted) return;
-    final error = renameSpeaker(m.folder, spk, name);
+    final folder = m.folder;
+    reviewingName = true;
+    late final String? name;
+    try {
+      name = await askSpeakerName(context, m, spk, player: m.playable == null ? null : player);
+    } finally {
+      reviewingName = false;
+    }
+    if (name == null || !canEditMeeting || m.folder != folder) return;
+    final error = renameSpeaker(folder, spk, name);
     if (error != null) return toast(error);
+    setState(() {
+      reviewedSuggestions.add(spk);
+      follow = false;
+      lastFollowed = -1;
+    });
+    if (!mounted || m.folder != folder) return;
+    if (items.isAttached) items.jumpTo(index: 0);
     widget.onChanged();
     widget.onLearn();
+  }
+
+  Future<void> splitPassage(int passage, List<SpeakerSplitWord> snapshot) async {
+    final folder = m.folder;
+    final first = offsets[passage];
+    final parts = await reviewSpeakerSplit(
+      context,
+      m,
+      snapshot,
+      play: m.playable == null ? null : playFrom,
+    );
+    if (parts == null || !canEditMeeting || m.folder != folder) return;
+    try {
+      await splitSpeakerPassage(
+        folder,
+        passage: passage,
+        firstWord: first,
+        expected: snapshot,
+        parts: parts,
+      );
+      if (!mounted || m.folder != folder) return;
+      setState(() => anchor = null);
+      widget.onChanged();
+      toast('Speaker passage split');
+    } on FormatException catch (error) {
+      if (mounted) toast(error.message);
+    } on FileSystemException {
+      if (mounted) toast('Could not save the speaker split.');
+    }
   }
 
   Future<void> giveWords(int first, int last, String what) async {
@@ -174,7 +225,7 @@ class _MeetingViewState extends State<MeetingView> {
   void _onPlayer() {
     if (!mounted) return;
     setState(() {});
-    if (!player.playing) return;
+    if (!player.playing || reviewingName) return;
     final i = passageAt(player.position);
     if (!follow) {
       // scrolled away: follow again once the part being played is back on screen
@@ -426,6 +477,8 @@ class _MeetingViewState extends State<MeetingView> {
 
   Widget transcriptHeading(BuildContext context) {
     final theme = Theme.of(context), order = m.speakerOrder, talk = m.talk;
+    final pending = order.where((speaker) =>
+        m.guessed.containsKey('$speaker') && !reviewedSuggestions.contains(speaker));
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       if (order.isNotEmpty)
         Wrap(spacing: 8, runSpacing: 8, children: [
@@ -448,6 +501,11 @@ class _MeetingViewState extends State<MeetingView> {
               ),
             ),
         ]),
+      if (pending.isNotEmpty)
+        TextButton(
+          onPressed: canEditMeeting ? () => nameSpeaker(pending.first) : null,
+          child: const Text('Next suggested speaker'),
+        ),
       if (order.isNotEmpty) const Divider(height: 28),
       status(context),
     ]);
@@ -561,6 +619,9 @@ class _MeetingViewState extends State<MeetingView> {
     final spk = (t['spk'] as num).toInt();
     final color = speakerColors[order.indexOf(spk) % speakerColors.length];
     final ws = i < words.length ? words[i] : const <Map<String, dynamic>>[];
+    final splitWords = ws.map(speakerSplitWord).nonNulls.toList();
+    final canSplit = splitWords.length >= 2 && splitWords.length == ws.length &&
+        splitWords.map((word) => word.text).join(' ') == (t['text'] as String).trim();
     final pos = player.position;
     final current = player.playing || pos > 0 ? passageAt(pos) == i : false;
     final base = theme.textTheme.bodyLarge?.copyWith(height: 1.5);
@@ -616,6 +677,12 @@ class _MeetingViewState extends State<MeetingView> {
                 tooltip: 'Correct transcript words',
                 icon: const Icon(Icons.edit_outlined, size: 16),
                 onPressed: canEditMeeting ? () => editPassage(i, ws) : null,
+              ),
+            if (canSplit)
+              IconButton(
+                tooltip: 'Split speaker passage',
+                icon: const Icon(Icons.call_split, size: 18),
+                onPressed: canEditMeeting ? () => splitPassage(i, splitWords) : null,
               ),
           ]),
           const SizedBox(height: 2),
