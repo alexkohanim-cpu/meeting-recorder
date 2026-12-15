@@ -431,7 +431,9 @@ class _MeetingViewState extends State<MeetingView> {
         Wrap(spacing: 8, runSpacing: 8, children: [
           for (final s in order)
             Tooltip(
-              message: m.guessed.containsKey('$s')
+              message: m.automatic.contains('$s')
+                  ? 'Automatically matched from multiple meetings. Tap to correct the name.'
+                  : m.guessed.containsKey('$s')
                   ? 'The voice library suggests this name (match ${m.guessed['$s']!.toStringAsFixed(2)}).'
                   : m.isBrief(s, talk)
                       ? 'A brief voice: under 30 seconds of speech, often a cough or a scrap of someone else.'
@@ -439,7 +441,7 @@ class _MeetingViewState extends State<MeetingView> {
               child: ActionChip(
                 onPressed: m.ready && widget.job == null && m.working == null ? () => nameSpeaker(s) : null,
                 avatar: CircleAvatar(backgroundColor: speakerColors[order.indexOf(s) % speakerColors.length], radius: 6),
-                label: Text(m.guessed.containsKey('$s')
+                label: Text(m.guessed.containsKey('$s') && !m.automatic.contains('$s')
                     ? '${m.nameOf(s)} ?'
                     : m.isBrief(s, talk)
                         ? '${m.nameOf(s)} (${(talk[s] ?? 0).round()} s)'

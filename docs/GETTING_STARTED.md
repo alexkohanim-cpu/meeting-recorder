@@ -44,7 +44,14 @@ internet). You can record meanwhile; the transcript is written when the models a
 2. Press **Record** and press it again to stop. The transcript appears a few minutes later (about a
    tenth of the meeting's length on a recent laptop; plug it in for long ones).
 3. Click a speaker's name to name them. The app remembers that voice and names them by itself in
-   later sessions (shown with a **?** until you confirm it).
+   later sessions. Strong matches backed by two earlier named meetings appear automatically.
+   Tap a name to correct it or teach another example. A **?** marks a less certain suggestion.
+   Only names you type or explicitly confirm teach the library. Voice sync is separate from meeting sync.
+
+Open **Generate summary** in a finished meeting to review excerpts and a suggested title.
+Regenerate existing notes to use the new ranking. Review a suggestion before applying it.
+After the first sync, Recorder reuses checked local copies of unchanged meeting manifests.
+The cloud still lists every revision, so an edit uploaded late from another device is discoverable.
 
 **Game sessions (5 or so players):** put the computer in the middle of the table, set People to the
 number of players plus the game master, and name everyone in the first session. In-character

@@ -294,4 +294,58 @@ void main() {
       );
     },
   );
+
+  MeetingNotes recap(List<String> lines) {
+    final meeting = fixture();
+    meeting.turns
+      ..clear()
+      ..addAll([
+        for (var i = 0; i < lines.length; i++)
+          {'start': i * 10.0, 'end': i * 10.0 + 5, 'text': lines[i]},
+      ]);
+    return generateMeetingNotes(meeting);
+  }
+
+  test('ranks subjects above filler and skips hypothetical tasks', () {
+    final notes = recap([
+      "I'm gonna go. I'm gonna come back. I'm gonna say something.",
+      'The garden budget needs review.',
+      'I mean if we need to finish the garden budget, we should wait.',
+      'New list? Is it ready? Who approves the garden budget?',
+      'I will send the garden budget.',
+    ]);
+    expect(notes.suggestedTitle, 'Garden budget');
+    expect(
+      notes.excerpts.where((e) => e.kind == MeetingNoteKind.action).single.text,
+      'I will send the garden budget.',
+    );
+    expect(
+      notes.excerpts
+          .where((e) => e.kind == MeetingNoteKind.question)
+          .single
+          .text,
+      'Who approves the garden budget?',
+    );
+  });
+
+  test('covers late questions after opening chatter and limits repetition', () {
+    final notes = recap([
+      for (var i = 0; i < 15; i++)
+        'Who can review the sample request number $i?',
+      'Which vendor will deliver the replacement parts?',
+    ]);
+    final questions = notes.excerpts.where(
+      (e) => e.kind == MeetingNoteKind.question,
+    );
+    expect(questions.length, lessThanOrEqualTo(4));
+    expect(questions.last.text, contains('replacement parts'));
+  });
+
+  test('surfaces separate topics from both halves of a long recording', () {
+    final notes = recap([
+      for (var i = 0; i < 30; i++) 'Garden budget $i.',
+      for (var i = 0; i < 25; i++) 'Library schedule $i.',
+    ]);
+    expect(notes.suggestedTitle, 'Garden budget · Library schedule');
+  });
 }

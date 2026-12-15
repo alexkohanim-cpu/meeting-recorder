@@ -454,9 +454,10 @@ void combineMeeting(String folder, String raw, String name, String models, {int 
   }
   final foundVoices = voices.voicesIn(words, pr);
   final unnamed = {for (final e in foundVoices.entries) if (!names.containsKey('${e.key}')) e.key: e.value};
-  final (named, guessed) = withGuesses(names, voices.recognize(unnamed, skipNames: names.values.cast<String>()));
+  final automatic = <String, String>{};
+  final (named, guessed) = withGuesses(names, voices.recognize(unnamed, automatic: automatic, meeting: p.basename(folder), skipNames: names.values.cast<String>()));
   final model = '${(old['model'] as String?) ?? asrName}+second-recording';
-  saveReading(folder, a.length / 16000, words, segments, named, model, guessed);
+  saveReading(folder, a.length / 16000, words, segments, named, model, guessed, automatic);
   report?.call('Finding introductions', 0.99);
   introduce(folder);
   render(folder);
