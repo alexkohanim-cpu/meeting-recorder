@@ -56,10 +56,12 @@ List<Map<String, dynamic>> wordMaps(List<Word> words) =>
     [for (final w in words) {'t': w.t, 'end': w.end, 'w': w.w, 'spk': w.spk}];
 
 /// engine.save: keep what is there (title etc.), replace the reading.
-void saveReading(String folder, double seconds, List words, List segments, Map names, String model, Map guessed) {
+void saveReading(String folder, double seconds, List words, List segments, Map names, String model, Map guessed, [Map<String, String> automatic = const {}]) {
   final path = p.join(folder, 'transcript.json');
   final data = File(path).existsSync() ? readTranscript(folder) : <String, dynamic>{};
+  data.remove('automaticNames');
   data.addAll({
+    if (automatic.isNotEmpty) 'automaticNames': automatic,
     'seconds': seconds,
     'model': model,
     'names': names,
@@ -74,14 +76,14 @@ void saveReading(String folder, double seconds, List words, List segments, Map n
 
 /// The naming half of engine.tell_apart after the speakers are set: tidy short bits, save the voice
 /// prints, recognise unnamed voices from the library (from the prints as saved).
-(List, Map<int, (String, double)>) _afterSpeakers(String folder, List words, Speakers s, Map<String, dynamic> typed) {
+(List, Map<int, (String, double)>) _afterSpeakers(String folder, List words, Speakers s, Map<String, dynamic> typed, Map<String, String> automatic) {
   List segments = s.segments;
   if (tidyWords(words) > 0) segments = segmentsOfWords(words);
   voices.savePrints(folder, printsOf(s));
   final pr = voices.loadPrints(folder)!;
   final found = voices.voicesIn(words, pr);
   final unnamed = {for (final e in found.entries) if (!typed.containsKey('${e.key}')) e.key: e.value};
-  return (segments, voices.recognize(unnamed, skipNames: typed.values.cast<String>()));
+  return (segments, voices.recognize(unnamed, automatic: automatic, meeting: p.basename(folder), skipNames: typed.values.cast<String>()));
 }
 
 /// engine.process: words, the second reading that fills skipped phrases, who said what, tidying,
@@ -114,9 +116,10 @@ void process(String folder, String models, {int people = 0, int threads = 6, Rep
   if (words.isEmpty) {
     saveReading(folder, seconds, words, s.segments, {}, model, {});
   } else {
-    final (segments, guesses) = _afterSpeakers(folder, words, s, {});
+    final automatic = <String, String>{};
+    final (segments, guesses) = _afterSpeakers(folder, words, s, {}, automatic);
     final (names, guessed) = withGuesses({}, guesses);
-    saveReading(folder, seconds, words, segments, names, model, guessed);
+    saveReading(folder, seconds, words, segments, names, model, guessed, automatic);
   }
   report?.call('Finding introductions', 0.99);
   introduce(folder);
@@ -179,8 +182,9 @@ void respeak(String folder, String models, {int people = 0, int threads = 6, Rep
   }
   final found = voices.voicesIn(words, pr);
   final unnamed = {for (final e in found.entries) if (!names.containsKey('${e.key}')) e.key: e.value};
-  final (named, guessed) = withGuesses(names, voices.recognize(unnamed, skipNames: names.values.cast<String>()));
-  saveReading(folder, q.length / rate, words, segments, named, (old['model'] as String?) ?? asrName, guessed);
+  final automatic = <String, String>{};
+  final (named, guessed) = withGuesses(names, voices.recognize(unnamed, automatic: automatic, meeting: p.basename(folder), skipNames: names.values.cast<String>()));
+  saveReading(folder, q.length / rate, words, segments, named, (old['model'] as String?) ?? asrName, guessed, automatic);
   report?.call('Finding introductions', 0.99);
   introduce(folder);
   render(folder);

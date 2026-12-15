@@ -27,6 +27,7 @@ String? renameSpeaker(String folder, int spk, String name) {
     }
     data['names'] = names;
     ((data['guessed'] ??= <String, dynamic>{}) as Map).remove('$spk');
+    (data['automaticNames'] as Map?)?.remove('$spk');
     ((data['introduced'] ??= <String, dynamic>{}) as Map).remove('$spk');
     writeTranscript(folder, data);
     render(folder);
@@ -121,6 +122,7 @@ List<(int, double, double, String)> longestPassages(Meeting m, int spk, {int cou
 /// the speaker's longest passages (and shows it in the transcript), the easiest way to tell who it is.
 Future<String?> askSpeakerName(BuildContext context, Meeting m, int spk, {void Function(int passage, double start)? play}) {
   final current = m.names['$spk'] ?? '';
+  final automatic = m.automatic.contains('$spk');
   final guessed = m.guessed.containsKey('$spk');
   final c = TextEditingController(text: current);
   return showDialog<String>(
@@ -130,7 +132,7 @@ Future<String?> askSpeakerName(BuildContext context, Meeting m, int spk, {void F
       void done() => Navigator.pop(ctx, c.text.trim());
       c.addListener(() => set(() {}));
       return AlertDialog(
-        title: Text(guessed ? 'Is this $current?' : 'Who is ${m.nameOf(spk)}?'),
+        title: Text(automatic ? 'Edit speaker name' : guessed ? 'Is this $current?' : 'Who is ${m.nameOf(spk)}?'),
         content: SizedBox(
           width: 340,
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -150,7 +152,9 @@ Future<String?> askSpeakerName(BuildContext context, Meeting m, int spk, {void F
             ],
             const SizedBox(height: 8),
             Text(
-              guessed
+              automatic
+                  ? 'Matched automatically from multiple meetings. No confirmation needed. You can correct the name or teach this sample to the library.'
+                  : guessed
                   ? 'Suggested by the voice library (match ${m.guessed['$spk']!.toStringAsFixed(2)}). Confirm teaches it this voice; type another name if it is wrong.'
                   : 'The voice library learns the voice under this name for later meetings. Give two chips the same name if one person was split in two.',
               style: Theme.of(ctx).textTheme.bodySmall,
@@ -159,7 +163,7 @@ Future<String?> askSpeakerName(BuildContext context, Meeting m, int spk, {void F
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          FilledButton(onPressed: done, child: Text(confirming ? 'Confirm' : 'Rename')),
+          FilledButton(onPressed: done, child: Text(confirming ? (automatic ? 'Teach voice' : 'Confirm') : 'Rename')),
         ],
       );
     }),

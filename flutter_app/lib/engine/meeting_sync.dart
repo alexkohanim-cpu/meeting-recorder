@@ -355,11 +355,52 @@ Future<MeetingSyncResult> _sync(Directory root, Directory work, MeetingCloud clo
   final revisions = <String, _Revision>{};
   final locals = <_Local>[];
   try {
-    for (final key in keys.where((key) => key.startsWith('revision-') && _digest.hasMatch(key.substring(9)))) {
-      final file = File(p.join(scratch.path, 'manifest'));
+    // Drive lists immutable keys. Reuse only verified objects still in that
+    // listing, independently of receipts (which track applied heads).
+    final cache = Directory(p.join(work.path, 'manifests'))..createSync();
+    Future<void> remember(_Revision revision) async {
+      try {
+        final staged = File(p.join(scratch.path, revision.key));
+        await staged.writeAsString(revision.serialized);
+        await staged.rename(p.join(cache.path, revision.key));
+      } on FileSystemException {
+        // A cache miss next time is safe. Never fail a sync over this.
+      }
+    }
+
+    Future<_Revision> load(String key) async {
+      final cached = File(p.join(cache.path, key));
+      try {
+        if (await cached.exists() && await cached.length() <= 65536) {
+          return _Revision.parse(await cached.readAsString(), key);
+        }
+      } on FormatException {
+        // Invalid or mismatched object. Fetch again from the authoritative store.
+      } on FileSystemException {
+        // The cache is disposable.
+      }
+      final file = File(p.join(scratch.path, 'download-$key'));
       await cloud.download(key, file, maxBytes: 65536);
       if (await file.length() > 65536) throw const FormatException('Cloud meeting revision is too large.');
       final revision = _Revision.parse(await file.readAsString(), key);
+      await remember(revision);
+      return revision;
+    }
+
+    final manifests = keys.where((key) => key.startsWith('revision-') && _digest.hasMatch(key.substring(9)));
+    final pending = manifests.iterator;
+    final loaded = <String, _Revision>{};
+    Future<void> worker() async {
+      while (pending.moveNext()) {
+        final key = pending.current;
+        loaded[key] = await load(key);
+      }
+    }
+    // Bound cold-start requests and wait for all workers before deleting scratch.
+    await Future.wait(List.generate(4, (_) => worker()));
+    // Preserve the original tie order for identical heads regardless of latency.
+    for (final key in manifests) {
+      final revision = loaded[key]!;
       revisions[revision.hash] = revision;
     }
 
@@ -426,6 +467,7 @@ Future<MeetingSyncResult> _sync(Directory root, Directory work, MeetingCloud clo
       }
       final file = File(p.join(scratch.path, 'manifest'))..writeAsStringSync(revision.serialized);
       await cloud.upload(revision.key, file);
+      await remember(revision);
       revisions[revision.hash] = revision;
       local.base = revision.hash; // if another edit landed while publishing, it is still local
       local.save();

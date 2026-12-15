@@ -106,3 +106,7 @@ Windows and macOS decoders also resample differently from ffmpeg (see engine/imp
 
 Meeting library sync is Flutter-only. It transfers files through an explicitly authorized Google
 Drive folder and does not change the Python reference transcription engine.
+
+### Automatic voice labels (Flutter only)
+
+The installed app can use a recurring voice without asking for confirmation. This is a presentation and recap policy on top of the unchanged Python-compatible scores. A match needs 30 seconds over three stretches, two other confirmed meetings with similarity at least 0.78 each, a top-two mean of 0.84 and a 0.12 lead over alternatives, including speakers already named. These are similarity thresholds, not calibrated probabilities. The optional automaticNames field is additive. The guessed score remains so older clients and both learning paths cannot treat predictions as human training data. A correction clears the automatic label.

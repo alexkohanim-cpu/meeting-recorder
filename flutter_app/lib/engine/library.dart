@@ -6,7 +6,8 @@ import 'audio.dart';
 import 'meeting_metadata.dart';
 
 class Meeting {
-  Meeting(this.folder, this.started, this.title, this.seconds, this.turns, this.names, this.guessed, [this.working]);
+  Meeting(this.folder, this.started, this.title, this.seconds, this.turns, this.names, this.guessed, [this.working, this.automatic = const {}]);
+  final Set<String> automatic;
   /// "transcribing" or "speakers" while an engine (this app, the desktop app, another computer) works on it.
   final String? working;
   final String folder;
@@ -187,6 +188,7 @@ Meeting? readMeeting(Directory d) {
   var turns = <Map<String, dynamic>>[];
   var names = <String, String>{};
   var guessed = <String, double>{};
+  final automatic = <String>{};
   final tj = File(p.join(d.path, 'transcript.json'));
   if (tj.existsSync()) {
     try {
@@ -196,6 +198,12 @@ Meeting? readMeeting(Directory d) {
       turns = [for (final t in (j['turns'] as List? ?? [])) Map<String, dynamic>.from(t as Map)];
       names = {for (final e in ((j['names'] as Map?) ?? {}).entries) '${e.key}': '${e.value}'};
       guessed = {for (final e in ((j['guessed'] as Map?) ?? {}).entries) '${e.key}': (e.value as num).toDouble()};
+      final labels = j['automaticNames'];
+      if (labels is Map) {
+        for (final key in guessed.keys) {
+          if (names[key] != null && labels[key] == names[key]) automatic.add(key);
+        }
+      }
     } catch (_) {}
   }
   if (seconds == null) {
@@ -204,7 +212,7 @@ Meeting? readMeeting(Directory d) {
     if (wav.existsSync()) seconds = (wav.lengthSync() - 44) / (2 * rate);
     if (pcm.existsSync()) seconds = pcm.lengthSync() / (2 * rate);
   }
-  return Meeting(d.path, started, title, seconds, turns, names, guessed, workingOn(d.path));
+  return Meeting(d.path, started, title, seconds, turns, names, guessed, workingOn(d.path), automatic);
 }
 
 /// Every meeting folder, newest first.

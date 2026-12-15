@@ -20,6 +20,7 @@ class _Cloud implements MeetingCloud {
   String? unreadableKey;
   String? corruptKey;
   int uploads = 0;
+  int manifestReads = 0;
   final uploadedKeys = <String>[];
 
   File _file(String key) => File(p.join(folder.path, key));
@@ -38,6 +39,7 @@ class _Cloud implements MeetingCloud {
 
   @override
   Future<void> download(String key, File destination, {required int maxBytes}) async {
+    if (key.startsWith('revision-')) manifestReads++;
     if (key == unreadableKey) {
       await destination.writeAsString('partial');
       throw const FileSystemException('connection lost');
@@ -90,6 +92,27 @@ void main() {
     cloud = _Cloud(Directory(p.join(temp.path, 'cloud')));
   });
   tearDown(() => temp.deleteSync(recursive: true));
+
+  test('replays from verified objects and fetches only new or damaged manifests', () async {
+    final source = _meeting(a);
+    await syncMeetings(a.path, cloud);
+    await syncMeetings(b.path, cloud);
+    expect(cloud.manifestReads, 1);
+    await syncMeetings(b.path, cloud);
+    expect(cloud.manifestReads, 1);
+    _write(source, 'transcript.md', 'New revision');
+    await syncMeetings(a.path, cloud);
+    expect(cloud.manifestReads, 1);
+    await syncMeetings(b.path, cloud);
+    expect(cloud.manifestReads, 2);
+    expect(_transcript(_meetings(b).single), 'New revision');
+    final cache = Directory(p.join(b.path, '.meeting-cloud-v1', 'manifests'));
+    cache.listSync().whereType<File>().first.writeAsStringSync('bad');
+    await syncMeetings(b.path, cloud);
+    expect(cloud.manifestReads, 3);
+    await syncMeetings(b.path, cloud);
+    expect(cloud.manifestReads, 3);
+  });
 
   test('a second device opens a complete meeting, and replay sends no more objects', () async {
     final source = _meeting(a);

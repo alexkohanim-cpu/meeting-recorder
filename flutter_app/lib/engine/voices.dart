@@ -387,6 +387,34 @@ class LiveNames {
   }
 }
 
+/// Flutter can use a repeated, unambiguous match without asking for confirmation.
+/// Keep the score in guessed so no app can learn from its own predictions.
+bool _automatic(Voice voice, Person person, Iterable<Person> library, String meeting) {
+  if (voice.seconds < 30 || voice.idx.length < 3) return false;
+  final support = <String, double>{};
+  for (var i = 0; i < person.samples.length; i++) {
+    final sample = person.samples[i];
+    final id = sample['meeting'];
+    if (id is! String || id.isEmpty || id == meeting ||
+        sample['seconds'] is! num || (sample['seconds'] as num) < leastSpeech) {
+      continue;
+    }
+    final sim = sdot(voice.center, 0, person.centers[i], 0, voice.center.length);
+    if (sim.isFinite && sim >= .78 && sim > (support[id] ?? 0)) support[id] = sim;
+  }
+  if (support.length < 2) return false;
+  final scores = support.values.toList()..sort((a, b) => b.compareTo(a));
+  final mean = _mean2(scores);
+  if (mean < .84) return false;
+  // Also check already named people. A split speaker can sound like a second person.
+  for (final other in library) {
+    if (identical(person, other)) continue;
+    final rival = personScore(voice.center, other);
+    if (!rival.isFinite || mean - rival < .12) return false;
+  }
+  return true;
+}
+
 /// voices.recognize: {speaker: (name, score)} for voices that clearly belong to someone in the
 /// library. Each person gets at most one voice, only voices with enough speech are named, and
 /// skipNames (people already named in this meeting) are left out.
@@ -394,11 +422,14 @@ Map<int, (String, double)> recognize(Map<int, Voice> voices,
     {Iterable<String> skipNames = const [],
     String? lib,
     Map<String, Person>? library,
+    Map<String, String>? automatic,
+    String? meeting,
     double match = match,
     double margin = margin,
     double least = leastSpeech}) {
   final skip = skipNames.toSet();
-  final known = [for (final x in (library ?? people(lib)).values) if (!skip.contains(x.name)) x];
+  final all = (library ?? people(lib)).values;
+  final known = [for (final x in all) if (!skip.contains(x.name)) x];
   final spk = [for (final e in voices.entries) if (e.value.seconds >= least) e.key];
   if (known.isEmpty || spk.isEmpty) return {};
   final score = [for (final s in spk) [for (final x in known) personScore(voices[s]!.center, x)]];
@@ -413,6 +444,10 @@ Map<int, (String, double)> recognize(Map<int, Voice> voices,
     }
     if (score[r][c] >= match && score[r][c] - runnerUp >= margin) {
       out[spk[r]] = (known[c].name, pyRound(score[r][c], 3));
+      if (automatic != null && meeting != null &&
+          _automatic(voices[spk[r]]!, known[c], all, meeting)) {
+        automatic['${spk[r]}'] = known[c].name;
+      }
     }
   }
   return out;

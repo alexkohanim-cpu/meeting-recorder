@@ -183,6 +183,7 @@ String meetingNotesSourceDigest(Meeting meeting) => _digest([
         [
           meeting.names['${speaker.toInt()}'],
           meeting.guessed.containsKey('${speaker.toInt()}'),
+          if (meeting.automatic.contains('${speaker.toInt()}')) 'automatic',
         ],
     ],
 ]);
@@ -202,13 +203,22 @@ off okay on one only or other our out over please really right said same say see
 still sure take talk tell than that that's the their them then there these they thing things think
 this those through time to today too two under up us use very want was way we we're well were what
 when where whether which who why will with would yeah yes you your um uh decided agreed decision
+gonna wanna gotta kinda sorta
+mean guess maybe pretty probably kind
+stuff something anything everything somebody someone everybody people guys bit little
+more getting done put come coming went saying talking yep yeah
+okay alright fine cool great sorry thanks thank again around off another different whatever
+able bigger enough exactly
+sometimes happen happens happening needs trying try wanted wants says three four five six weeks days years
 '''
         .split(_whiteSpace)
         .toSet();
 
 List<String> _topicWords(String text) => [
   for (final match in _terms.allMatches(text))
-    if (match[0]!.length >= 3 && !_stopWords.contains(match[0]!.toLowerCase()))
+    if (match[0]!.length >= 3 &&
+        !match[0]!.contains("'") &&
+        !_stopWords.contains(match[0]!.toLowerCase()))
       match[0]!,
 ];
 
@@ -223,7 +233,10 @@ Iterable<_Source> _sources(Meeting meeting) sync* {
       continue;
     }
     final key = speaker is num ? '${speaker.toInt()}' : null;
-    final name = key == null || meeting.guessed.containsKey(key)
+    final name =
+        key == null ||
+            (meeting.guessed.containsKey(key) &&
+                !meeting.automatic.contains(key))
         ? null
         : meeting.names[key];
     final passageWords = i < words.length
@@ -265,7 +278,7 @@ final _question = RegExp(
   caseSensitive: false,
 );
 final _action = RegExp(
-  r"\b(?:(?:I|we)(?:'ll| will) (?:send|check|confirm|follow up|schedule|review|share|prepare|write|contact|bring|update|test|submit)|action item|needs? to (?:send|check|follow up|complete|finish|submit))\b",
+  r"\b(?:(?:I|we)(?:'ll| will) (?:send|check|confirm|follow up|schedule|review|share|prepare|write|contact|bring|update|test|submit)|action item)\b",
   caseSensitive: false,
 );
 final _progress = RegExp(
@@ -289,7 +302,7 @@ final _takeaway = RegExp(
   caseSensitive: false,
 );
 final _conditional = RegExp(
-  r'^(?:if|suppose|imagine|what if|maybe)\b',
+  r'\b(?:if|suppose|imagine|maybe|unless|hypothetically)\b',
   caseSensitive: false,
 );
 
@@ -323,18 +336,48 @@ final _explicitTopic = RegExp(
 String _displayTitle(String value) =>
     value[0].toUpperCase() + value.substring(1);
 
-String? _title(List<_Source> sources, Map<String, int> frequency) {
-  for (final source in sources.take(12)) {
+String? _title(
+  List<_Source> sources,
+  Map<String, int> frequency,
+  Set<String> recurring,
+) {
+  if (sources.isEmpty) return null;
+  final start = sources.first.start;
+  final span = sources.last.start - start;
+  final useCoverage = span >= 60;
+  int section(_Source source) => useCoverage
+      ? (((source.start - start) / span) * 4).floor().clamp(0, 3)
+      : 0;
+
+  for (final source in sources) {
     final topic = _explicitTopic.firstMatch(source.text)?[1]?.trim();
-    if (topic != null && _topicWords(topic).length >= 2) {
-      return _displayTitle(topic);
-    }
+    if (topic == null) continue;
+    final terms = _topicWords(topic).map((word) => word.toLowerCase()).toSet();
+    if (terms.length < 2) continue;
+    if (!useCoverage) return _displayTitle(topic);
+    final supportingSections = {
+      for (final other in sources)
+        if (other != source &&
+            terms
+                    .intersection(
+                      _topicWords(other.text)
+                          .map((word) => word.toLowerCase())
+                          .toSet(),
+                    )
+                    .length >=
+                (terms.length < 4 ? 2 : (terms.length + 1) ~/ 2))
+          section(other),
+    };
+    if (supportingSections.length >= 2) return _displayTitle(topic);
   }
 
-  // Score recurring adjacent terms, retaining their original spelling (for example, ASAP).
-  final phrases = <String, (String, int)>{};
+  // Count a phrase once per passage and prefer evidence spread across the recording.
+  final phrases = <String, ({String label, int mentions, Set<int> sections})>{};
+  final sentences = <String>{};
   for (final source in sources) {
+    if (!sentences.add(source.text.toLowerCase())) continue;
     final words = _terms.allMatches(source.text).toList();
+    final counted = <String>{};
     for (var i = 1; i < words.length; i++) {
       final first = words[i - 1][0]!, second = words[i][0]!;
       final a = first.toLowerCase(), b = second.toLowerCase();
@@ -348,17 +391,46 @@ String? _title(List<_Source> sources, Map<String, int> frequency) {
         continue;
       }
       final key = '$a $b';
+      if (!counted.add(key)) continue;
       final old = phrases[key];
-      phrases[key] = (old?.$1 ?? '$first $second', (old?.$2 ?? 0) + 1);
+      final sections = old?.sections ?? <int>{};
+      sections.add(section(source));
+      phrases[key] = (
+        label: old?.label ?? '$first $second',
+        mentions: (old?.mentions ?? 0) + 1,
+        sections: sections,
+      );
     }
   }
-  if (phrases.isEmpty) return null;
-  final ranked = phrases.entries.toList()
-    ..sort((a, b) {
-      final count = b.value.$2.compareTo(a.value.$2);
-      return count != 0 ? count : a.key.compareTo(b.key);
-    });
-  return _displayTitle(ranked.first.value.$1);
+  recurring.addAll(
+    phrases.entries.where((e) => e.value.mentions >= 2).map((e) => e.key),
+  );
+  final ranked =
+      phrases.entries.where((entry) {
+        final evidence = entry.value;
+        return evidence.mentions >= 2 &&
+            (!useCoverage || evidence.sections.any((part) => part > 0));
+      }).toList()..sort((a, b) {
+        final coverage = b.value.sections.length.compareTo(
+          a.value.sections.length,
+        );
+        if (coverage != 0) return coverage;
+        final count = b.value.mentions.compareTo(a.value.mentions);
+        return count != 0 ? count : a.key.compareTo(b.key);
+      });
+  if (ranked.isEmpty) return null;
+  final first = ranked.first;
+  final title = _displayTitle(first.value.label);
+  if (sources.length >= 50) {
+    final used = first.key.split(' ').toSet();
+    for (final other in ranked.skip(1)) {
+      if (other.value.mentions >= 3 &&
+          !other.key.split(' ').any(used.contains)) {
+        return '$title · ${_displayTitle(other.value.label)}';
+      }
+    }
+  }
+  return title;
 }
 
 MeetingNotes generateMeetingNotes(
@@ -369,6 +441,7 @@ MeetingNotes generateMeetingNotes(
   final sources = _sources(meeting).toList();
   final excerpts = <MeetingNoteExcerpt>[];
   final overview = <_Source>[];
+  final questions = <_Source>[];
   final frequency = <String, int>{};
   final seen = <(MeetingNoteKind, String)>{};
   final kinds = <MeetingNoteKind, int>{};
@@ -380,6 +453,8 @@ MeetingNotes generateMeetingNotes(
   void addExcerpt(MeetingNoteKind kind, _Source source) {
     final excerptId = _digest([source.start.toStringAsFixed(3), source.text]);
     final reviewed = prior.remove(excerptId);
+    // A previously confirmed action outranks a changed heuristic.
+    if (reviewed?.approved == true) kind = MeetingNoteKind.action;
     excerpts.add(
       MeetingNoteExcerpt(
         id: excerptId,
@@ -394,11 +469,21 @@ MeetingNotes generateMeetingNotes(
   }
 
   for (final source in sources) {
-    for (final word in _topicWords(source.text)) {
-      frequency.update(word.toLowerCase(), (n) => n + 1, ifAbsent: () => 1);
-    }
     final kind = _kind(source.text, template);
     if (!seen.add((kind, source.text.toLowerCase()))) continue;
+    for (final word in _topicWords(
+      source.text,
+    ).map((w) => w.toLowerCase()).toSet()) {
+      frequency.update(word, (n) => n + 1, ifAbsent: () => 1);
+    }
+    if (kind == MeetingNoteKind.question) {
+      if (_question.hasMatch(source.text) ||
+          (_topicWords(source.text).length >= 2 &&
+              source.text.split(_whiteSpace).length >= 5)) {
+        questions.add(source);
+      }
+      continue;
+    }
     if (kind == MeetingNoteKind.overview) {
       overview.add(source);
       continue;
@@ -409,30 +494,92 @@ MeetingNotes generateMeetingNotes(
     addExcerpt(kind, source);
   }
 
-  // Cover the conversation from start to finish while favoring recurring subject matter.
-  for (var part = 0; part < 3; part++) {
-    final from = overview.length * part ~/ 3;
-    final to = overview.length * (part + 1) ~/ 3;
-    if (from == to) continue;
-    _Source? best;
-    var bestScore = -1.0;
-    for (final candidate in overview.sublist(from, to)) {
-      final unique = _topicWords(candidate.text)
-          .map((word) => word.toLowerCase())
-          .toSet();
-      final score =
-          unique.fold(
-            0,
-            (int n, word) => n + (frequency[word] ?? 0).clamp(0, 4),
-          ) /
-          (unique.length + 4);
-      if (score > bestScore) {
-        best = candidate;
-        bestScore = score;
+  final phrases = <String>{};
+  final title = _title(sources, frequency, phrases);
+  final outcome = RegExp(
+    r"\b(?:the (?:problem|issue|challenge|goal|risk|plan|solution|recommendation)|we (?:need|should|have) to|we (?:should|could)|the reason|in order to|recommend|responsible for|the next step)\b",
+    caseSensitive: false,
+  );
+  final filler = RegExp(
+    r"^(?:so|and|but|yeah|okay|uh|um|i mean|it|that|they|then)\b",
+    caseSensitive: false,
+  );
+  // Rank distinct sentences across the recording. Keep exact words and seek
+  // times, but favor concise, informative passages over long lists of terms.
+  void select(List<_Source> pool, MeetingNoteKind kind, int sections) {
+    if (pool.isEmpty) return;
+    final used = <String>{};
+    final span = pool.last.start - pool.first.start;
+    final buckets = List.generate(sections, (_) => <_Source>[]);
+    for (var i = 0; i < pool.length; i++) {
+      final offset = span > 0
+          ? (pool[i].start - pool.first.start) / span
+          : i / pool.length;
+      buckets[(offset * sections).floor().clamp(0, sections - 1)].add(pool[i]);
+    }
+    double? lastStart;
+    for (final bucket in buckets) {
+      _Source? best;
+      var bestScore = 0.0;
+      for (final candidate in bucket) {
+        final text = candidate.text;
+        final unique = _topicWords(text).map((w) => w.toLowerCase()).toSet();
+        if (unique.length < 2 && !_question.hasMatch(text)) continue;
+        if (kind == MeetingNoteKind.overview &&
+            pool.length > 6 &&
+            text.split(_whiteSpace).length < 5) {
+          continue;
+        }
+        if (used.containsAll(unique)) continue;
+        final relevance = unique.fold<double>(
+          0,
+          (sum, word) =>
+              sum +
+              (frequency[word] ?? 0).clamp(0, 6) *
+                  (used.contains(word) ? .25 : 1),
+        );
+        final words = _terms
+            .allMatches(text.toLowerCase())
+            .map((m) => m[0]!)
+            .toList();
+        var recurring = false;
+        for (var i = 1; i < words.length; i++) {
+          if (phrases.contains('${words[i - 1]} ${words[i]}')) {
+            recurring = true;
+            break;
+          }
+        }
+        final priority =
+            outcome.hasMatch(text) ||
+            _blocker.hasMatch(text) ||
+            _question.hasMatch(text) ||
+            _symptom.hasMatch(text) ||
+            _progress.hasMatch(text);
+        final score =
+            (lastStart != null &&
+                    candidate.start - lastStart < span / (sections * 3)
+                ? .35
+                : 1) *
+            (priority ? 2.4 : 1) *
+            (recurring ? 1.55 : 1) *
+            (filler.hasMatch(text) ? .65 : 1) *
+            relevance /
+            (unique.length + 3 + (text.length - 145).clamp(0, 450) / 12);
+        if (score > bestScore) {
+          best = candidate;
+          bestScore = score;
+        }
+      }
+      if (best != null) {
+        lastStart = best.start;
+        addExcerpt(kind, best);
+        used.addAll(_topicWords(best.text).map((w) => w.toLowerCase()));
       }
     }
-    if (best != null) addExcerpt(MeetingNoteKind.overview, best);
   }
+
+  select(overview, MeetingNoteKind.overview, overview.length > 90 ? 6 : 3);
+  select(questions, MeetingNoteKind.question, 4);
 
   // Keep reviewed lines when reprocessing invalidates their exact timestamp or source quote.
   excerpts.addAll(
@@ -447,7 +594,7 @@ MeetingNotes generateMeetingNotes(
   return MeetingNotes(
     sourceDigest: meetingNotesSourceDigest(meeting),
     template: template,
-    suggestedTitle: _title(sources, frequency),
+    suggestedTitle: title,
     excerpts: excerpts,
     personalNotes: previous?.personalNotes ?? '',
   );
