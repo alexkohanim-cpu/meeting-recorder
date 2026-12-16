@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../engine/library.dart';
+import '../engine/local_recap.dart';
 import '../engine/meeting_notes.dart';
 
 class MeetingSummary extends StatefulWidget {
@@ -31,11 +32,81 @@ class _MeetingSummaryState extends State<MeetingSummary> {
       notes?.template ?? MeetingNotesTemplate.general;
   String? message;
   bool? _stale;
+  LocalRecap? _runner;
+  String? _progress;
+
+  @override
+  void dispose() {
+    _runner?.cancel();
+    super.dispose();
+  }
+
+  void _cancel() {
+    _runner?.cancel();
+    _runner = null;
+    _progress = null;
+  }
+
+  Future<void> _summarizeLocally() async {
+    final current = _currentMeeting();
+    final runner = LocalRecap.configured();
+    if (runner == null ||
+        current == null ||
+        !widget.canEdit ||
+        current.working != null ||
+        current.turns.isEmpty ||
+        _runner != null) {
+      return;
+    }
+    final previous = readMeetingNotes(current);
+    setState(() {
+      _runner = runner;
+      message = null;
+      _progress = 'Starting local model…';
+    });
+    try {
+      final result = await runner.summarize(current, previous, (step, total) {
+        if (mounted && _runner == runner) {
+          setState(
+            () => _progress = 'Summarizing on this device · $step of $total',
+          );
+        }
+      });
+      if (!mounted || _runner != runner) return;
+      final fresh = _currentMeeting();
+      if (fresh == null ||
+          fresh.folder != current.folder ||
+          result.isStale(fresh)) {
+        setState(
+          () => message = 'The transcript changed. Run the summary again.',
+        );
+        return;
+      }
+      _save(fresh, result, checkPrevious: true, previous: previous);
+    } catch (_) {
+      if (mounted && _runner == runner) {
+        setState(
+          () => message = 'Could not verify a local recap. Your notes are unchanged. Try the quick summary.',
+        );
+      }
+    } finally {
+      if (mounted && _runner == runner) {
+        setState(() {
+          _runner = null;
+          _progress = null;
+        });
+      }
+    }
+  }
 
   @override
   void didUpdateWidget(MeetingSummary old) {
     super.didUpdateWidget(old);
     if (identical(old.meeting, widget.meeting)) return;
+    if (old.meeting.folder != widget.meeting.folder) {
+      _cancel();
+      message = null;
+    }
     meeting = widget.meeting;
     notes = readMeetingNotes(meeting);
     _stale = null;
@@ -43,7 +114,12 @@ class _MeetingSummaryState extends State<MeetingSummary> {
 
   Meeting? _currentMeeting() => readMeeting(Directory(meeting.folder));
 
-  void _save(Meeting current, MeetingNotes updated) {
+  void _save(
+    Meeting current,
+    MeetingNotes updated, {
+    bool checkPrevious = false,
+    MeetingNotes? previous,
+  }) {
     if (!widget.canEdit ||
         current.working != null ||
         workingOn(current.folder) != null) {
@@ -51,14 +127,25 @@ class _MeetingSummaryState extends State<MeetingSummary> {
       return;
     }
     try {
-      saveMeetingNotes(current, updated);
+      saveMeetingNotes(
+        current,
+        updated,
+        checkPrevious: checkPrevious,
+        previous: previous,
+      );
       setState(() {
         notes = updated;
         _stale = null;
         meeting = _currentMeeting() ?? current;
-        message = null;
+        message = checkPrevious ? 'On-device summary saved.' : null;
       });
       widget.onChanged();
+    } on RecapChanged {
+      setState(() {
+        notes = readMeetingNotes(current);
+        _stale = null;
+        message = 'Notes changed during generation. Kept the newer edits.';
+      });
     } catch (_) {
       setState(
         () => message =
@@ -254,13 +341,36 @@ class _MeetingSummaryState extends State<MeetingSummary> {
           runSpacing: 8,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
+            if (_runner != null) ...[
+              const SizedBox.square(
+                dimension: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+              Text(_progress!),
+              TextButton(
+                onPressed: () => setState(_cancel),
+                child: const Text('Cancel'),
+              ),
+            ] else if (LocalRecap.configured() != null)
+              FilledButton.icon(
+                icon: const Icon(Icons.auto_awesome),
+                onPressed: !widget.canEdit || meeting.turns.isEmpty
+                    ? null
+                    : _summarizeLocally,
+                label: const Text('Summarize on device'),
+              ),
             if (current == null)
               FilledButton.icon(
                 icon: const Icon(Icons.notes),
-                onPressed: !widget.canEdit || meeting.turns.isEmpty
+                onPressed:
+                    _runner != null || !widget.canEdit || meeting.turns.isEmpty
                     ? null
                     : _generate,
-                label: const Text('Generate summary'),
+                label: Text(
+                  LocalRecap.configured() == null
+                      ? 'Generate summary'
+                      : 'Quick summary',
+                ),
               )
             else ...[
               OutlinedButton.icon(
@@ -269,8 +379,12 @@ class _MeetingSummaryState extends State<MeetingSummary> {
                 label: const Text('Copy summary'),
               ),
               TextButton(
-                onPressed: widget.canEdit ? _generate : null,
-                child: const Text('Update summary'),
+                onPressed: widget.canEdit && _runner == null ? _generate : null,
+                child: Text(
+                  LocalRecap.configured() == null
+                      ? 'Update summary'
+                      : 'Quick summary',
+                ),
               ),
             ],
             PopupMenuButton<MeetingNotesTemplate>(

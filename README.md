@@ -256,3 +256,19 @@ recordings. Close any open meeting to allow a downloaded edit to replace its loc
 Meeting sync has its own opt-in. It includes existing recordings, meeting details, speaker
 labels and transcripts. A meeting removed locally is kept in Drive, and conflicting edits are
 shown in separate copies. See [Privacy](PRIVACY.md).
+
+### Optional local language model for recaps
+
+On Linux or macOS, set `MEETING_LLAMA_COMPLETION` to the absolute path of a trusted
+llama.cpp `llama-completion` executable and `MEETING_RECAP_MODEL` to a local
+ChatML instruct GGUF. Launch the app with both variables set. Tested on Linux
+with llama.cpp b13000 and Qwen3-4B-Instruct-2507 Q4_K_M. No model is bundled.
+Choose **Summarize on device** on a finished transcript. Stay on that meeting
+while it runs. Longer meetings run in sections and can take several minutes.
+Cancel leaves the previous recap intact. **Quick summary** uses the built-in rules.
+
+The model receives transcript text and confirmed speaker labels over standard
+input. It runs offline. Timestamps link to the cited passages. Check the audio
+before relying on a commitment or date, since a model can misinterpret a passage.
+Tracked follow-ups, edited notes, personal notes and manual titles are preserved.
+Saved summaries sync with the meeting if you enabled meeting sync.

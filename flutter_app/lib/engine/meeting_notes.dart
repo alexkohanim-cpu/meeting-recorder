@@ -215,12 +215,23 @@ MeetingNotes? readMeetingNotes(Meeting meeting) {
   }
 }
 
-void saveMeetingNotes(Meeting meeting, MeetingNotes notes) {
+class RecapChanged implements Exception {}
+
+void saveMeetingNotes(
+  Meeting meeting,
+  MeetingNotes notes, {
+  bool checkPrevious = false,
+  MeetingNotes? previous,
+}) {
   editMeetingMetadata(meeting.folder, (metadata, save) {
     final existing = metadata[_notesKey];
     // Preserve notes from a newer client, or originals we could not decode.
-    if (existing != null) {
-      MeetingNotes.fromJson(existing as Map<String, dynamic>);
+    final saved = existing == null
+        ? null
+        : MeetingNotes.fromJson(existing as Map<String, dynamic>);
+    if (checkPrevious &&
+        jsonEncode(saved?.toJson()) != jsonEncode(previous?.toJson())) {
+      throw RecapChanged();
     }
     metadata[_notesKey] = notes.toJson();
     if (notes.suggestedTitle != null && !notes.isStale(meeting)) {
