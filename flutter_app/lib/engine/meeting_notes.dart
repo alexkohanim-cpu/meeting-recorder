@@ -5,6 +5,8 @@ import 'package:crypto/crypto.dart';
 import 'library.dart';
 import 'meeting_metadata.dart';
 
+part 'recap_outcomes.dart';
+
 enum MeetingNotesTemplate {
   general('General'),
   checkIn('Check-in'),
@@ -16,9 +18,11 @@ enum MeetingNotesTemplate {
 }
 
 enum MeetingNoteKind {
-  overview('Overview'),
-  decision('Possible decisions'),
-  action('Suggested follow-ups'),
+  decision('Decisions'),
+  action('Commitments'),
+  deferred('Deferred'),
+  recommendation('Recommendations'),
+  overview('Key points'),
   question('Open questions'),
   progress('Progress'),
   blocker('Blockers'),
@@ -40,6 +44,8 @@ class MeetingNoteExcerpt {
     required this.start,
     this.speaker,
     this.editedText,
+    this.summary,
+    this.relatedStarts = const [],
     this.approved = false,
     this.hasSource = true,
   });
@@ -50,12 +56,14 @@ class MeetingNoteExcerpt {
   final double start;
   final String? speaker;
   final String? editedText;
+  final String? summary;
+  final List<double> relatedStarts;
   final bool approved;
 
   /// A reviewed note can outlive its passage after retranscription.
   final bool hasSource;
 
-  String get text => editedText ?? sourceText;
+  String get text => editedText ?? summary ?? sourceText;
 
   MeetingNoteExcerpt copyWith({
     String? editedText,
@@ -68,13 +76,23 @@ class MeetingNoteExcerpt {
     start: start,
     speaker: speaker,
     editedText: editedText ?? this.editedText,
+    summary: summary,
+    relatedStarts: relatedStarts,
     approved: approved ?? this.approved,
     hasSource: hasSource ?? this.hasSource,
   );
 
   Map<String, Object?> toJson() => {
     'id': id,
-    'kind': kind.name,
+    // Keep v1 readers able to open new categories as general notes.
+    if (kind == MeetingNoteKind.deferred ||
+        kind == MeetingNoteKind.recommendation) ...{
+      'kind': 'overview',
+      'outcome': kind.name,
+    } else
+      'kind': kind.name,
+    if (summary != null) 'summary': summary,
+    if (relatedStarts.isNotEmpty) 'relatedStarts': relatedStarts,
     'sourceText': sourceText,
     'start': start,
     if (speaker != null) 'speaker': speaker,
@@ -86,7 +104,14 @@ class MeetingNoteExcerpt {
   factory MeetingNoteExcerpt.fromJson(Map<String, dynamic> json) =>
       MeetingNoteExcerpt(
         id: json['id'] as String,
-        kind: MeetingNoteKind.values.byName(json['kind'] as String),
+        kind: MeetingNoteKind.values.byName(
+          (json['outcome'] ?? json['kind']) as String,
+        ),
+        summary: json['summary'] as String?,
+        relatedStarts: [
+          for (final n in (json['relatedStarts'] as List? ?? []))
+            (n as num).toDouble(),
+        ],
         sourceText: json['sourceText'] as String,
         start: (json['start'] as num).toDouble(),
         speaker: json['speaker'] as String?,
@@ -110,6 +135,34 @@ class MeetingNotes {
   final List<MeetingNoteExcerpt> excerpts;
   final String? suggestedTitle;
   final String personalNotes;
+
+  /// Show a single outcome, its context and the next commitment first.
+  /// Keep the actual excerpts so playback and edits always target the original.
+  List<MeetingNoteExcerpt> get highlights {
+    MeetingNoteExcerpt? first(MeetingNoteKind kind) =>
+        excerpts.where((e) => e.hasSource && e.kind == kind).firstOrNull;
+    final result = <MeetingNoteExcerpt>[];
+    final outcome =
+        first(MeetingNoteKind.decision) ??
+        first(MeetingNoteKind.deferred) ??
+        first(MeetingNoteKind.progress) ??
+        first(MeetingNoteKind.recommendation);
+    if (outcome != null) result.add(outcome);
+    final reason =
+        first(MeetingNoteKind.blocker) ??
+        excerpts
+            .where(
+              (e) =>
+                  e.hasSource &&
+                  e.kind == MeetingNoteKind.overview &&
+                  _rationale.hasMatch(e.text),
+            )
+            .firstOrNull;
+    if (reason != null) result.add(reason);
+    final action = first(MeetingNoteKind.action);
+    if (action != null) result.add(action);
+    return result;
+  }
 
   bool isStale(Meeting meeting) =>
       sourceDigest != meetingNotesSourceDigest(meeting);
@@ -163,10 +216,18 @@ MeetingNotes? readMeetingNotes(Meeting meeting) {
 }
 
 void saveMeetingNotes(Meeting meeting, MeetingNotes notes) {
-  final existing = readMeetingMetadata(meeting.folder)[_notesKey];
-  // Preserve notes from a newer client, or originals we could not decode.
-  if (existing != null) MeetingNotes.fromJson(existing as Map<String, dynamic>);
-  writeMeetingMetadataValue(meeting.folder, _notesKey, notes.toJson());
+  editMeetingMetadata(meeting.folder, (metadata, save) {
+    final existing = metadata[_notesKey];
+    // Preserve notes from a newer client, or originals we could not decode.
+    if (existing != null) {
+      MeetingNotes.fromJson(existing as Map<String, dynamic>);
+    }
+    metadata[_notesKey] = notes.toJson();
+    if (notes.suggestedTitle != null && !notes.isStale(meeting)) {
+      metadata['recapTitle'] = notes.suggestedTitle;
+    }
+    save();
+  });
 }
 
 String _digest(Object? parts) =>
@@ -188,7 +249,7 @@ String meetingNotesSourceDigest(Meeting meeting) => _digest([
     ],
 ]);
 
-typedef _Source = ({double start, String text, String? speaker});
+typedef _Source = ({double start, String text, String? speaker, String? voice});
 
 final _sentence = RegExp(r'\S.*?(?:[.!?]+(?=\s|$)|$)', dotAll: true);
 final _whiteSpace = RegExp(r'\s+');
@@ -246,7 +307,10 @@ Iterable<_Source> _sources(Meeting meeting) sync* {
     var wordIndex = 0;
     for (final sentence in _sentence.allMatches(text)) {
       final quote = sentence[0]!.trim();
-      if (_topicWords(quote).isEmpty || quote.length > 450) continue;
+      if ((_topicWords(quote).isEmpty && !_ratified.hasMatch(quote)) ||
+          quote.length > 450) {
+        continue;
+      }
       while (wordIndex + 1 < wordMatches.length &&
           wordMatches[wordIndex].end <= sentence.start) {
         wordIndex++;
@@ -264,13 +328,14 @@ Iterable<_Source> _sources(Meeting meeting) sync* {
         start: hasTiming ? at.toDouble() : start.toDouble(),
         text: quote,
         speaker: name,
+        voice: key,
       );
     }
   }
 }
 
 final _decision = RegExp(
-  r"\b(?:(?:we|the (?:team|board|group)) (?:agreed to|decided to|approved)|the decision (?:is|was) to|motion (?:passed|carried))\b",
+  r"\b(?:(?:we|the (?:team|board|group)) (?:agreed (?:to|on|that)|decided (?:to|on|that|against)|settled on|voted to|chose to|approved|rejected|adopted)|the decision (?:is|was) to|motion (?:passed|carried)|the (?:proposal|motion|request) was (?:approved|rejected))\b",
   caseSensitive: false,
 );
 final _question = RegExp(
@@ -310,8 +375,23 @@ MeetingNoteKind _kind(String text, MeetingNotesTemplate template) {
   if (text.endsWith('?') || _question.hasMatch(text)) {
     return MeetingNoteKind.question;
   }
-  if (_conditional.hasMatch(text)) return MeetingNoteKind.overview;
-  if (_decision.hasMatch(text)) return MeetingNoteKind.decision;
+  if (_conditional.hasMatch(text) || _uncertain.hasMatch(text)) {
+    return MeetingNoteKind.overview;
+  }
+  if (_deferred.hasMatch(text)) return MeetingNoteKind.deferred;
+  if (_recommendation.hasMatch(text)) return MeetingNoteKind.recommendation;
+  final informal = _informalDecision.firstMatch(text);
+  if (informal != null &&
+      _topicWords(text.substring(informal.end)).isNotEmpty) {
+    return MeetingNoteKind.decision;
+  }
+  final decision = _decision.firstMatch(text);
+  if (decision != null &&
+      (decision[0]!.startsWith('motion ') ||
+          decision[0]!.contains(' was ') ||
+          _topicWords(text.substring(decision.end)).isNotEmpty)) {
+    return MeetingNoteKind.decision;
+  }
   if (_action.hasMatch(text)) return MeetingNoteKind.action;
   return switch (template) {
     MeetingNotesTemplate.checkIn when _blocker.hasMatch(text) =>
@@ -391,7 +471,24 @@ String? _title(
         continue;
       }
       final key = '$a $b';
-      if (!counted.add(key)) continue;
+      if (const {
+            'makes sense',
+            'make sense',
+            'moving forward',
+            'super easy',
+            'per second',
+            'long term',
+            'right here',
+            'sounds good',
+            'doesn’t matter',
+            'little bit',
+            'real quick',
+            'last week',
+            'next week',
+          }.contains(key) ||
+          !counted.add(key)) {
+        continue;
+      }
       final old = phrases[key];
       final sections = old?.sections ?? <int>{};
       sections.add(section(source));
@@ -439,6 +536,14 @@ MeetingNotes generateMeetingNotes(
   MeetingNotes? previous,
 }) {
   final sources = _sources(meeting).toList();
+  final links = _resolveOutcomes(sources, template);
+  // A user-edited passage must keep its timestamp even if it no longer ranks.
+  final available = previous == null
+      ? const <String>{}
+      : {
+          for (final source in sources)
+            _digest([source.start.toStringAsFixed(3), source.text]),
+        };
   final excerpts = <MeetingNoteExcerpt>[];
   final overview = <_Source>[];
   final questions = <_Source>[];
@@ -454,6 +559,7 @@ MeetingNotes generateMeetingNotes(
     final excerptId = _digest([source.start.toStringAsFixed(3), source.text]);
     final reviewed = prior.remove(excerptId);
     // A previously confirmed action outranks a changed heuristic.
+    if (reviewed?.editedText != null) kind = reviewed!.kind;
     if (reviewed?.approved == true) kind = MeetingNoteKind.action;
     excerpts.add(
       MeetingNoteExcerpt(
@@ -463,28 +569,46 @@ MeetingNotes generateMeetingNotes(
         start: source.start,
         speaker: source.speaker,
         editedText: reviewed?.editedText,
+        summary: _brief(source, kind, links[source]),
+        relatedStarts: {
+          for (final item in links[source] ?? const <_Source>[])
+            if (item.start != source.start) item.start,
+        }.toList(),
         approved: kind == MeetingNoteKind.action && reviewed?.approved == true,
       ),
     );
   }
 
   for (final source in sources) {
-    final kind = _kind(source.text, template);
-    if (!seen.add((kind, source.text.toLowerCase()))) continue;
+    final kind =
+        _ratified.hasMatch(source.text) && links[source]?.isNotEmpty == true
+        ? MeetingNoteKind.decision
+        : _kind(source.text, template);
+    if (links[source]?.isEmpty == true) continue;
+    if (!seen.add((
+      kind,
+      kind == MeetingNoteKind.action
+          ? '${source.voice}:${source.speaker}:${source.text.toLowerCase()}'
+          : source.text.toLowerCase(),
+    ))) {
+      continue;
+    }
     for (final word in _topicWords(
       source.text,
     ).map((w) => w.toLowerCase()).toSet()) {
       frequency.update(word, (n) => n + 1, ifAbsent: () => 1);
     }
     if (kind == MeetingNoteKind.question) {
-      if (_question.hasMatch(source.text) ||
-          (_topicWords(source.text).length >= 2 &&
-              source.text.split(_whiteSpace).length >= 5)) {
+      if (_isOpen(source.text)) {
         questions.add(source);
       }
       continue;
     }
     if (kind == MeetingNoteKind.overview) {
+      if (links[source]?.isNotEmpty == true) {
+        addExcerpt(kind, source);
+        continue;
+      }
       overview.add(source);
       continue;
     }
@@ -497,7 +621,7 @@ MeetingNotes generateMeetingNotes(
   final phrases = <String>{};
   final title = _title(sources, frequency, phrases);
   final outcome = RegExp(
-    r"\b(?:the (?:problem|issue|challenge|goal|risk|plan|solution|recommendation)|we (?:need|should|have) to|we (?:should|could)|the reason|in order to|recommend|responsible for|the next step)\b",
+    r"\b(?:the (?:problem|issue|challenge|goal|risk|plan|solution|recommendation)|we (?:need|have) to|the reason|because|in order to|responsible for|the next step)\b",
     caseSensitive: false,
   );
   final filler = RegExp(
@@ -560,6 +684,7 @@ MeetingNotes generateMeetingNotes(
                     candidate.start - lastStart < span / (sections * 3)
                 ? .35
                 : 1) *
+            (_rationale.hasMatch(text) && text.length < 200 ? 4 : 1) *
             (priority ? 2.4 : 1) *
             (recurring ? 1.55 : 1) *
             (filler.hasMatch(text) ? .65 : 1) *
@@ -578,14 +703,16 @@ MeetingNotes generateMeetingNotes(
     }
   }
 
-  select(overview, MeetingNoteKind.overview, overview.length > 90 ? 6 : 3);
-  select(questions, MeetingNoteKind.question, 4);
+  select(overview, MeetingNoteKind.overview, excerpts.isEmpty ? 3 : 2);
+  select(questions, MeetingNoteKind.question, 3);
 
   // Keep reviewed lines when reprocessing invalidates their exact timestamp or source quote.
   excerpts.addAll(
     prior.values
         .where((entry) => entry.editedText != null || entry.approved)
-        .map((entry) => entry.copyWith(hasSource: false)),
+        .map(
+          (entry) => entry.copyWith(hasSource: available.contains(entry.id)),
+        ),
   );
   excerpts.sort((a, b) {
     final section = a.kind.index.compareTo(b.kind.index);
@@ -605,17 +732,32 @@ String exportMeetingNotes(Meeting meeting, MeetingNotes notes) {
   if (notes.isStale(meeting)) {
     lines.addAll(['Transcript changed since these notes were generated.', '']);
   }
+  final highlights = notes.highlights;
+  void writeEntry(MeetingNoteExcerpt excerpt, {bool lead = false}) {
+    final source = excerpt.hasSource
+        ? [excerpt.start, ...excerpt.relatedStarts].map(clock).join(', ')
+        : 'source changed';
+    final label = lead ? '**${excerpt.kind.label}** · ' : '';
+    lines.add('- $label[$source] ${excerpt.text}');
+  }
+
+  if (highlights.isNotEmpty) {
+    lines.add('## At a glance');
+    for (final entry in highlights) {
+      writeEntry(entry, lead: true);
+    }
+    lines.add('');
+  }
   for (final kind in MeetingNoteKind.values) {
     final entries = notes.excerpts
-        .where((excerpt) => excerpt.kind == kind)
+        .where(
+          (excerpt) => excerpt.kind == kind && !highlights.contains(excerpt),
+        )
         .toList();
     if (entries.isEmpty) continue;
     lines.add('## ${kind.label}');
     for (final excerpt in entries) {
-      final source = excerpt.hasSource
-          ? clock(excerpt.start)
-          : 'source changed';
-      lines.add('- [$source] ${excerpt.text}');
+      writeEntry(excerpt);
     }
     lines.add('');
   }

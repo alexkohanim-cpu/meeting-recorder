@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../engine/library.dart';
 import '../engine/meeting_notes.dart';
-import '../engine/naming.dart' show render;
 
 class MeetingSummary extends StatefulWidget {
   const MeetingSummary({
@@ -56,7 +55,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
       setState(() {
         notes = updated;
         _stale = null;
-        meeting = current;
+        meeting = _currentMeeting() ?? current;
         message = null;
       });
       widget.onChanged();
@@ -85,47 +84,6 @@ class _MeetingSummaryState extends State<MeetingSummary> {
         previous: readMeetingNotes(current),
       ),
     );
-  }
-
-  void _applyTitle(String suggested) {
-    final current = _currentMeeting();
-    if (!widget.canEdit ||
-        current == null ||
-        current.working != null ||
-        current.turns.isEmpty) {
-      setState(
-        () => message = 'Open a finished transcript to change the title.',
-      );
-      return;
-    }
-    final saved = readMeetingNotes(current);
-    if (saved == null ||
-        saved.isStale(current) ||
-        saved.suggestedTitle != suggested) {
-      setState(
-        () => message = 'Regenerate the notes to refresh the title suggestion.',
-      );
-      return;
-    }
-    // Another view or device may have already renamed the meeting since this dialog opened.
-    if (current.title != meeting.title) {
-      setState(() {
-        meeting = current;
-        message = 'The meeting title changed. Review the current title before applying the suggestion.';
-      });
-      return;
-    }
-    try {
-      setTitle(current, suggested);
-      render(current.folder);
-      setState(() {
-        meeting = _currentMeeting() ?? current;
-        message = 'Meeting title updated.';
-      });
-      widget.onChanged();
-    } catch (_) {
-      setState(() => message = 'Could not update the meeting title.');
-    }
   }
 
   void _updateExcerpt(
@@ -229,8 +187,11 @@ class _MeetingSummaryState extends State<MeetingSummary> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SelectableText(excerpt.text),
-          if (excerpt.editedText != null)
-            Text('Transcript: ${excerpt.sourceText}'),
+          if (excerpt.text != excerpt.sourceText)
+            ExpansionTile(
+              title: const Text('Original wording'),
+              children: [SelectableText(excerpt.sourceText)],
+            ),
           Wrap(
             crossAxisAlignment: WrapCrossAlignment.center,
             spacing: 4,
@@ -249,6 +210,12 @@ class _MeetingSummaryState extends State<MeetingSummary> {
                 )
               else
                 const Text('Source changed'),
+              if (excerpt.hasSource)
+                for (final at in excerpt.relatedStarts)
+                  TextButton(
+                    onPressed: canOpen ? () => widget.onOpenSource(at) : null,
+                    child: Text(clock(at)),
+                  ),
               if (excerpt.speaker != null) Text(excerpt.speaker!),
               TextButton(
                 onPressed: widget.canEdit ? () => _editExcerpt(excerpt) : null,
@@ -256,7 +223,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
               ),
               if (excerpt.kind == MeetingNoteKind.action)
                 FilterChip(
-                  label: const Text('Confirmed follow-up'),
+                  label: const Text('Track follow-up'),
                   selected: excerpt.approved,
                   onSelected: !widget.canEdit || stale || !excerpt.hasSource
                       ? null
@@ -278,6 +245,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
     final current = notes;
     final stale = _stale ??= current?.isStale(meeting) ?? false;
     final theme = Theme.of(context);
+    final highlights = current?.highlights ?? const <MeetingNoteExcerpt>[];
     return ListView(
       padding: const EdgeInsets.fromLTRB(24, 12, 24, 36),
       children: [
@@ -346,31 +314,34 @@ class _MeetingSummaryState extends State<MeetingSummary> {
                 'The transcript changed. Update the summary to refresh its source links.',
               ),
             ),
-          if (current.suggestedTitle case final String suggested
-              when suggested != meeting.title)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Suggested title'),
-              subtitle: Text(suggested),
-              trailing: TextButton(
-                onPressed: stale || !widget.canEdit
-                    ? null
-                    : () => _applyTitle(suggested),
-                child: const Text('Use title'),
-              ),
-            ),
+          Text(meeting.title, style: theme.textTheme.titleLarge),
           if (current.excerpts.isEmpty)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 8),
               child: Text('No clear passages were available to summarize.'),
             ),
+          if (highlights.isNotEmpty) ...[
+            const Divider(height: 28),
+            Text('At a glance', style: theme.textTheme.titleMedium),
+            for (final entry in highlights) ...[
+              Text(
+                entry.kind.label,
+                style: theme.textTheme.labelLarge?.copyWith(
+                  color: theme.colorScheme.primary,
+                ),
+              ),
+              _excerpt(entry, stale: stale),
+            ],
+          ],
           for (final kind in MeetingNoteKind.values)
-            if (current.excerpts.any((entry) => entry.kind == kind)) ...[
+            if (current.excerpts.any(
+              (entry) => entry.kind == kind && !highlights.contains(entry),
+            )) ...[
               const Divider(height: 28),
               Text(kind.label, style: theme.textTheme.titleMedium),
               const SizedBox(height: 8),
               for (final entry in current.excerpts.where(
-                (entry) => entry.kind == kind,
+                (entry) => entry.kind == kind && !highlights.contains(entry),
               ))
                 _excerpt(entry, stale: stale),
             ],

@@ -79,10 +79,13 @@ and it stops following until the highlight is back on screen).
 and the full transcript text, and shows the matching sentence under the meeting.
 
 **Taking notes and following up.** Open a meeting to see **Summary**, or switch to **Transcript**
-to read the exact words. The summary can suggest a title and groups excerpts into decisions,
-questions and follow-ups. Choose a template that
-fits the meeting, click an excerpt to jump to its source, and copy the recap when it is ready.
-Review suggested follow-ups before they enter the series history. **Series & follow-ups** groups
+to read the exact words. The app names untitled recordings from recurring topics and keeps
+your own titles. **At a glance** leads with outcomes, context and commitments where the
+transcript supports them. Recommendations and deferred items stay separate from decisions.
+Tap a timestamp to check the audio, or expand **Original wording** to see the source.
+Use **Update summary** on an older meeting to apply the new rules. The app keeps your edits
+and personal notes. Select **Track follow-up** to include a commitment in the series history.
+**Series & follow-ups** groups
 recurring meetings and brings forward reviewed actions with links to the earlier conversation.
 Use **Ask meetings** below the library search box to ask a question or find what people said. Answers
 link to the supporting meeting and timestamp. When the transcripts don't support an answer,

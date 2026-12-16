@@ -29,7 +29,7 @@ Status: ✅ done and checked · 🔎 built, not yet checked on a device · 🔨 
 
 | Feature | Desktop reference | Status |
 | --- | --- | --- |
-| Topic title suggestions, source excerpts, recap templates, review and export | Flutter meeting notes UI | Flutter-only. Uses the saved transcript; no change to speech recognition. |
+| Automatic topic titles, outcome summaries, linked evidence, recap templates and export | Flutter meeting notes UI | Flutter-only. Uses the saved transcript; no change to speech recognition. |
 | Timestamped bookmarks and document links | Flutter recording and playback UI | Flutter-only. Uses the existing audio timeline. |
 | Series, follow-up history, and passage search across meetings | Flutter library UI | Flutter-only. Stores optional metadata in the existing meeting sync format. |
 | Spelling corrections with original word timings | Flutter transcript editor | Flutter-only. Saves the shared transcript format and keeps an original backup. |
