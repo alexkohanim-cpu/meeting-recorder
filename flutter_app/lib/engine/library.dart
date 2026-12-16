@@ -182,6 +182,11 @@ Meeting? readMeeting(Directory d) {
   var title = defaultTitle(p.basename(d.path), started);
   try {
     final mj = jsonDecode(File(p.join(d.path, 'meeting.json')).readAsStringSync()) as Map<String, dynamic>;
+    // Explicit titles in either file always win, including renames from older clients.
+    if (title == defaultTitle('', started) && mj['recapTitle'] is String &&
+        (mj['recapTitle'] as String).trim().isNotEmpty) {
+      title = mj['recapTitle'] as String;
+    }
     if ((mj['title'] as String?)?.trim().isNotEmpty ?? false) title = (mj['title'] as String).trim();
   } catch (_) {}
   double? seconds;

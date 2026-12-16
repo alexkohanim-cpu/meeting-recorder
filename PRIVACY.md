@@ -56,3 +56,11 @@ when you use voice recognition, and get their consent where the law requires it.
 Questions: open an issue at https://github.com/alexkohanim-cpu/meeting-recorder/issues.
 
 Last updated: December 6, 2026.
+
+### Optional desktop recap model
+
+When configured, **Summarize on device** passes transcript text and speaker labels
+to the local executable you selected via standard input. Use only an executable
+you trust. The app requests offline inference, does not send audio, and does not
+fall back to a hosted service. Generated notes are part of the meeting metadata
+and follow the same optional sync settings.

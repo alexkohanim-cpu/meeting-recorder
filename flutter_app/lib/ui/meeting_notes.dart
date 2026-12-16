@@ -4,8 +4,8 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../engine/library.dart';
+import '../engine/local_recap.dart';
 import '../engine/meeting_notes.dart';
-import '../engine/naming.dart' show render;
 
 class MeetingSummary extends StatefulWidget {
   const MeetingSummary({
@@ -32,11 +32,81 @@ class _MeetingSummaryState extends State<MeetingSummary> {
       notes?.template ?? MeetingNotesTemplate.general;
   String? message;
   bool? _stale;
+  LocalRecap? _runner;
+  String? _progress;
+
+  @override
+  void dispose() {
+    _runner?.cancel();
+    super.dispose();
+  }
+
+  void _cancel() {
+    _runner?.cancel();
+    _runner = null;
+    _progress = null;
+  }
+
+  Future<void> _summarizeLocally() async {
+    final current = _currentMeeting();
+    final runner = LocalRecap.configured();
+    if (runner == null ||
+        current == null ||
+        !widget.canEdit ||
+        current.working != null ||
+        current.turns.isEmpty ||
+        _runner != null) {
+      return;
+    }
+    final previous = readMeetingNotes(current);
+    setState(() {
+      _runner = runner;
+      message = null;
+      _progress = 'Starting local model…';
+    });
+    try {
+      final result = await runner.summarize(current, previous, (step, total) {
+        if (mounted && _runner == runner) {
+          setState(
+            () => _progress = 'Summarizing on this device · $step of $total',
+          );
+        }
+      });
+      if (!mounted || _runner != runner) return;
+      final fresh = _currentMeeting();
+      if (fresh == null ||
+          fresh.folder != current.folder ||
+          result.isStale(fresh)) {
+        setState(
+          () => message = 'The transcript changed. Run the summary again.',
+        );
+        return;
+      }
+      _save(fresh, result, checkPrevious: true, previous: previous);
+    } catch (_) {
+      if (mounted && _runner == runner) {
+        setState(
+          () => message = 'Could not verify a local recap. Your notes are unchanged. Try the quick summary.',
+        );
+      }
+    } finally {
+      if (mounted && _runner == runner) {
+        setState(() {
+          _runner = null;
+          _progress = null;
+        });
+      }
+    }
+  }
 
   @override
   void didUpdateWidget(MeetingSummary old) {
     super.didUpdateWidget(old);
     if (identical(old.meeting, widget.meeting)) return;
+    if (old.meeting.folder != widget.meeting.folder) {
+      _cancel();
+      message = null;
+    }
     meeting = widget.meeting;
     notes = readMeetingNotes(meeting);
     _stale = null;
@@ -44,7 +114,12 @@ class _MeetingSummaryState extends State<MeetingSummary> {
 
   Meeting? _currentMeeting() => readMeeting(Directory(meeting.folder));
 
-  void _save(Meeting current, MeetingNotes updated) {
+  void _save(
+    Meeting current,
+    MeetingNotes updated, {
+    bool checkPrevious = false,
+    MeetingNotes? previous,
+  }) {
     if (!widget.canEdit ||
         current.working != null ||
         workingOn(current.folder) != null) {
@@ -52,14 +127,25 @@ class _MeetingSummaryState extends State<MeetingSummary> {
       return;
     }
     try {
-      saveMeetingNotes(current, updated);
+      saveMeetingNotes(
+        current,
+        updated,
+        checkPrevious: checkPrevious,
+        previous: previous,
+      );
       setState(() {
         notes = updated;
         _stale = null;
-        meeting = current;
-        message = null;
+        meeting = _currentMeeting() ?? current;
+        message = checkPrevious ? 'On-device summary saved.' : null;
       });
       widget.onChanged();
+    } on RecapChanged {
+      setState(() {
+        notes = readMeetingNotes(current);
+        _stale = null;
+        message = 'Notes changed during generation. Kept the newer edits.';
+      });
     } catch (_) {
       setState(
         () => message =
@@ -85,47 +171,6 @@ class _MeetingSummaryState extends State<MeetingSummary> {
         previous: readMeetingNotes(current),
       ),
     );
-  }
-
-  void _applyTitle(String suggested) {
-    final current = _currentMeeting();
-    if (!widget.canEdit ||
-        current == null ||
-        current.working != null ||
-        current.turns.isEmpty) {
-      setState(
-        () => message = 'Open a finished transcript to change the title.',
-      );
-      return;
-    }
-    final saved = readMeetingNotes(current);
-    if (saved == null ||
-        saved.isStale(current) ||
-        saved.suggestedTitle != suggested) {
-      setState(
-        () => message = 'Regenerate the notes to refresh the title suggestion.',
-      );
-      return;
-    }
-    // Another view or device may have already renamed the meeting since this dialog opened.
-    if (current.title != meeting.title) {
-      setState(() {
-        meeting = current;
-        message = 'The meeting title changed. Review the current title before applying the suggestion.';
-      });
-      return;
-    }
-    try {
-      setTitle(current, suggested);
-      render(current.folder);
-      setState(() {
-        meeting = _currentMeeting() ?? current;
-        message = 'Meeting title updated.';
-      });
-      widget.onChanged();
-    } catch (_) {
-      setState(() => message = 'Could not update the meeting title.');
-    }
   }
 
   void _updateExcerpt(
@@ -229,8 +274,11 @@ class _MeetingSummaryState extends State<MeetingSummary> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SelectableText(excerpt.text),
-          if (excerpt.editedText != null)
-            Text('Transcript: ${excerpt.sourceText}'),
+          if (excerpt.text != excerpt.sourceText)
+            ExpansionTile(
+              title: const Text('Original wording'),
+              children: [SelectableText(excerpt.sourceText)],
+            ),
           Wrap(
             crossAxisAlignment: WrapCrossAlignment.center,
             spacing: 4,
@@ -249,6 +297,12 @@ class _MeetingSummaryState extends State<MeetingSummary> {
                 )
               else
                 const Text('Source changed'),
+              if (excerpt.hasSource)
+                for (final at in excerpt.relatedStarts)
+                  TextButton(
+                    onPressed: canOpen ? () => widget.onOpenSource(at) : null,
+                    child: Text(clock(at)),
+                  ),
               if (excerpt.speaker != null) Text(excerpt.speaker!),
               TextButton(
                 onPressed: widget.canEdit ? () => _editExcerpt(excerpt) : null,
@@ -256,7 +310,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
               ),
               if (excerpt.kind == MeetingNoteKind.action)
                 FilterChip(
-                  label: const Text('Confirmed follow-up'),
+                  label: const Text('Track follow-up'),
                   selected: excerpt.approved,
                   onSelected: !widget.canEdit || stale || !excerpt.hasSource
                       ? null
@@ -278,6 +332,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
     final current = notes;
     final stale = _stale ??= current?.isStale(meeting) ?? false;
     final theme = Theme.of(context);
+    final highlights = current?.highlights ?? const <MeetingNoteExcerpt>[];
     return ListView(
       padding: const EdgeInsets.fromLTRB(24, 12, 24, 36),
       children: [
@@ -286,13 +341,36 @@ class _MeetingSummaryState extends State<MeetingSummary> {
           runSpacing: 8,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
+            if (_runner != null) ...[
+              const SizedBox.square(
+                dimension: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+              Text(_progress!),
+              TextButton(
+                onPressed: () => setState(_cancel),
+                child: const Text('Cancel'),
+              ),
+            ] else if (LocalRecap.configured() != null)
+              FilledButton.icon(
+                icon: const Icon(Icons.auto_awesome),
+                onPressed: !widget.canEdit || meeting.turns.isEmpty
+                    ? null
+                    : _summarizeLocally,
+                label: const Text('Summarize on device'),
+              ),
             if (current == null)
               FilledButton.icon(
                 icon: const Icon(Icons.notes),
-                onPressed: !widget.canEdit || meeting.turns.isEmpty
+                onPressed:
+                    _runner != null || !widget.canEdit || meeting.turns.isEmpty
                     ? null
                     : _generate,
-                label: const Text('Generate summary'),
+                label: Text(
+                  LocalRecap.configured() == null
+                      ? 'Generate summary'
+                      : 'Quick summary',
+                ),
               )
             else ...[
               OutlinedButton.icon(
@@ -301,8 +379,12 @@ class _MeetingSummaryState extends State<MeetingSummary> {
                 label: const Text('Copy summary'),
               ),
               TextButton(
-                onPressed: widget.canEdit ? _generate : null,
-                child: const Text('Update summary'),
+                onPressed: widget.canEdit && _runner == null ? _generate : null,
+                child: Text(
+                  LocalRecap.configured() == null
+                      ? 'Update summary'
+                      : 'Quick summary',
+                ),
               ),
             ],
             PopupMenuButton<MeetingNotesTemplate>(
@@ -346,31 +428,34 @@ class _MeetingSummaryState extends State<MeetingSummary> {
                 'The transcript changed. Update the summary to refresh its source links.',
               ),
             ),
-          if (current.suggestedTitle case final String suggested
-              when suggested != meeting.title)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Suggested title'),
-              subtitle: Text(suggested),
-              trailing: TextButton(
-                onPressed: stale || !widget.canEdit
-                    ? null
-                    : () => _applyTitle(suggested),
-                child: const Text('Use title'),
-              ),
-            ),
+          Text(meeting.title, style: theme.textTheme.titleLarge),
           if (current.excerpts.isEmpty)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 8),
               child: Text('No clear passages were available to summarize.'),
             ),
+          if (highlights.isNotEmpty) ...[
+            const Divider(height: 28),
+            Text('At a glance', style: theme.textTheme.titleMedium),
+            for (final entry in highlights) ...[
+              Text(
+                entry.kind.label,
+                style: theme.textTheme.labelLarge?.copyWith(
+                  color: theme.colorScheme.primary,
+                ),
+              ),
+              _excerpt(entry, stale: stale),
+            ],
+          ],
           for (final kind in MeetingNoteKind.values)
-            if (current.excerpts.any((entry) => entry.kind == kind)) ...[
+            if (current.excerpts.any(
+              (entry) => entry.kind == kind && !highlights.contains(entry),
+            )) ...[
               const Divider(height: 28),
               Text(kind.label, style: theme.textTheme.titleMedium),
               const SizedBox(height: 8),
               for (final entry in current.excerpts.where(
-                (entry) => entry.kind == kind,
+                (entry) => entry.kind == kind && !highlights.contains(entry),
               ))
                 _excerpt(entry, stale: stale),
             ],
