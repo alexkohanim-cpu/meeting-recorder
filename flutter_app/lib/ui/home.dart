@@ -17,6 +17,7 @@ import '../engine/preview.dart';
 import '../engine/recognizer.dart';
 import '../record/player.dart';
 import '../record/recorder.dart';
+import 'library_welcome.dart';
 import 'meeting_view.dart';
 import 'meeting_history.dart';
 import 'background.dart';
@@ -34,19 +35,65 @@ import 'devices_help.dart';
 import 'names_dialog.dart';
 import 'settings.dart';
 
+// Run with the library scan off the UI thread. A transcript edit can make a
+// stored decision obsolete, so only show highlights tied to the current text.
+({List<Meeting> meetings, Map<String, String> previews}) scanWithRecaps(String folder) {
+  final meetings = scanLibrary(folder);
+  final previews = <String, String>{};
+  for (final meeting in meetings) {
+    if (meeting.working != null || meeting.turns.isEmpty) continue;
+    final notes = readMeetingNotes(meeting);
+    final highlight = notes?.highlights.firstOrNull;
+    if (highlight != null && !notes!.isStale(meeting)) {
+      previews[meeting.id] = highlight.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    }
+  }
+  return (meetings: meetings, previews: previews);
+}
+
+// Allow awaited imports to publish their result even when a timer has
+// started another scan. Never roll back a newer result that finished first.
+class LibraryScans {
+  int _started = 0, _published = 0;
+  int begin() => ++_started;
+  bool publish(int scan) {
+    if (scan <= _published) return false;
+    _published = scan;
+    return true;
+  }
+}
+
+final _conflictCopy = RegExp(r'-conflict-[0-9a-f]{10}(?:-[0-9]+)?$');
+
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
   @override
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) meetingSync?.soon();
+    // Give queued edits a chance to leave before a mobile OS suspends us.
+    // If suspended, the next resume will retry the immutable objects.
+    if (state == AppLifecycleState.paused && meetingSync?.pending == true) {
+      unawaited(meetingSync!.syncNow());
+    }
+  }
+
+  void _retryAfterClosingMeeting() {
+    if (meetingSync?.waiting == true || meetingSync?.busy == true) meetingSync?.soon();
+  }
+
   Paths? paths;
   Settings? settings;
   Recorder? recorder;
   MeetingSyncController? meetingSync;
   final player = Player();
   List<Meeting> meetings = [];
+  Map<String, String> previews = {};
+  final _scans = LibraryScans();
 
   /// Bumped on every change: a meeting opened as its own page (phones, narrow windows) listens to it,
   /// since a pushed page is not rebuilt by this screen's setState (it froze on Android: the timer,
@@ -71,7 +118,10 @@ class _HomePageState extends State<HomePage> {
                     body: detail(meetings.where((x) => x.id == _pageOpen).firstOrNull ?? m),
                   ),
                 )))
-        .whenComplete(() => _pageOpen = null);
+        .whenComplete(() {
+          _pageOpen = null;
+          if (mounted) _retryAfterClosingMeeting();
+        });
   }
 
   void openMeetingReference(Meeting meeting, double? seconds) {
@@ -84,6 +134,7 @@ class _HomePageState extends State<HomePage> {
         return;
       }
     }
+    if (selected != meeting.id) _retryAfterClosingMeeting();
     setState(() {
       selected = meeting.id;
       if (_pageOpen != null) _pageOpen = meeting.id;
@@ -136,6 +187,7 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     () async {
       final p = await Paths.resolve();
       final s = await Settings.load();
@@ -159,7 +211,7 @@ class _HomePageState extends State<HomePage> {
           return (r.busy && r.folder == folder) || jobs.containsKey(id);
         }, (folder) {
           final id = pth.basename(folder);
-          return id == selected || id == _pageOpen;
+          return (_wide && id == selected) || id == _pageOpen;
         }, refresh);
       });
       unawaited(meetingSync!.start());
@@ -173,6 +225,7 @@ class _HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _changed.dispose();
     timer?.cancel();
     meetingSync?.dispose();
@@ -184,8 +237,14 @@ class _HomePageState extends State<HomePage> {
   Future<void> refresh() async {
     final p = paths;
     if (p == null) return;
-    final list = await compute(scanLibrary, p.notes);
-    if (mounted) setState(() => meetings = list);
+    final scan = _scans.begin();
+    final result = await compute(scanWithRecaps, p.notes);
+    if (!mounted || !_scans.publish(scan)) return;
+    meetingSync?.updateConflicts(result.meetings.where((m) => _conflictCopy.hasMatch(m.id)).length);
+    setState(() {
+      meetings = result.meetings;
+      previews = result.previews;
+    });
   }
 
   Meeting? get current => meetings.where((m) => m.id == selected).firstOrNull;
@@ -230,7 +289,7 @@ class _HomePageState extends State<HomePage> {
           draft.isStale(current) || readMeetingNotes(current) != null) {
         return;
       }
-      saveMeetingNotes(current, draft);
+      saveMeetingNotes(current, draft, checkPrevious: true);
     } on Exception {
       // A failed draft should leave the finished transcript ready to use.
       if (mounted) toast('The transcript is ready. Open Meeting notes to try generating a recap.');
@@ -343,11 +402,11 @@ class _HomePageState extends State<HomePage> {
         child: Padding(
           padding: const EdgeInsets.all(12),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('One more step: the speech models', style: Theme.of(context).textTheme.titleSmall),
+            Text('Set up offline transcription', style: Theme.of(context).textTheme.titleSmall),
             const SizedBox(height: 4),
             Text(
-                'Transcribing needs the speech and voice models (about 1.1 GB, downloaded once). After that '
-                'everything runs on this device and nothing is uploaded. You can record meanwhile.',
+                'Download the speech models once (1.1 GB). You can record during setup. '
+                'Transcription runs on this device. Cloud sync is optional.',
                 style: Theme.of(context).textTheme.bodySmall),
             if (modelError != null)
               Padding(
@@ -383,6 +442,7 @@ class _HomePageState extends State<HomePage> {
     }
     setState(() => allJob = null);
     await refresh();
+    if (!mounted) return;
     if (failed.isNotEmpty) toast('Could not read ${failed.join('; ')}');
     for (final folder in added) {
       final m = meetings.where((x) => x.folder == folder).firstOrNull;
@@ -419,6 +479,7 @@ class _HomePageState extends State<HomePage> {
     if (!mounted) return;
     setState(() => allJob = null);
     refresh();
+    meetingSync?.soon();
     final folders = [for (final f in moved) f.split('\t').first];
     final count = moved.fold<int>(0, (n, f) => n + (int.tryParse(f.split('\t').last) ?? 0));
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -432,6 +493,7 @@ class _HomePageState extends State<HomePage> {
                 for (final f in folders) {
                   undoTidy(f);
                 }
+                meetingSync?.soon();
                 refresh();
               }),
     ));
@@ -487,6 +549,7 @@ class _HomePageState extends State<HomePage> {
       preview = null;
       final folder = await r.stop();
       await refresh();
+      if (!mounted) return;
       final m = meetings.where((x) => x.folder == folder).firstOrNull;
       if (m != null) {
         setState(() => selected = m.id);
@@ -501,6 +564,7 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     await refresh();
+    if (!mounted) return;
     setState(() {
       selected = meetings.where((x) => x.folder == r.folder).firstOrNull?.id ?? selected;
       previewLines.clear();
@@ -539,7 +603,7 @@ class _HomePageState extends State<HomePage> {
     final q = query.trim().toLowerCase();
     if (q.isEmpty) return meetings;
     return meetings.where((m) {
-      final hay = '${m.title} ${dateWords(m.started)} ${m.names.values.join(' ')} ${m.text}'.toLowerCase();
+      final hay = '${m.title} ${dateWords(m.started)} ${m.names.values.join(' ')} ${m.text} ${previews[m.id] ?? ''}'.toLowerCase();
       return q.split(RegExp(r'\s+')).every(hay.contains);
     }).toList();
   }
@@ -547,8 +611,10 @@ class _HomePageState extends State<HomePage> {
   /// The sentence a search found, shown under the meeting (MeetingRow.set_snippet).
   String? snippet(Meeting m) {
     final q = query.trim().toLowerCase();
-    if (q.isEmpty) return null;
+    final preview = previews[m.id];
+    if (q.isEmpty) return preview;
     final words = q.split(RegExp(r'\s+'));
+    if (preview != null && words.any(preview.toLowerCase().contains)) return preview;
     for (final t in m.turns) {
       final text = t['text'] as String;
       for (final sentence in text.split(RegExp(r'(?<=[.?!])\s+'))) {
@@ -569,7 +635,7 @@ class _HomePageState extends State<HomePage> {
       child: Column(children: [
         Row(children: [
           FilledButton.icon(
-            style: FilledButton.styleFrom(backgroundColor: r.busy ? Colors.grey.shade700 : const Color(0xFFC62828)),
+            style: FilledButton.styleFrom(foregroundColor: Colors.white, backgroundColor: r.busy ? Colors.grey.shade700 : const Color(0xFFC62828)),
             icon: Icon(r.busy ? Icons.stop : Icons.fiber_manual_record),
             label: Text(r.busy ? 'Stop' : 'Record'),
             onPressed: toggleRecord,
@@ -672,15 +738,15 @@ class _HomePageState extends State<HomePage> {
         child: TextField(
           focusNode: search,
           decoration: const InputDecoration(
-              prefixIcon: Icon(Icons.search), hintText: 'Search titles, dates, names and words', border: OutlineInputBorder(), isDense: true),
+              prefixIcon: Icon(Icons.search), hintText: 'Search meetings and summaries', border: OutlineInputBorder(), isDense: true),
           onChanged: (v) => setState(() => query = v),
         ),
       ),
-      if (meetings.isNotEmpty)
+      if (meetings.isNotEmpty || (GoogleAuth.available && meetingSync != null))
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: Wrap(spacing: 8, children: [
-            TextButton.icon(
+            if (meetings.isNotEmpty) TextButton.icon(
               onPressed: meetings.any((meeting) => meeting.turns.isNotEmpty)
                   ? () => showLibraryReference(context, meetings: meetings, openPassage: openMeetingReference)
                   : null,
@@ -688,12 +754,19 @@ class _HomePageState extends State<HomePage> {
               label: const Text('Ask meetings'),
             ),
             if (GoogleAuth.available && meetingSync != null)
-              TextButton.icon(
-                onPressed: () => showMeetingSync(context, meetingSync!),
-                icon: const Icon(Icons.sync, size: 18),
-                label: const Text('Sync'),
+              ListenableBuilder(
+                listenable: meetingSync!,
+                builder: (context, _) {
+                  final sync = meetingSync!;
+                  return TextButton.icon(
+                    onPressed: () => showMeetingSync(context, sync),
+                    icon: Icon(sync.needsAttention ? Icons.cloud_off_outlined
+                        : sync.current ? Icons.cloud_done_outlined : Icons.sync, size: 18),
+                    label: Text(sync.status),
+                  );
+                },
               ),
-            TextButton.icon(
+            if (meetings.isNotEmpty) TextButton.icon(
               onPressed: () async {
                 await showDialog(context: context, builder: (_) => const VoicesDialog());
                 if (mounted) refresh();
@@ -705,7 +778,11 @@ class _HomePageState extends State<HomePage> {
         ),
       Expanded(
         child: items.isEmpty
-            ? Center(child: Text(meetings.isEmpty ? 'No meetings yet. Press Record.' : 'Nothing matches "$query".'))
+            ? Center(child: SingleChildScrollView(child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text(meetings.isEmpty ? 'Your recordings will appear here.' : 'Nothing matches "$query".',
+                    textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodyMedium),
+              )))
             : ListView(children: rows),
       ),
     ]);
@@ -727,6 +804,12 @@ class _HomePageState extends State<HomePage> {
       missingModels: paths == null ? const [] : missingModels(paths!.models),
       modelsFolder: paths?.models ?? '',
       sourcePassage: source == null ? null : (seconds: source.seconds, serial: source.serial),
+      onClose: !_wide ? null : () async {
+        await player.unload();
+        if (!mounted || selected != m.id) return;
+        setState(() => selected = null);
+        _retryAfterClosingMeeting();
+      },
       onOpenSeries: () => showMeetingHistory(
         context,
         current: m,
@@ -776,7 +859,12 @@ class _HomePageState extends State<HomePage> {
                 const VerticalDivider(width: 1),
                 Expanded(
                   child: m == null
-                      ? Center(child: Text('Choose a meeting, or press Record (Ctrl+R).', style: Theme.of(context).textTheme.titleMedium))
+                      ? LibraryWelcome(
+                          empty: meetings.isEmpty,
+                          onImport: paths != null && allJob == null && recorder?.busy == false ? importFiles : null,
+                          onSync: !GoogleAuth.available || meetingSync == null ? null
+                              : () => showMeetingSync(context, meetingSync!),
+                        )
                       : detail(m),
                 ),
               ]);
@@ -819,7 +907,7 @@ class MeetingRow extends StatelessWidget {
             : m.ready
                 ? ('Ready', scheme.primary)
                 : ('Unfinished', scheme.error);
-    final conflictCopy = RegExp(r'-conflict-[0-9a-f]{10}(?:-[0-9]+)?$').hasMatch(m.id);
+    final conflictCopy = _conflictCopy.hasMatch(m.id);
     final meta = [if (conflictCopy) 'Conflicting copy', whenText(m.started), clock(liveSeconds ?? m.seconds), m.peopleText];
     return ListTile(
       selected: selected,

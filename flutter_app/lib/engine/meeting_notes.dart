@@ -234,8 +234,13 @@ void saveMeetingNotes(
       throw RecapChanged();
     }
     metadata[_notesKey] = notes.toJson();
-    if (notes.suggestedTitle != null && !notes.isStale(meeting)) {
-      metadata['recapTitle'] = notes.suggestedTitle;
+    if (!notes.isStale(meeting)) {
+      final title = notes.suggestedTitle?.trim();
+      if (title == null || title.isEmpty) {
+        metadata.remove('recapTitle');
+      } else {
+        metadata['recapTitle'] = title;
+      }
     }
     save();
   });
@@ -420,7 +425,7 @@ MeetingNoteKind _kind(String text, MeetingNotesTemplate template) {
 }
 
 final _explicitTopic = RegExp(
-  r"^(?:(?:our|the|today's) (?:main )?topic (?:is|was)|we're here to discuss|we are here to discuss)\s+([^.!?]{5,74})[.!?]*$",
+  r"^(?:(?:our|the|today's) (?:main )?topic (?:is|was)|we(?:'re| are) here to (?:discuss|review)|today we(?:'ll| will) (?:discuss|review|cover)|today's (?:meeting|discussion) is about|the focus (?:today|of this meeting) is)\s+([^.!?]{5,74})[.!?]*$",
   caseSensitive: false,
 );
 
@@ -464,50 +469,61 @@ String? _title(
 
   // Count a phrase once per passage and prefer evidence spread across the recording.
   final phrases = <String, ({String label, int mentions, Set<int> sections})>{};
+  const filler = {
+    'makes sense',
+    'make sense',
+    'moving forward',
+    'super easy',
+    'per second',
+    'long term',
+    'right here',
+    'sounds good',
+    'doesn’t matter',
+    'little bit',
+    'real quick',
+    'last week',
+    'next week',
+  };
   final sentences = <String>{};
   for (final source in sources) {
     if (!sentences.add(source.text.toLowerCase())) continue;
     final words = _terms.allMatches(source.text).toList();
     final counted = <String>{};
-    for (var i = 1; i < words.length; i++) {
-      final first = words[i - 1][0]!, second = words[i][0]!;
-      final a = first.toLowerCase(), b = second.toLowerCase();
-      if ((frequency[a] ?? 0) < 2 || (frequency[b] ?? 0) < 2 || a == b) {
-        continue;
+    // Keep a repeated three-word subject intact when it has as much
+    // support as its parts (e.g. "winter travel budget", not "travel budget").
+    for (var i = 0; i < words.length; i++) {
+      final terms = <String>[];
+      for (var j = i; j < words.length && j < i + 3; j++) {
+        final word = words[j][0]!;
+        final keyWord = word.toLowerCase();
+        if ((frequency[keyWord] ?? 0) < 2 || terms.contains(keyWord)) break;
+        if (j > i &&
+            source.text
+                .substring(words[j - 1].end, words[j].start)
+                .trim()
+                .isNotEmpty) {
+          break;
+        }
+        if (terms.isNotEmpty && filler.contains('${terms.last} $keyWord')) {
+          break;
+        }
+        terms.add(keyWord);
+        if (terms.length < 2) continue;
+        final key = terms.join(' ');
+        if (!counted.add(key)) continue;
+        final old = phrases[key];
+        final sections = old?.sections ?? <int>{};
+        sections.add(section(source));
+        phrases[key] = (
+          label:
+              old?.label ??
+              source.text
+                  .substring(words[i].start, words[j].end)
+                  .replaceAll(_whiteSpace, ' '),
+          mentions: (old?.mentions ?? 0) + 1,
+          sections: sections,
+        );
       }
-      if (source.text
-          .substring(words[i - 1].end, words[i].start)
-          .trim()
-          .isNotEmpty) {
-        continue;
-      }
-      final key = '$a $b';
-      if (const {
-            'makes sense',
-            'make sense',
-            'moving forward',
-            'super easy',
-            'per second',
-            'long term',
-            'right here',
-            'sounds good',
-            'doesn’t matter',
-            'little bit',
-            'real quick',
-            'last week',
-            'next week',
-          }.contains(key) ||
-          !counted.add(key)) {
-        continue;
-      }
-      final old = phrases[key];
-      final sections = old?.sections ?? <int>{};
-      sections.add(section(source));
-      phrases[key] = (
-        label: old?.label ?? '$first $second',
-        mentions: (old?.mentions ?? 0) + 1,
-        sections: sections,
-      );
     }
   }
   recurring.addAll(
@@ -524,7 +540,12 @@ String? _title(
         );
         if (coverage != 0) return coverage;
         final count = b.value.mentions.compareTo(a.value.mentions);
-        return count != 0 ? count : a.key.compareTo(b.key);
+        if (count != 0) return count;
+        final length = b.key
+            .split(' ')
+            .length
+            .compareTo(a.key.split(' ').length);
+        return length != 0 ? length : a.key.compareTo(b.key);
       });
   if (ranked.isEmpty) return null;
   final first = ranked.first;

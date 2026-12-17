@@ -42,6 +42,7 @@ class MeetingView extends StatefulWidget {
     required this.missingModels,
     required this.modelsFolder,
     this.onOpenSeries,
+    this.onClose,
     this.sourcePassage,
     this.libraryBusy = false,
     this.job,
@@ -53,7 +54,7 @@ class MeetingView extends StatefulWidget {
   final String? error;
   final List<String> missingModels;
   final String modelsFolder;
-  final VoidCallback? onOpenSeries;
+  final VoidCallback? onOpenSeries, onClose;
   final bool libraryBusy;
   final VoidCallback onTranscribe, onChanged, onDeleted, onLearn, onRespeak, onAddSecond;
   final ({double seconds, int serial})? sourcePassage;
@@ -402,6 +403,12 @@ class _MeetingViewState extends State<MeetingView> {
               onPressed: canEditMeeting ? () => setState(() => editingTitle = true) : null,
             ),
           meetingMenu(context),
+          if (widget.onClose != null && !editingTitle)
+            IconButton(
+              tooltip: 'Close meeting',
+              icon: const Icon(Icons.close),
+              onPressed: widget.onClose,
+            ),
         ]),
         Text(
           ['${longDate(m.started)}, ${hour12(m.started)}', clock(m.seconds), m.peopleText]

@@ -249,9 +249,15 @@ downloads them from the sherpa-onnx releases, and each keeps its own license: se
 ### Sync meetings across devices
 
 Open **More → Sync meetings**, sign in to Google Drive and choose **Turn on meeting sync**.
-Do this on every device using the same account. The app syncs while it is open; choose
-**Sync now** when you want to check immediately. The first pass can take time for large
-recordings. Close any open meeting to allow a downloaded edit to replace its local copy.
+Use the same account on every device. The app checks on startup, when you return, a few
+seconds after edits and every ten minutes while open. **Sync now** checks immediately.
+Keep the app open for large transfers. On iPad, leaving the app can suspend a transfer.
+Closing a meeting lets pending changes arrive without replacing a transcript mid-edit.
+
+The library shows sync status. Select it for the last check and the most recent upload
+and download on this device. Each count is for one transfer pass. An edited title or
+summary counts as a meeting update even when the audio already exists in Drive.
+A check with no changes keeps the previous transfer history. Turning off sync clears it.
 
 Meeting sync has its own opt-in. It includes existing recordings, meeting details, speaker
 labels and transcripts. A meeting removed locally is kept in Drive, and conflicting edits are
