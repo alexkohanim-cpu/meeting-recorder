@@ -526,4 +526,56 @@ void main() {
       isEmpty,
     );
   });
+
+  test('recognizes a spoken agenda and keeps a recurring phrase intact', () {
+    expect(
+      recap([
+        "Today we'll review the winter travel budget.",
+        'Please send the revised figures.',
+      ]).suggestedTitle,
+      'The winter travel budget',
+    );
+    expect(
+      recap([
+        'Our winter travel budget is ready.',
+        'Please confirm the winter travel budget.',
+        'We approved the winter travel budget.',
+      ]).suggestedTitle,
+      'Winter travel budget',
+    );
+  });
+
+  test('uses the synced suggestion only for unnamed recordings', () {
+    final original = fixture();
+    saveMeetingNotes(original, generateMeetingNotes(original));
+    final recording = Directory(p.join(folder.path, '2026-01-01_150000'))
+      ..createSync();
+    for (final name in ['meeting.json', 'transcript.json']) {
+      File(p.join(folder.path, name)).copySync(p.join(recording.path, name));
+    }
+    expect(readMeeting(recording)!.title, 'Manually named meeting');
+    writeMeetingMetadataValue(recording.path, 'title', null);
+    final before = File(p.join(recording.path, 'transcript.json'))
+        .readAsStringSync();
+    final automatic = readMeeting(recording)!;
+    expect(automatic.title, 'The sample inventory review');
+    expect(
+      File(p.join(recording.path, 'transcript.json')).readAsStringSync(),
+      before,
+    );
+    final imported = recording.renameSync('${recording.path}_Travel-brief');
+    expect(readMeeting(imported)!.title, 'Travel brief');
+    imported.renameSync(recording.path);
+    setTitle(automatic, 'Budget approval');
+    expect(readMeeting(recording)!.title, 'Budget approval');
+    expect(readMeeting(recording)!.turns, automatic.turns);
+  });
+
+  test('a failed rename preserves unreadable transcript data', () {
+    final meeting = fixture();
+    final file = File(p.join(folder.path, 'transcript.json'))
+      ..writeAsStringSync('{"turns":[');
+    expect(() => setTitle(meeting, 'Test'), throwsFormatException);
+    expect(file.readAsStringSync(), '{"turns":[');
+  });
 }

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
@@ -119,7 +120,14 @@ class _Asset {
   final int bytes;
   String get key => 'blob-$hash';
 
-  static Future<_Asset> read(File file) async =>
+  static Future<_Asset> read(File file) async {
+    // Streaming caps memory, but hashing each audio chunk on the UI isolate
+    // can still steal frames from recording and playback during automatic sync.
+    if (await file.length() >= 1024 * 1024) return Isolate.run(() => _hash(file));
+    return _hash(file);
+  }
+
+  static Future<_Asset> _hash(File file) async =>
       _Asset((await sha256.bind(file.openRead()).first).toString(), await file.length());
 
   Map<String, Object> json() => {'sha256': hash, 'bytes': bytes};
@@ -331,6 +339,8 @@ typedef MeetingBlocked = bool Function(String folder);
 Future<MeetingSyncResult> syncMeetings(String notes, MeetingCloud cloud, {
   MeetingBlocked? blocked,
   MeetingBlocked? protectReplacement,
+  // A later network failure must not erase completed transfers from the UI.
+  void Function(MeetingSyncResult result)? onProgress,
 }) async {
   final root = Directory(notes)..createSync(recursive: true);
   final work = Directory(p.join(notes, _workspace))..createSync();
@@ -339,14 +349,14 @@ Future<MeetingSyncResult> syncMeetings(String notes, MeetingCloud cloud, {
   try {
     await lock.lock(FileLock.exclusive);
     _recoverSwap(work, notes);
-    return await _sync(root, work, cloud, blocked ?? (_) => false, protectReplacement ?? (_) => false);
+    return await _sync(root, work, cloud, blocked ?? (_) => false, protectReplacement ?? (_) => false, onProgress);
   } finally {
     await lock.close();
   }
 }
 
 Future<MeetingSyncResult> _sync(Directory root, Directory work, MeetingCloud cloud,
-    MeetingBlocked blocked, MeetingBlocked protectReplacement) async {
+    MeetingBlocked blocked, MeetingBlocked protectReplacement, void Function(MeetingSyncResult)? onProgress) async {
   final result = MeetingSyncResult();
   final keys = await cloud.list();
   final seen = Directory(p.join(work.path, 'seen'))..createSync();
@@ -422,7 +432,9 @@ Future<MeetingSyncResult> _sync(Directory root, Directory work, MeetingCloud clo
         result.deferred++;
         continue;
       }
+      final sent = result.attachmentsUploaded;
       await _uploadAttachments(dir, scratch, cloud, keys, result);
+      if (sent != result.attachmentsUploaded) onProgress?.call(result);
       if (blocked(dir.path) || !_sameStats(stats, dir)) {
         result.deferred++;
         continue;
@@ -473,6 +485,7 @@ Future<MeetingSyncResult> _sync(Directory root, Directory work, MeetingCloud clo
       local.save();
       receipt(revision.hash).writeAsStringSync('');
       result.uploaded++;
+      onProgress?.call(result);
     }
 
     final heads = _heads(revisions).values.toList()..sort((a, b) => a.hash.compareTo(b.hash));
@@ -549,6 +562,7 @@ Future<MeetingSyncResult> _sync(Directory root, Directory work, MeetingCloud clo
       }
       receipt(revision.hash).writeAsStringSync('');
       result.downloaded++;
+      onProgress?.call(result);
     }
     // Also hydrate meetings already received by an older client, whose
     // revision receipts mean the normal download loop will skip them.
@@ -557,7 +571,9 @@ Future<MeetingSyncResult> _sync(Directory root, Directory work, MeetingCloud clo
           !_meetingFiles.any((name) => File(p.join(dir.path, name)).existsSync())) {
         continue;
       }
+      final received = result.attachmentsDownloaded;
       await _downloadAttachments(dir, scratch, cloud, keys, result);
+      if (received != result.attachmentsDownloaded) onProgress?.call(result);
     }
     return result;
   } finally {
