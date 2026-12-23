@@ -175,7 +175,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       final s = await Settings.load();
       recovered = recoverUnfinished(p.notes);
       // One written to seconds ago was left alone (another window may be recording): look once more.
-      Timer(const Duration(seconds: 15), () {
+      _recoverLater = Timer(const Duration(seconds: 15), () {
         if (!mounted) return;
         final late = recoverUnfinished(p.notes, except: recorder?.folder);
         if (late.isEmpty) return;
@@ -219,6 +219,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _previewRest?.cancel();
+    _recoverLater?.cancel();
     preview?.stop();
     _changed.dispose();
     timer?.cancel();
@@ -557,87 +558,104 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Future<void> toggleRecord() async {
     if (_toggling) return;
     _toggling = true;
+    Future<void> Function()? then;
     try {
-      await (recorder?.busy ?? false ? _stopRecording() : _startRecording());
+      then = await (recorder?.busy ?? false ? _stopRecording() : _startRecording());
     } finally {
-      _toggling = false;
+      _toggling = false; // the button works again; what follows may take a while
     }
+    await then?.call();
   }
 
-  Future<void> _stopRecording() async {
+  /// Returns what is left to do once the recording is safe and the next one may start.
+  Future<Future<void> Function()?> _stopRecording() async {
     final r = recorder!;
     final live = _detachPreview();
     final folder = await r.stop();
-    await refresh();
-    if (!mounted) return;
-    final m = meetings.where((x) => x.folder == folder).firstOrNull;
-    if (m != null) setState(() => selected = m.id);
-    await live; // the live text's speech models leave memory before the transcript loads them again
-    if (m != null && mounted) unawaited(transcribeMeeting(m));
+    return () async {
+      await refresh();
+      if (!mounted) return;
+      final m = meetings.where((x) => x.folder == folder).firstOrNull;
+      if (m != null && !r.busy) setState(() => selected = m.id);
+      await live; // the live text's speech models leave memory before the transcript loads them again
+      if (m != null && mounted) unawaited(transcribeMeeting(m));
+    };
   }
 
-  Future<void> _startRecording() async {
+  Future<Future<void> Function()?> _startRecording() async {
     final r = recorder, p = paths;
-    if (r == null || p == null) return;
+    if (r == null || p == null) return null;
     await player.unload();
     final error = await r.start(p.notes, online: !onMobile && (settings?.get<bool>('online') ?? false));
     if (error != null) {
       toast(error);
-      return;
+      return null;
     }
-    await refresh();
-    if (!mounted) return;
-    setState(() {
-      selected = meetings.where((x) => x.folder == r.folder).firstOrNull?.id ?? selected;
-      liveText.clear();
-      _previewOff = false;
-      if (!_wide) {
-        // a phone: show the recording (timer, meter, live text) instead of leaving the list up
-        final m = meetings.where((x) => x.folder == r.folder).firstOrNull;
-        if (m != null) WidgetsBinding.instance.addPostFrameCallback((_) => openPage(m));
-      }
-    });
-    unawaited(_startPreview());
+    final folder = r.folder;
+    liveText.clear();
+    _previewOff = false;
+    return () async {
+      await refresh();
+      if (!mounted || r.folder != folder) return; // stopped again already
+      setState(() {
+        selected = meetings.where((x) => x.folder == folder).firstOrNull?.id ?? selected;
+        if (!_wide) {
+          // a phone: show the recording (timer, meter, live text) instead of leaving the list up
+          final m = meetings.where((x) => x.folder == folder).firstOrNull;
+          if (m != null) WidgetsBinding.instance.addPostFrameCallback((_) => openPage(m));
+        }
+      });
+      await _startPreview();
+    };
   }
 
-  Timer? _previewRest;
+  Timer? _previewRest, _recoverLater;
   bool _previewOff = false; // memory ran low: no live text for the rest of this recording
   bool _previewStarting = false;
+  bool _previewWanted = false; // cleared by Stop or a rest, also while the models are still loading
+  Future<void> _previewFreed = Future.value(); // the last preview's models are out of memory
 
   Future<void> _startPreview() async {
     final r = recorder, p = paths;
-    if (r == null || p == null || preview != null || _previewStarting) return;
+    if (r == null || p == null || !r.busy) return;
+    _previewWanted = true;
+    if (preview != null || _previewStarting) return; // one that is starting looks at _previewWanted
     _previewStarting = true;
-    final folder = r.folder;
-    setState(() => previewNote = 'Starting the live preview…');
-    LivePreview? live;
     try {
-      live = await LivePreview.start(p.models, (line) {
-        if (mounted) setState(() => liveText.add(line));
-      });
+      while (mounted && _previewWanted && r.busy) {
+        final folder = r.folder;
+        setState(() => previewNote = 'Starting the live preview…');
+        await _previewFreed; // never two sets of models at once
+        final live = await LivePreview.start(p.models, (line) {
+          if (mounted && r.folder == folder) setState(() => liveText.add(line));
+        });
+        if (!mounted || !_previewWanted || !r.busy || r.folder != folder) {
+          await (_previewFreed = live?.stop() ?? Future.value());
+          continue; // perhaps the next recording wants one
+        }
+        if (live != null) {
+          preview = live;
+          r.onAudio = live.add;
+        }
+        setState(() => previewNote = live == null
+            ? 'No live preview: the speech models are not on this device yet.'
+            : 'Rough live preview. A name appears when a voice clearly matches someone you have named; the transcript sorts out everyone else.');
+        return;
+      }
     } finally {
       _previewStarting = false;
     }
-    if (!mounted || !r.busy || r.folder != folder || _previewOff) {
-      await live?.stop();
-      return;
-    }
-    if (live != null) {
-      preview = live;
-      r.onAudio = live.add;
-    }
-    setState(() => previewNote = live == null
-        ? 'No live preview: the speech models are not on this device yet.'
-        : 'Rough live preview. A name appears when a voice clearly matches someone you have named; the transcript sorts out everyone else.');
   }
 
   /// Stop feeding the preview; the future completes when its models are out of memory.
   Future<void> _detachPreview() {
     _previewRest?.cancel();
+    _previewWanted = false;
     final live = preview;
     preview = null;
     recorder?.onAudio = null;
-    return live?.stop() ?? Future.value();
+    if (live != null) _previewFreed = live.stop();
+    return _previewFreed;
   }
 
   Future<void> _stopPreview(String why) async {

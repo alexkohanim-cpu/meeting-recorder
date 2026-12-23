@@ -24,7 +24,8 @@ class _Mic implements AudioRecorder {
   StreamController<Uint8List>? sound;
   RecordConfig? config;
   int opened = 0, resumed = 0;
-  bool callGoingOn = false;
+  bool callGoingOn = false, on = false, broken = false;
+  Completer<void>? slow; // opening the microphone waits for this
 
   void hear([int samples = 1600]) => sound!.add(Uint8List(samples * 2)..fillRange(0, samples * 2, 40));
 
@@ -34,8 +35,11 @@ class _Mic implements AudioRecorder {
   Future<List<InputDevice>> listInputDevices() async => const [InputDevice(id: 'built-in', label: 'Built-in')];
   @override
   Future<Stream<Uint8List>> startStream(RecordConfig c) async {
+    await slow?.future;
+    if (broken) throw StateError('no microphone');
     config = c;
     opened++;
+    on = true;
     sound = StreamController<Uint8List>(sync: true);
     return sound!.stream;
   }
@@ -52,7 +56,12 @@ class _Mic implements AudioRecorder {
   }
 
   @override
-  Future<String?> stop() async => null;
+  Future<String?> stop() async {
+    on = false;
+    states.add(RecordState.stop);
+    return null;
+  }
+
   @override
   Future<void> dispose() async {}
   @override
@@ -71,7 +80,7 @@ void main() {
 
   group('recorder', () {
     test('a call interrupts, the screen says so, and recording goes on after it', () async {
-      final mic = _Mic(), r = Recorder(recorder: mic);
+      final mic = _Mic(), r = Recorder(recorder: mic, closeToPause: false);
       expect(await r.start(notes.path), isNull);
       expect(mic.config!.audioInterruption, AudioInterruptionMode.pauseResume);
       expect(mic.config!.audioRouteChange, AudioRouteChangeMode.follow);
@@ -92,7 +101,7 @@ void main() {
     });
 
     test('Pause and Resume are not mistaken for an interruption', () async {
-      final mic = _Mic(), r = Recorder(recorder: mic);
+      final mic = _Mic(), r = Recorder(recorder: mic, closeToPause: false);
       await r.start(notes.path);
       await r.pause();
       expect(r.state, RecState.paused);
@@ -109,7 +118,7 @@ void main() {
     });
 
     test('Pause during a call stays paused after it: nothing is recorded until Resume', () async {
-      final mic = _Mic(), r = Recorder(recorder: mic);
+      final mic = _Mic(), r = Recorder(recorder: mic, closeToPause: false);
       addTearDown(r.dispose);
       expect(await r.start(notes.path), isNull);
       mic.hear();
@@ -127,8 +136,79 @@ void main() {
       await r.stop();
     });
 
+    test('where Pause closes the microphone, nothing said during it reaches the recording', () async {
+      final mic = _Mic(), r = Recorder(recorder: mic, closeToPause: true);
+      addTearDown(r.dispose);
+      await r.start(notes.path);
+      mic.hear();
+      await r.pause();
+      expect(mic.on, isFalse);
+      mic.hear(); // still arriving from the old stream
+      await r.resume();
+      expect(r.state, RecState.recording);
+      expect((mic.on, mic.opened), (true, 2));
+      mic.hear();
+      expect(readWav(p.join((await r.stop())!, 'audio.wav')).samples.length, 3200);
+    });
+
+    test('a stream that ended during a pause is opened again by Resume', () async {
+      final mic = _Mic(), r = Recorder(recorder: mic, closeToPause: false);
+      addTearDown(r.dispose);
+      await r.start(notes.path);
+      await r.pause();
+      mic.states.add(RecordState.stop);
+      await r.resume();
+      expect((r.state, mic.opened, mic.resumed), (RecState.recording, 2, 0));
+      await r.stop();
+    });
+
+    for (final pause in [false, true]) {
+      test('${pause ? 'Pause' : 'Stop'} while the microphone is being changed leaves it closed', () async {
+        final mic = _Mic(), r = Recorder(recorder: mic, closeToPause: false);
+        addTearDown(r.dispose);
+        await r.start(notes.path);
+        mic.slow = Completer();
+        await mic.sound!.close(); // the 2 s check opens it again, slowly
+        await Future.delayed(const Duration(milliseconds: 2300));
+        final done = pause ? r.pause() : r.stop();
+        mic.slow!.complete();
+        await done;
+        expect(mic.on, isFalse);
+        expect(r.state, pause ? RecState.paused : RecState.idle);
+        if (!pause) return;
+        expect(r.note, startsWith('Paused'));
+        await r.resume();
+        expect((r.state, mic.on), (RecState.recording, true));
+        await r.stop();
+      });
+    }
+
+    test('Stop while Resume is opening the microphone leaves it closed', () async {
+      final mic = _Mic(), r = Recorder(recorder: mic, closeToPause: true);
+      addTearDown(r.dispose);
+      await r.start(notes.path);
+      await r.pause();
+      mic.slow = Completer();
+      final resuming = r.resume(), stopping = r.stop();
+      mic.slow!.complete();
+      await Future.wait([resuming, stopping]);
+      expect((r.state, mic.on), (RecState.idle, false));
+      mic.slow = null;
+      expect(await r.start(notes.path), isNull); // and the next one starts
+      expect(r.state, RecState.recording);
+      await r.stop();
+    });
+
+    test('a recording that never started leaves nothing behind', () async {
+      final mic = _Mic()..broken = true, r = Recorder(recorder: mic);
+      addTearDown(r.dispose);
+      expect(await r.start(notes.path), contains('Could not start'));
+      expect(notes.listSync(), isEmpty);
+      expect(r.busy, isFalse);
+    });
+
     test('a microphone stream that dies is opened again', () async {
-      final mic = _Mic(), r = Recorder(recorder: mic);
+      final mic = _Mic(), r = Recorder(recorder: mic, closeToPause: false);
       await r.start(notes.path);
       mic.hear();
       await mic.sound!.close(); // the platform ended it without a word
