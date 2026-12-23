@@ -6,7 +6,7 @@ import 'dart:isolate';
 import 'package:path/path.dart' as p;
 import 'library.dart';
 
-typedef LibraryChanges = ({Map<String, String> signatures, List<Meeting> changed});
+typedef LibraryChanges = ({Map<String, String> signatures, List<Meeting> changed, Map<String, String> previews});
 
 /// What readMeeting depends on, as text: equal signatures mean an identical Meeting.
 String meetingSignature(Directory d) {
@@ -32,12 +32,13 @@ String meetingSignature(Directory d) {
   return out.toString();
 }
 
-/// Read the meetings whose signature differs from [known] (folder name -> signature).
-LibraryChanges scanChanges(String notes, Map<String, String> known) {
+/// Read the meetings whose signature differs from [known] (folder name -> signature),
+/// and with [previewOf] (a top-level function) the line shown under each of them.
+LibraryChanges scanChanges(String notes, Map<String, String> known, [String? Function(Meeting)? previewOf]) {
   final signatures = <String, String>{};
-  final changed = <Meeting>[];
+  final changed = <Meeting>[], previews = <String, String>{};
   final dir = Directory(notes);
-  if (!dir.existsSync()) return (signatures: signatures, changed: changed);
+  if (!dir.existsSync()) return (signatures: signatures, changed: changed, previews: previews);
   for (final e in dir.listSync()) {
     final id = p.basename(e.path);
     if (e is! Directory || id.startsWith('.')) continue;
@@ -50,13 +51,17 @@ LibraryChanges scanChanges(String notes, Map<String, String> known) {
     if (m == null) continue;
     signatures[id] = signature;
     changed.add(m);
+    final preview = previewOf?.call(m);
+    if (preview != null) previews[m.id] = preview;
   }
-  return (signatures: signatures, changed: changed);
+  return (signatures: signatures, changed: changed, previews: previews);
 }
 
 class LibraryIndex {
-  LibraryIndex(this.notes);
+  LibraryIndex(this.notes, {this.previewOf});
   final String notes;
+  final String? Function(Meeting)? previewOf;
+  Map<String, String> previews = const {}; // meeting id -> the line under it
 
   /// Newest first. A meeting that did not change stays the same object, so an open one is not rebuilt.
   List<Meeting> meetings = const [];
@@ -79,11 +84,16 @@ class LibraryIndex {
   Future<bool> _start() => _running = _pass().whenComplete(() => _running = null);
 
   Future<bool> _pass() async {
-    final result = await _scan(notes, _signatures);
+    final result = await _scan(notes, _signatures, previewOf);
     final gone = _signatures.keys.any((id) => !result.signatures.containsKey(id));
     _signatures = result.signatures;
     if (result.changed.isEmpty && !gone) return false;
     final fresh = {for (final m in result.changed) m.id: m};
+    previews = {
+      for (final e in previews.entries)
+        if (_signatures.containsKey(e.key) && !fresh.containsKey(e.key)) e.key: e.value,
+      ...result.previews,
+    };
     meetings = [
       for (final m in meetings)
         if (_signatures.containsKey(m.id) && !fresh.containsKey(m.id)) m,
@@ -93,6 +103,6 @@ class LibraryIndex {
   }
 
   // Static: the closure must not carry this object (and every meeting) into the isolate.
-  static Future<LibraryChanges> _scan(String notes, Map<String, String> known) =>
-      Isolate.run(() => scanChanges(notes, known));
+  static Future<LibraryChanges> _scan(String notes, Map<String, String> known, String? Function(Meeting)? previewOf) =>
+      Isolate.run(() => scanChanges(notes, known, previewOf));
 }

@@ -11,7 +11,7 @@ void main() {
   late Directory folder;
 
   setUp(() {
-    folder = Directory.systemTemp.createTempSync('recorder-notes-');
+    folder = Directory.systemTemp.createTempSync('notes-');
     File(p.join(folder.path, 'meeting.json')).writeAsStringSync(
       jsonEncode({
         'started': '2026-01-01T15:00:00Z',
@@ -347,5 +347,235 @@ void main() {
       for (var i = 0; i < 25; i++) 'Library schedule $i.',
     ]);
     expect(notes.suggestedTitle, 'Garden budget · Library schedule');
+  });
+  test(
+    'a clear answer later in the meeting closes only the matching question',
+    () {
+      final notes = recap([
+        'When is the garden audit due?',
+        'Who can approve the garden audit?',
+        'We paused for a short break.',
+        'The garden audit is due Tuesday.',
+      ]);
+      expect(
+        notes.excerpts
+            .where((e) => e.kind == MeetingNoteKind.question)
+            .single
+            .text,
+        startsWith('Who'),
+      );
+      final answer = notes.excerpts.singleWhere(
+        (e) => e.text.endsWith('Tuesday.'),
+      );
+      expect(answer.relatedStarts, [0.0]);
+    },
+  );
+
+  test(
+    'adoption, advice, deferral and speculation stay distinct across sync',
+    () {
+      final notes = recap([
+        'We should move the library workshop to Friday.',
+        'Agreed.',
+        'I recommend checking the transport budget.',
+        'Should we buy another truck?',
+        "Let's defer that decision until June.",
+        'If we approved the order we would need space.',
+        'We decided against a second truck.',
+      ]);
+      final saved = MeetingNotes.fromJson(
+        jsonDecode(jsonEncode(notes.toJson())),
+      );
+      final decisions = saved.excerpts.where(
+        (e) => e.kind == MeetingNoteKind.decision,
+      );
+      expect(decisions.length, 2);
+      expect(
+        decisions.first.text,
+        'Agreed to move the library workshop to Friday.',
+      );
+      expect(decisions.first.relatedStarts, [0.0]);
+      expect(
+        saved.excerpts
+            .where((e) => e.kind == MeetingNoteKind.recommendation)
+            .single
+            .start,
+        20,
+      );
+      final deferred = saved.excerpts.singleWhere(
+        (e) => e.kind == MeetingNoteKind.deferred,
+      );
+      expect(deferred.text, contains('truck'));
+      expect(deferred.text, contains('June'));
+      expect(deferred.relatedStarts, [30.0]);
+      expect(
+        saved.excerpts.where((e) => e.kind == MeetingNoteKind.question),
+        isEmpty,
+      );
+    },
+  );
+
+  test('folds repeated promises with evidence and preserves qualifiers and distinct owners', () {
+    final m = fixture();
+    m.turns
+      ..clear()
+      ..addAll([
+        {'start': 0.0, 'spk': 0, 'text': 'I will share the draft report.'},
+        {
+          'start': 12.0,
+          'spk': 0,
+          'text': "But I'll send the draft report probably on Wednesday.",
+        },
+        {
+          'start': 18.0,
+          'spk': 1,
+          'text': "But I'll send the draft report probably on Wednesday.",
+        },
+        {
+          'start': 24.0,
+          'spk': 0,
+          'text': 'I will send the draft report Friday.',
+        },
+      ]);
+    final notes = generateMeetingNotes(m);
+    final actions = notes.excerpts.where(
+      (e) => e.kind == MeetingNoteKind.action,
+    );
+    expect(actions.length, 3);
+    expect(actions.first.text, contains('probably on Wednesday'));
+    expect(actions.first.relatedStarts, [0.0]);
+    expect(exportMeetingNotes(m, notes), contains('[0:12, 0:00]'));
+  });
+
+  test('generated titles only replace the date and never a rename', () {
+    fixture();
+    writeMeetingMetadataValue(folder.path, 'title', null);
+    final m = readMeeting(folder)!;
+    final notes = generateMeetingNotes(m);
+    saveMeetingNotes(m, notes);
+    expect(readMeeting(folder)!.title, notes.suggestedTitle);
+    setTitle(m, 'Workshop minutes');
+    saveMeetingNotes(m, notes);
+    expect(readMeeting(folder)!.title, 'Workshop minutes');
+  });
+
+  test('repeated filler cannot become the title', () {
+    final notes = recap([
+      'Makes sense to me.',
+      'Makes sense again.',
+      'The kitchen renovation starts soon.',
+      'Kitchen renovation is on time.',
+    ]);
+    expect(notes.suggestedTitle, 'Kitchen renovation');
+  });
+
+  test('lead includes a choice, its rationale and a next step without repeating the choice', () {
+    final notes = recap([
+      "We're going with the central library.",
+      'The team needs extra space because the reading room is full.',
+      'I will contact the central library tomorrow.',
+      'How is everybody doing today?',
+      'We have not decided which date to choose.',
+      'Maybe we should move it again.',
+    ]);
+    expect(notes.highlights.map((e) => e.kind), [
+      MeetingNoteKind.decision,
+      MeetingNoteKind.overview,
+      MeetingNoteKind.action,
+    ]);
+    expect(
+      notes.excerpts.where((e) => e.kind == MeetingNoteKind.decision),
+      hasLength(1),
+    );
+    expect(
+      notes.excerpts.where((e) => e.kind == MeetingNoteKind.question),
+      isEmpty,
+    );
+    final exported = exportMeetingNotes(fixture(), notes);
+    expect(exported, contains('At a glance'));
+    expect('going with the central library'.allMatches(exported), hasLength(1));
+  });
+
+  test(
+    'similar promises to different recipients keep their own timestamps',
+    () {
+      final notes = recap([
+        'I will send the draft report to Jordan.',
+        'I will send the draft report to Sam.',
+      ]);
+      expect(
+        notes.excerpts.where((e) => e.kind == MeetingNoteKind.action),
+        hasLength(2),
+      );
+    },
+  );
+
+  test('a deferred restatement keeps the specific request and both links', () {
+    final notes = recap([
+      'Can we add the overdue orders to the dashboard?',
+      'Does it appear on the dashboard?',
+      'Please note this request and not make a decision right now.',
+    ]);
+    final item = notes.excerpts.singleWhere(
+      (e) => e.kind == MeetingNoteKind.deferred,
+    );
+    expect(item.text, contains('overdue orders'));
+    expect(item.relatedStarts, [0.0, 10.0]);
+    expect(
+      notes.excerpts.where((e) => e.kind == MeetingNoteKind.question),
+      isEmpty,
+    );
+  });
+
+  test('recognizes a spoken agenda and keeps a recurring phrase intact', () {
+    expect(
+      recap([
+        "Today we'll review the winter travel budget.",
+        'Please send the revised figures.',
+      ]).suggestedTitle,
+      'The winter travel budget',
+    );
+    expect(
+      recap([
+        'Our winter travel budget is ready.',
+        'Please confirm the winter travel budget.',
+        'We approved the winter travel budget.',
+      ]).suggestedTitle,
+      'Winter travel budget',
+    );
+  });
+
+  test('uses the synced suggestion only for unnamed recordings', () {
+    final original = fixture();
+    saveMeetingNotes(original, generateMeetingNotes(original));
+    final recording = Directory(p.join(folder.path, '2026-01-01_150000'))
+      ..createSync();
+    for (final name in ['meeting.json', 'transcript.json']) {
+      File(p.join(folder.path, name)).copySync(p.join(recording.path, name));
+    }
+    expect(readMeeting(recording)!.title, 'Manually named meeting');
+    writeMeetingMetadataValue(recording.path, 'title', null);
+    final before = File(p.join(recording.path, 'transcript.json'))
+        .readAsStringSync();
+    final automatic = readMeeting(recording)!;
+    expect(automatic.title, 'The sample inventory review');
+    expect(
+      File(p.join(recording.path, 'transcript.json')).readAsStringSync(),
+      before,
+    );
+    final imported = recording.renameSync('${recording.path}_Travel-brief');
+    expect(readMeeting(imported)!.title, 'Travel brief');
+    imported.renameSync(recording.path);
+    setTitle(automatic, 'Budget approval');
+    expect(readMeeting(recording)!.title, 'Budget approval');
+    expect(readMeeting(recording)!.turns, automatic.turns);
+  });
+
+  test('a failed rename preserves unreadable transcript data', () {
+    final meeting = fixture();
+    final file = File(p.join(folder.path, 'transcript.json'))
+      ..writeAsStringSync('{"turns":[');
+    expect(() => setTitle(meeting, 'Test'), throwsFormatException);
+    expect(file.readAsStringSync(), '{"turns":[');
   });
 }

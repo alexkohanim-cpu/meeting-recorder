@@ -33,7 +33,7 @@ Status: ✅ done and checked · 🔎 built, not yet checked on a device · 🔨 
 
 | Feature | Desktop reference | Status |
 | --- | --- | --- |
-| Topic title suggestions, source excerpts, recap templates, review and export | Flutter meeting notes UI | Flutter-only. Uses the saved transcript; no change to speech recognition. |
+| Automatic topic titles, outcome summaries, linked evidence, recap templates and export | Flutter meeting notes UI | Flutter-only. Uses the saved transcript; no change to speech recognition. |
 | Timestamped bookmarks and document links | Flutter recording and playback UI | Flutter-only. Uses the existing audio timeline. |
 | Series, follow-up history, and passage search across meetings | Flutter library UI | Flutter-only. Stores optional metadata in the existing meeting sync format. |
 | Spelling corrections with original word timings | Flutter transcript editor | Flutter-only. Saves the shared transcript format and keeps an original backup. |
@@ -114,3 +114,7 @@ Drive folder and does not change the Python reference transcription engine.
 ### Automatic voice labels (Flutter only)
 
 The installed app can use a recurring voice without asking for confirmation. This is a presentation and recap policy on top of the unchanged Python-compatible scores. A match needs 30 seconds over three stretches, two other confirmed meetings with similarity at least 0.78 each, a top-two mean of 0.84 and a 0.12 lead over alternatives, including speakers already named. These are similarity thresholds, not calibrated probabilities. The optional automaticNames field is additive. The guessed score remains so older clients and both learning paths cannot treat predictions as human training data. A correction clears the automatic label.
+
+The optional desktop language model runs after transcription in the Flutter
+summary view. It only generates recap metadata. It does not alter engine
+output, audio, speaker identification or the Python reference transcript.

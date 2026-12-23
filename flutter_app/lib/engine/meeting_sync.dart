@@ -340,6 +340,8 @@ typedef MeetingBlocked = bool Function(String folder);
 Future<MeetingSyncResult> syncMeetings(String notes, MeetingCloud cloud, {
   MeetingBlocked? blocked,
   MeetingBlocked? protectReplacement,
+  // A later network failure must not erase completed transfers from the UI.
+  void Function(MeetingSyncResult result)? onProgress,
 }) async {
   final root = Directory(notes)..createSync(recursive: true);
   final work = Directory(p.join(notes, _workspace))..createSync();
@@ -348,14 +350,14 @@ Future<MeetingSyncResult> syncMeetings(String notes, MeetingCloud cloud, {
   try {
     await lock.lock(FileLock.exclusive);
     _recoverSwap(work, notes);
-    return await _sync(root, work, cloud, blocked ?? (_) => false, protectReplacement ?? (_) => false);
+    return await _sync(root, work, cloud, blocked ?? (_) => false, protectReplacement ?? (_) => false, onProgress);
   } finally {
     await lock.close();
   }
 }
 
 Future<MeetingSyncResult> _sync(Directory root, Directory work, MeetingCloud cloud,
-    MeetingBlocked blocked, MeetingBlocked protectReplacement) async {
+    MeetingBlocked blocked, MeetingBlocked protectReplacement, void Function(MeetingSyncResult)? onProgress) async {
   final result = MeetingSyncResult();
   final keys = await cloud.list();
   final seen = Directory(p.join(work.path, 'seen'))..createSync();
@@ -433,7 +435,9 @@ Future<MeetingSyncResult> _sync(Directory root, Directory work, MeetingCloud clo
         result.deferred++;
         continue;
       }
+      final sent = result.attachmentsUploaded;
       await _uploadAttachments(dir, scratch, cloud, keys, result);
+      if (sent != result.attachmentsUploaded) onProgress?.call(result);
       if (blocked(dir.path) || !_sameStats(stats, dir)) {
         result.deferred++;
         continue;
@@ -484,6 +488,7 @@ Future<MeetingSyncResult> _sync(Directory root, Directory work, MeetingCloud clo
       local.save();
       receipt(revision.hash).writeAsStringSync('');
       result.uploaded++;
+      onProgress?.call(result);
     }
 
     visited = result.deferred == 0;
@@ -563,6 +568,7 @@ Future<MeetingSyncResult> _sync(Directory root, Directory work, MeetingCloud clo
       }
       receipt(revision.hash).writeAsStringSync('');
       result.downloaded++;
+      onProgress?.call(result);
     }
     // Also hydrate meetings already received by an older client, whose
     // revision receipts mean the normal download loop will skip them.
@@ -571,7 +577,9 @@ Future<MeetingSyncResult> _sync(Directory root, Directory work, MeetingCloud clo
           !_meetingFiles.any((name) => File(p.join(dir.path, name)).existsSync())) {
         continue;
       }
+      final received = result.attachmentsDownloaded;
       await _downloadAttachments(dir, scratch, cloud, keys, result);
+      if (received != result.attachmentsDownloaded) onProgress?.call(result);
     }
     return result;
   } finally {

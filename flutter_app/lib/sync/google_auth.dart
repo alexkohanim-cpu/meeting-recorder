@@ -25,6 +25,7 @@ class GoogleAuth {
   static final instance = GoogleAuth._();
 
   String? _access;
+  String? _accessAccount;
   DateTime _expires = DateTime(0);
   String? email;
   Future<void>? _mobileInit;
@@ -68,6 +69,7 @@ class GoogleAuth {
       _account = await GoogleSignIn.instance.authenticate(scopeHint: [driveScope]);
       email = _account!.email;
       final a = await _account!.authorizationClient.authorizeScopes([driveScope]);
+      _accessAccount = _account!.email.toLowerCase();
       _access = a.accessToken;
       _expires = DateTime.now().add(const Duration(minutes: 50));
       return;
@@ -77,6 +79,7 @@ class GoogleAuth {
 
   Future<void> signOut() async {
     _access = null;
+    _accessAccount = null;
     email = null;
     if (_mobile) {
       await _initMobile();
@@ -94,8 +97,15 @@ class GoogleAuth {
   }
 
   /// A current access token; [refresh] forces a new one (Drive refused the old).
-  Future<String> token({bool refresh = false}) async {
-    if (!refresh && _access != null && DateTime.now().isBefore(_expires)) return _access!;
+  Future<String> token({bool refresh = false, String? approvedAccount}) async {
+    // Another window can replace the desktop sign-in. Read the account and
+    // refresh credential from one snapshot, including on cached-token hits.
+    final saved = _mobile ? null : _saved();
+    final owner = (_mobile ? _account?.email : saved?['email'] as String?)?.toLowerCase();
+    if (approvedAccount != null && owner != approvedAccount) {
+      throw const FormatException('Google accounts changed. Start meeting sync again.');
+    }
+    if (!refresh && _access != null && _accessAccount == owner && DateTime.now().isBefore(_expires)) return _access!;
     if (_mobile) {
       await _initMobile();
       _account ??= await GoogleSignIn.instance.attemptLightweightAuthentication();
@@ -103,13 +113,18 @@ class GoogleAuth {
       if (refresh && _access != null) {
         await GoogleSignIn.instance.authorizationClient.clearAuthorizationToken(accessToken: _access!);
       }
-      final a = await _account!.authorizationClient.authorizationForScopes([driveScope]);
+      final account = _account!;
+      if (approvedAccount != null && account.email.toLowerCase() != approvedAccount) {
+        throw const FormatException('Google accounts changed. Start meeting sync again.');
+      }
+      final a = await account.authorizationClient.authorizationForScopes([driveScope]);
       if (a == null) throw StateError('Google Drive needs you to sign in again.');
+      _accessAccount = account.email.toLowerCase();
       _access = a.accessToken;
       _expires = DateTime.now().add(const Duration(minutes: 50));
       return _access!;
     }
-    final refreshToken = _saved()?['refresh_token'] as String?;
+    final refreshToken = saved?['refresh_token'] as String?;
     if (refreshToken == null) throw StateError('Not signed in to Google Drive.');
     final res = await http.post(Uri.parse('https://oauth2.googleapis.com/token'), body: {
       'client_id': googleDesktopClientId,
@@ -120,11 +135,12 @@ class GoogleAuth {
     final j = jsonDecode(res.body) as Map;
     if (res.statusCode != 200) {
       if (j['error'] == 'invalid_grant') {
-        _store.deleteSync(); // revoked or expired: sign in again
+        if (_saved()?['refresh_token'] == refreshToken) _store.deleteSync();
         throw StateError('Google Drive needs you to sign in again.');
       }
       throw StateError('Google sign-in failed: ${j['error_description'] ?? j['error'] ?? res.statusCode}');
     }
+    _accessAccount = owner;
     _access = j['access_token'] as String;
     _expires = DateTime.now().add(Duration(seconds: (j['expires_in'] as num).toInt() - 60));
     return _access!;
@@ -200,6 +216,7 @@ class GoogleAuth {
         throw StateError(noDriveAccess);
       }
       email = _emailOf(j['id_token'] as String?);
+      _accessAccount = email?.toLowerCase();
       _access = j['access_token'] as String;
       _expires = DateTime.now().add(Duration(seconds: (j['expires_in'] as num).toInt() - 60));
       _store.parent.createSync(recursive: true);

@@ -2,12 +2,29 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:meeting_recorder/engine/library_index.dart';
+import 'package:meeting_recorder/ui/library_welcome.dart';
+import 'package:meeting_recorder/engine/voices.dart' show Places;
+import 'package:meeting_recorder/sync/google_auth.dart';
+import 'package:meeting_recorder/ui/meeting_sync_dialog.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:meeting_recorder/engine/library.dart' show scanLibrary;
+import 'package:meeting_recorder/engine/library.dart' show scanLibrary, setTitle;
+import 'package:meeting_recorder/engine/meeting_notes.dart';
+import 'package:meeting_recorder/sync/meeting_sync_controller.dart';
+import 'package:meeting_recorder/ui/settings.dart';
 import 'package:meeting_recorder/engine/meeting_attachments.dart';
 import 'package:meeting_recorder/engine/meeting_metadata.dart';
 import 'package:meeting_recorder/engine/meeting_sync.dart';
+
+class _Preferences implements Settings {
+  final data = <String, dynamic>{'meeting_sync_google_account': 'synthetic'};
+  @override
+  T? get<T>(String key) => data[key] as T?;
+  @override
+  void set(String key, Object? value) => data[key] = value;
+}
 
 class _Cloud implements MeetingCloud {
   _Cloud(this.folder) {
@@ -92,6 +109,186 @@ void main() {
     cloud = _Cloud(Directory(p.join(temp.path, 'cloud')));
   });
   tearDown(() => temp.deleteSync(recursive: true));
+
+  test('title and edited recap travel both ways without re-uploading audio', () async {
+    final source = _meeting(a);
+    _write(source, 'meeting.json', '{"finished":true}');
+    _write(source, 'transcript.json', jsonEncode({'turns': [
+      {'start': 0.0, 'end': 5.0, 'spk': 0, 'text': "Today's main topic is the sample inventory review."},
+      {'start': 5.0, 'end': 9.0, 'spk': 1, 'text': 'We decided to count the inventory on Tuesday.'},
+    ]}));
+    final first = scanLibrary(a.path).single;
+    final recap = generateMeetingNotes(first);
+    expect(recap.suggestedTitle, isNotNull);
+    saveMeetingNotes(first, recap);
+    expect((await syncMeetings(a.path, cloud)).uploaded, 1);
+    expect((await syncMeetings(b.path, cloud)).downloaded, 1);
+    final remote = scanLibrary(b.path).single;
+    expect(remote.title, recap.suggestedTitle);
+    expect(readMeetingNotes(remote)!.toJson(), recap.toJson());
+    final revised = recap.copyWith(personalNotes: 'Count in pairs');
+    saveMeetingNotes(remote, revised);
+    setTitle(remote, 'Warehouse planning');
+    cloud.uploadedKeys.clear();
+    expect((await syncMeetings(b.path, cloud)).uploaded, 1);
+    expect(cloud.uploadedKeys.where((key) => key.startsWith('blob-')), hasLength(2));
+    expect((await syncMeetings(a.path, cloud, protectReplacement: (_) => true)).deferred, 1);
+    expect((await syncMeetings(a.path, cloud)).downloaded, 1);
+    final updated = scanLibrary(a.path).single;
+    expect(updated.title, 'Warehouse planning');
+    expect(readMeetingNotes(updated)!.toJson(), revised.toJson());
+    expect(readMeetingNotes(updated)!.isStale(updated), isFalse);
+    expect((await syncMeetings(a.path, cloud)).uploaded, 0);
+  });
+
+  test('idle checks, downloads and a restart preserve the last actual upload', () async {
+    final prefs = _Preferences();
+    MeetingSyncController controller() => MeetingSyncController(
+      a.path, prefs, (_) => false, (_) => false, () async {}, connect: (_) async => cloud,
+    );
+    _meeting(a);
+    final sync = controller();
+    await sync.syncNow();
+    final sent = sync.activity.sent!;
+    expect(sent.meetings, 1);
+    await sync.syncNow();
+    expect(sync.last!.uploaded, 0);
+    expect(sync.activity.sent, same(sent));
+    expect(sync.current, isTrue);
+    await syncMeetings(b.path, cloud);
+    setTitle(scanLibrary(b.path).single, 'Revised');
+    await syncMeetings(b.path, cloud);
+    await sync.syncNow();
+    expect(sync.activity.received!.meetings, 1);
+    expect(sync.activity.sent, same(sent));
+    sync.dispose();
+    final reopened = controller();
+    addTearDown(reopened.dispose);
+    expect(reopened.activity.sent!.at, sent.at);
+    expect(reopened.activity.received!.meetings, 1);
+    reopened.disable();
+    reopened.soon();
+    expect(reopened.pending, isFalse);
+    expect(reopened.activity.sent, isNull);
+    expect(prefs.data['meeting_sync_activity'], isNull);
+  });
+
+  test('overlapping requests queue one follow-up and a failed manifest is not an upload', () async {
+    final prefs = _Preferences();
+    _meeting(a);
+    final sync = MeetingSyncController(a.path, prefs, (_) => false, (_) => false,
+        () async {}, connect: (_) async => cloud);
+    addTearDown(sync.dispose);
+    cloud.failRevision = true;
+    final initial = sync.syncNow();
+    await sync.syncNow();
+    await sync.syncNow();
+    await initial;
+    expect(sync.pending, isTrue);
+    expect(sync.needsAttention, isTrue);
+    expect(sync.activity.sent, isNull);
+    cloud.failRevision = false;
+    await sync.syncNow();
+    expect(sync.pending, isFalse);
+    expect(sync.activity.sent!.meetings, 1);
+    expect(sync.error, isNull);
+  });
+
+  testWidgets('a quiet check shows transfer history on a narrow screen', (tester) async {
+    tester.view.physicalSize = const Size(360, 660);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final prefs = _Preferences();
+    final sync = MeetingSyncController(a.path, prefs, (_) => false, (_) => false,
+        () async {}, connect: (_) async => cloud);
+    addTearDown(sync.dispose);
+    await tester.runAsync(() async {
+      _meeting(a);
+      await sync.syncNow();
+      await sync.syncNow();
+    });
+    await tester.pumpWidget(MaterialApp(home: Builder(builder: (context) =>
+      Scaffold(body: TextButton(onPressed: () => showMeetingSync(context, sync), child: const Text('Open'))))));
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(find.text('Up to date'), findsOneWidget);
+    expect(find.text('Last upload · 1 meeting'), findsOneWidget);
+    expect(find.textContaining('0 uploaded'), findsNothing);
+    expect(find.textContaining('Last checked'), findsOneWidget);
+    sync.soon();
+    await tester.pump();
+    expect(find.text('Sync queued'), findsOneWidget);
+    sync.disable();
+    await tester.pump();
+    expect(find.textContaining('Last upload'), findsNothing);
+  });
+
+  test('a saved older title appears without a rewrite and stale previews stay out of search', () async {
+    final folder = _meeting(a);
+    _write(folder, 'transcript.json', jsonEncode({'turns': [
+      {'start': 0.0, 'end': 5.0, 'spk': 0, 'text': "Today's main topic is the sample inventory review."},
+      {'start': 5.0, 'end': 9.0, 'spk': 1, 'text': 'We decided to count the inventory on Tuesday.'},
+    ]}));
+    final notes = generateMeetingNotes(scanLibrary(a.path).single);
+    _write(folder, 'meeting.json', jsonEncode({'recorderNotes': notes.toJson()}));
+    final scan = LibraryIndex(a.path, previewOf: recapPreview);
+    await scan.refresh();
+    expect(scan.meetings.single.title, notes.suggestedTitle);
+    expect(scan.previews[_folder], contains('Tuesday'));
+    expect(readMeetingMetadata(folder.path).containsKey('recapTitle'), isFalse);
+    _write(folder, 'transcript.json', '{"title":"Manual","turns":[{"spk":0,"text":"Changed"}]}');
+    expect(await scan.refresh(), isTrue);
+    expect(scan.previews, isEmpty);
+    expect(scan.meetings.single.title, 'Manual');
+  });
+
+  test('another desktop window cannot switch the approved Drive account', () async {
+    final before = Places.overrides;
+    addTearDown(() => Places.useOverrides(before));
+    Places.useOverrides([temp.path, temp.path]);
+    _write(temp, 'google-drive.json', '{"email":"different-account"}');
+    await expectLater(GoogleAuth.instance.token(approvedAccount: 'approved-account'), throwsFormatException);
+  }, skip: Platform.isAndroid || Platform.isIOS);
+
+  test('a replacement recap without a topic releases the previous automatic title', () {
+    final source = _meeting(a);
+    _write(source, 'meeting.json', '{"recapTitle":"Old agenda"}');
+    _write(source, 'transcript.json', '{"turns":[]}');
+    final first = scanLibrary(a.path).single;
+    expect(first.title, 'Old agenda');
+    saveMeetingNotes(first, generateMeetingNotes(first));
+    expect(scanLibrary(a.path).single.title, startsWith('Meeting '));
+    setTitle(first, 'Chosen by hand');
+    saveMeetingNotes(first, generateMeetingNotes(first));
+    expect(scanLibrary(a.path).single.title, 'Chosen by hand');
+  });
+
+  test('large audio hashes off the UI thread and only the committed revision counts', () async {
+    final source = _meeting(a);
+    final bytes = List<int>.filled(1024 * 1024 + 4, 19);
+    File(p.join(source.path, 'audio.wav')).writeAsBytesSync(bytes);
+    final counts = <int>[];
+    await syncMeetings(a.path, cloud, onProgress: (progress) => counts.add(progress.uploaded));
+    expect(counts, [1]);
+    await syncMeetings(b.path, cloud);
+    final restored = File(p.join(_meetings(b).single.path, 'audio.wav'));
+    expect(restored.lengthSync(), bytes.length);
+    expect(restored.readAsBytesSync().last, 19);
+  });
+
+  testWidgets('the empty desktop pane exposes import and opt-in sync in dark mode', (tester) async {
+    var imports = 0, syncs = 0;
+    await tester.pumpWidget(MaterialApp(theme: ThemeData.dark(), home: Scaffold(
+      body: SizedBox(width: 360, height: 360, child: LibraryWelcome(
+        empty: true, onImport: () => imports++, onSync: () => syncs++,
+      )),
+    )));
+    await tester.tap(find.text('Import audio'));
+    await tester.tap(find.text('Sync meetings'));
+    expect(imports, 1);
+    expect(syncs, 1);
+  });
 
   test('replays from verified objects and fetches only new or damaged manifests', () async {
     final source = _meeting(a);
@@ -247,6 +444,8 @@ void main() {
 
   test('simultaneous offline edits keep both versions on both devices', () async {
     final source = _meeting(a);
+    _write(source, 'meeting.json', '{"recapTitle":"Supply review"}');
+    _write(source, 'transcript.json', '{}');
     await syncMeetings(a.path, cloud);
     await syncMeetings(b.path, cloud);
     _write(source, 'transcript.md', 'Edit on device A');
@@ -255,6 +454,7 @@ void main() {
     expect((await syncMeetings(b.path, cloud)).conflicts, 1);
     expect((await syncMeetings(a.path, cloud)).conflicts, 1);
     for (final library in [a, b]) {
+      expect(scanLibrary(library.path).map((m) => m.title), everyElement('Supply review'));
       expect(_meetings(library).map(_transcript), unorderedEquals(['Edit on device A', 'Edit on device B']));
       expect((await syncMeetings(library.path, cloud)).downloaded, 0);
     }

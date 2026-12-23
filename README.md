@@ -80,10 +80,13 @@ and it stops following until the highlight is back on screen).
 and the full transcript text, and shows the matching sentence under the meeting.
 
 **Taking notes and following up.** Open a meeting to see **Summary**, or switch to **Transcript**
-to read the exact words. The summary can suggest a title and groups excerpts into decisions,
-questions and follow-ups. Choose a template that
-fits the meeting, click an excerpt to jump to its source, and copy the recap when it is ready.
-Review suggested follow-ups before they enter the series history. **Series & follow-ups** groups
+to read the exact words. The app names untitled recordings from recurring topics and keeps
+your own titles. **At a glance** leads with outcomes, context and commitments where the
+transcript supports them. Recommendations and deferred items stay separate from decisions.
+Tap a timestamp to check the audio, or expand **Original wording** to see the source.
+Use **Update summary** on an older meeting to apply the new rules. The app keeps your edits
+and personal notes. Select **Track follow-up** to include a commitment in the series history.
+**Series & follow-ups** groups
 recurring meetings and brings forward reviewed actions with links to the earlier conversation.
 Use **Ask meetings** below the library search box to ask a question or find what people said. Answers
 link to the supporting meeting and timestamp. When the transcripts don't support an answer,
@@ -247,10 +250,32 @@ downloads them from the sherpa-onnx releases, and each keeps its own license: se
 ### Sync meetings across devices
 
 Open **More → Sync meetings**, sign in to Google Drive and choose **Turn on meeting sync**.
-Do this on every device using the same account. The app syncs while it is open; choose
-**Sync now** when you want to check immediately. The first pass can take time for large
-recordings. Close any open meeting to allow a downloaded edit to replace its local copy.
+Use the same account on every device. The app checks on startup, when you return, a few
+seconds after edits and every ten minutes while open. **Sync now** checks immediately.
+Keep the app open for large transfers. On iPad, leaving the app can suspend a transfer.
+Closing a meeting lets pending changes arrive without replacing a transcript mid-edit.
+
+The library shows sync status. Select it for the last check and the most recent upload
+and download on this device. Each count is for one transfer pass. An edited title or
+summary counts as a meeting update even when the audio already exists in Drive.
+A check with no changes keeps the previous transfer history. Turning off sync clears it.
 
 Meeting sync has its own opt-in. It includes existing recordings, meeting details, speaker
 labels and transcripts. A meeting removed locally is kept in Drive, and conflicting edits are
 shown in separate copies. See [Privacy](PRIVACY.md).
+
+### Optional local language model for recaps
+
+On Linux or macOS, set `MEETING_LLAMA_COMPLETION` to the absolute path of a trusted
+llama.cpp `llama-completion` executable and `MEETING_RECAP_MODEL` to a local
+ChatML instruct GGUF. Launch the app with both variables set. Tested on Linux
+with llama.cpp b13000 and Qwen3-4B-Instruct-2507 Q4_K_M. No model is bundled.
+Choose **Summarize on device** on a finished transcript. Stay on that meeting
+while it runs. Longer meetings run in sections and can take several minutes.
+Cancel leaves the previous recap intact. **Quick summary** uses the built-in rules.
+
+The model receives transcript text and confirmed speaker labels over standard
+input. It runs offline. Timestamps link to the cited passages. Check the audio
+before relying on a commitment or date, since a model can misinterpret a passage.
+Tracked follow-ups, edited notes, personal notes and manual titles are preserved.
+Saved summaries sync with the meeting if you enabled meeting sync.
