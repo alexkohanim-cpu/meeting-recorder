@@ -85,6 +85,11 @@ class Recorder extends ChangeNotifier {
   StreamSubscription<Uint8List>? _computerSub;
   bool get withComputerSound => _computer != null;
   String _noSound = ''; // why an online call records only the microphone
+  /// The note is about something to act on (nothing heard, the microphone lost or taken, only half a call).
+  bool get needsAttention =>
+      state == RecState.recording && (interrupted || _noSound.isNotEmpty || (note != _recordingNote && !note.startsWith('Switched')));
+  DateTime? _noteUntil; // "The microphone was disconnected: now recording from ..." is news for a while only
+
   /// Every chunk as recorded, for the live preview.
   void Function(Uint8List pcm)? onAudio;
 
@@ -378,7 +383,8 @@ class Recorder extends ChangeNotifier {
     if (state == RecState.recording && _lastSound != null && DateTime.now().difference(_lastSound!).inSeconds >= 15) {
       note = 'No sound for 15 seconds from ${nameOf(activeId)}. Pick another microphone if it is the wrong one.';
       notifyListeners();
-    } else if (state == RecState.recording && note.startsWith('No sound')) {
+    } else if (state == RecState.recording && (note.startsWith('No sound') || (_noteUntil?.isBefore(now) ?? false))) {
+      _noteUntil = null;
       note = _recordingNote;
       notifyListeners();
     }
@@ -391,6 +397,7 @@ class Recorder extends ChangeNotifier {
       await _open(mic);
       _lastSound = DateTime.now();
       note = '$because: now recording from ${nameOf(activeId)}.';
+      _noteUntil = DateTime.now().add(const Duration(seconds: 30));
     } catch (e) {
       note = 'Could not switch microphones: $e';
     } finally {

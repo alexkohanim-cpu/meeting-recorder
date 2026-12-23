@@ -26,10 +26,11 @@ licenses; see *Install notes*.
 Open **Meeting Recorder** from the desktop or app menu.
 
 **Layout.** Your past meetings are on the left, grouped Today / This week / Earlier, each
-with its date, length, number of people and a status pill (Recording, Transcribing 43%,
-Unfinished, Ready). The selected meeting, or the live recording, is on the right.
+with its date, length and number of people, and a status while there is something to know
+(Recording, Transcribing 43%, Unfinished). The selected meeting, or the live recording, is on the
+right. While you read another meeting, the recording's time and **Stop** stay at the top.
 
-1. Set **People** (0 shows "Auto") and tick **Online call** if it is a Teams or Zoom call, then press
+1. Leave **Speakers** on Auto (**People** in the Python app) and turn on **Online call** if it is a Teams or Zoom call, then press
    the red **Record** button (Ctrl+R). The running text is a rough preview. A line starts with a
    name when the voice clearly matches someone in your voice library, and the same person carrying
    on stays in that paragraph; a line without a name means it is not sure yet (a voice it does not

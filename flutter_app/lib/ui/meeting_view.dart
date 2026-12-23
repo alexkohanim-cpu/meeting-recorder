@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -89,7 +90,10 @@ class _MeetingViewState extends State<MeetingView> {
   @override
   void didUpdateWidget(MeetingView old) {
     super.didUpdateWidget(old);
-    if (!identical(old.meeting, m)) _words();
+    if (!identical(old.meeting, m)) {
+      _words();
+      if (spot.value.passage >= 0) spot.value = spotAt(player.position);
+    }
     if (!editingTitle) title.text = m.title;
     if (old.sourcePassage != widget.sourcePassage) _openSourcePassage();
   }
@@ -98,6 +102,7 @@ class _MeetingViewState extends State<MeetingView> {
   void dispose() {
     player.removeListener(_onPlayer);
     title.dispose();
+    spot.dispose();
     super.dispose();
   }
 
@@ -164,18 +169,32 @@ class _MeetingViewState extends State<MeetingView> {
   }
 
   int passageAt(double t) {
-    var at = -1;
-    for (var i = 0; i < m.turns.length; i++) {
-      if ((m.turns[i]['start'] as num) <= t + 0.05) at = i;
+    for (var i = m.turns.length - 1; i >= 0; i--) {
+      if ((m.turns[i]['start'] as num) <= t + 0.05) return i;
     }
-    return at;
+    return -1;
+  }
+
+  final spot = ValueNotifier<Spot>((passage: -1, word: -1));
+
+  /// The passage at [t], and the last of its words that has started (until the next one starts).
+  Spot spotAt(double t) {
+    final i = passageAt(t);
+    if (i < 0 || i >= words.length) return (passage: i, word: -1);
+    final ws = words[i];
+    for (var k = ws.length - 1; k >= 0; k--) {
+      if (t < (ws[k]['t'] as num).toDouble() - 0.02) continue;
+      final over = k == ws.length - 1 && t >= (ws[k]['end'] as num).toDouble() + 0.3;
+      return (passage: i, word: over ? -1 : k);
+    }
+    return (passage: i, word: -1);
   }
 
   void _onPlayer() {
     if (!mounted) return;
-    setState(() {});
+    spot.value = player.playing || player.position > 0 ? spotAt(player.position) : (passage: -1, word: -1);
     if (!player.playing) return;
-    final i = passageAt(player.position);
+    final i = spot.value.passage;
     if (!follow) {
       // scrolled away: follow again once the part being played is back on screen
       final back = positions.itemPositions.value.any((p) => p.index == i + _header && p.itemLeadingEdge >= 0 && p.itemTrailingEdge <= 1);
@@ -504,6 +523,16 @@ class _MeetingViewState extends State<MeetingView> {
         icon: Icon(player.playing ? Icons.pause : Icons.play_arrow),
         onPressed: player.path == null ? null : () => player.playing ? player.toggle() : playFrom(player.position),
       ),
+      IconButton(
+        tooltip: 'Back 10 seconds',
+        icon: const Icon(Icons.replay_10),
+        onPressed: player.path == null ? null : () => player.seek((player.position - 10).clamp(0, len <= 0 ? 0 : len).toDouble()),
+      ),
+      if (MediaQuery.sizeOf(context).width >= 480) IconButton(
+        tooltip: 'Forward 10 seconds',
+        icon: const Icon(Icons.forward_10),
+        onPressed: player.path == null ? null : () => player.seek((player.position + 10).clamp(0, len <= 0 ? 0 : len).toDouble()),
+      ),
       Expanded(
         child: Slider(
           value: player.position.clamp(0, len <= 0 ? 1 : len).toDouble(),
@@ -558,72 +587,24 @@ class _MeetingViewState extends State<MeetingView> {
   }
 
   Widget passage(BuildContext context, int i) {
-    final theme = Theme.of(context), order = m.speakerOrder;
-    final t = m.turns[i];
-    final spk = (t['spk'] as num).toInt();
-    final color = speakerColors[order.indexOf(spk) % speakerColors.length];
+    final t = m.turns[i], spk = (t['spk'] as num).toInt();
     final ws = i < words.length ? words[i] : const <Map<String, dynamic>>[];
-    final pos = player.position;
-    final current = player.playing || pos > 0 ? passageAt(pos) == i : false;
-    final base = theme.textTheme.bodyLarge?.copyWith(height: 1.5);
-    final spans = <InlineSpan>[];
-    if (ws.isEmpty) {
-      spans.add(TextSpan(text: t['text'] as String));
-    } else {
-      for (var k = 0; k < ws.length; k++) {
-        final w = ws[k];
-        final start = (w['t'] as num).toDouble(), end = (w['end'] as num).toDouble();
-        final next = k + 1 < ws.length ? (ws[k + 1]['t'] as num).toDouble() : end + 0.3;
-        final lit = current && pos >= start - 0.02 && pos < next;
-        final index = (i < offsets.length ? offsets[i] : 0) + k;
-        final marked = anchor == index;
-        spans.add(TextSpan(
-          text: '${w['w']}${k + 1 < ws.length ? ' ' : ''}',
-          style: marked
-              ? TextStyle(backgroundColor: theme.colorScheme.tertiaryContainer, color: theme.colorScheme.onTertiaryContainer)
-              : lit
-                  ? TextStyle(backgroundColor: theme.colorScheme.primaryContainer, color: theme.colorScheme.onPrimaryContainer)
-                  : null,
-          recognizer: (TapGestureRecognizer()
-            ..onTap = (() => playFrom(start))
-            ..onSecondaryTap = (m.ready && widget.job == null && m.working == null ? () { wordMenu(index); } : null)),
-          mouseCursor: SystemMouseCursors.click,
-        ));
-      }
-    }
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 18),
-      child: Container(
-        decoration: BoxDecoration(border: Border(left: BorderSide(color: current ? color : Colors.transparent, width: 3))),
-        padding: const EdgeInsets.only(left: 10),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            InkWell(
-              onTap: m.ready && widget.job == null && m.working == null && ws.isNotEmpty
-                  ? () => giveWords(offsets[i], offsets[i] + ws.length - 1, 'this passage')
-                  : null,
-              onLongPress: null,
-              child: Tooltip(
-                message: 'Click to give this passage to someone else',
-                child: Text(m.nameOf(spk), style: TextStyle(fontWeight: FontWeight.w600, color: color)),
-              ),
-            ),
-            const SizedBox(width: 10),
-            InkWell(
-              onTap: () => playFrom((t['start'] as num).toDouble()),
-              child: Text('▶ ${clock((t['start'] as num).toDouble())}', style: theme.textTheme.bodySmall),
-            ),
-            if (ws.isNotEmpty)
-              IconButton(
-                tooltip: 'Correct transcript words',
-                icon: const Icon(Icons.edit_outlined, size: 16),
-                onPressed: canEditMeeting ? () => editPassage(i, ws) : null,
-              ),
-          ]),
-          const SizedBox(height: 2),
-          Text.rich(TextSpan(style: base, children: spans)),
-        ]),
-      ),
+    final first = i < offsets.length ? offsets[i] : 0;
+    final idle = m.ready && widget.job == null && m.working == null;
+    return Passage(
+      key: ValueKey(i),
+      index: i,
+      speaker: m.nameOf(spk),
+      color: speakerColors[m.speakerOrder.indexOf(spk) % speakerColors.length],
+      start: (t['start'] as num).toDouble(),
+      text: t['text'] as String,
+      words: ws,
+      spot: spot,
+      marked: anchor == null ? null : anchor! - first,
+      onPlay: playFrom,
+      onWordMenu: idle ? (k) => wordMenu(first + k) : null,
+      onGive: idle && ws.isNotEmpty ? () => giveWords(first, first + ws.length - 1, 'this passage') : null,
+      onEdit: canEditMeeting ? () => editPassage(i, ws) : null,
     );
   }
 
@@ -634,7 +615,7 @@ class _MeetingViewState extends State<MeetingView> {
       if (m.playable != null)
         Material(
           elevation: 1,
-          child: Padding(padding: const EdgeInsets.fromLTRB(20, 6, 20, 6), child: playBar(context)),
+          child: Padding(padding: const EdgeInsets.fromLTRB(20, 6, 20, 6), child: ListenableBuilder(listenable: player, builder: (context, _) => playBar(context))),
         ),
       meetingHeading(context, shown),
       const Divider(height: 1),
@@ -663,6 +644,153 @@ class _MeetingViewState extends State<MeetingView> {
         },
       ),
     ]);
+  }
+}
+
+/// Where playback is: the passage, and the word in it (-1 between words).
+typedef Spot = ({int passage, int word});
+
+/// One person's turn. While a recording plays, the position changes ten times a second; a passage
+/// draws itself again only when the word being played in it changes, not with every tick.
+class Passage extends StatefulWidget {
+  const Passage({
+    super.key,
+    required this.index,
+    required this.speaker,
+    required this.color,
+    required this.start,
+    required this.text,
+    required this.words,
+    required this.spot,
+    required this.onPlay,
+    this.marked,
+    this.onWordMenu,
+    this.onGive,
+    this.onEdit,
+  });
+  final int index;
+  final String speaker, text;
+  final Color color;
+  final double start;
+  final List<Map<String, dynamic>> words;
+  final ValueListenable<Spot> spot;
+  final int? marked; // first word of a "Who said these words" range, counted from this passage's first
+  final void Function(double seconds) onPlay;
+  final void Function(int word)? onWordMenu;
+  final VoidCallback? onGive, onEdit;
+
+  @override
+  State<Passage> createState() => _PassageState();
+}
+
+class _PassageState extends State<Passage> {
+  final _taps = <TapGestureRecognizer>[]; // one per word, kept while the passage is on screen
+  late int _lit = _word();
+
+  /// The word being played here: null when playback is in another passage, as -2.
+  int _word() => widget.spot.value.passage == widget.index ? widget.spot.value.word : -2;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.spot.addListener(_moved);
+    _makeTaps();
+  }
+
+  @override
+  void didUpdateWidget(Passage old) {
+    super.didUpdateWidget(old);
+    if (old.spot != widget.spot) {
+      old.spot.removeListener(_moved);
+      widget.spot.addListener(_moved);
+    }
+    _lit = _word();
+    _makeTaps();
+  }
+
+  void _moved() {
+    final now = _word();
+    if (now != _lit) setState(() => _lit = now);
+  }
+
+  void _makeTaps() {
+    while (_taps.length > widget.words.length) {
+      _taps.removeLast().dispose();
+    }
+    while (_taps.length < widget.words.length) {
+      final k = _taps.length;
+      _taps.add(TapGestureRecognizer()..onTap = () => widget.onPlay((widget.words[k]['t'] as num).toDouble()));
+    }
+    for (var k = 0; k < _taps.length; k++) {
+      _taps[k].onSecondaryTap = widget.onWordMenu == null ? null : () => widget.onWordMenu?.call(k);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.spot.removeListener(_moved);
+    for (final tap in _taps) {
+      tap.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context), scheme = theme.colorScheme, ws = widget.words;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 18),
+      child: Container(
+        decoration: BoxDecoration(border: Border(left: BorderSide(color: _lit == -2 ? Colors.transparent : widget.color, width: 3))),
+        padding: const EdgeInsets.only(left: 10),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Flexible(
+              child: InkWell(
+                onTap: widget.onGive,
+                child: Tooltip(
+                  message: 'Click to give this passage to someone else',
+                  child: Text(widget.speaker,
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w600, color: widget.color)),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            InkWell(
+              onTap: () => widget.onPlay(widget.start),
+              child: Tooltip(
+                message: 'Play from here',
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(Icons.play_arrow, size: 16, color: theme.colorScheme.onSurfaceVariant),
+                  Text(clock(widget.start), style: theme.textTheme.bodySmall),
+                ]),
+              ),
+            ),
+            if (ws.isNotEmpty)
+              IconButton(
+                tooltip: 'Correct transcript words',
+                icon: const Icon(Icons.edit_outlined, size: 16),
+                onPressed: widget.onEdit,
+              ),
+          ]),
+          const SizedBox(height: 2),
+          Text.rich(TextSpan(style: theme.textTheme.bodyLarge?.copyWith(height: 1.5), children: [
+            if (ws.isEmpty) TextSpan(text: widget.text),
+            for (var k = 0; k < ws.length; k++)
+              TextSpan(
+                text: '${ws[k]['w']}${k + 1 < ws.length ? ' ' : ''}',
+                style: widget.marked == k
+                    ? TextStyle(backgroundColor: scheme.tertiaryContainer, color: scheme.onTertiaryContainer)
+                    : _lit == k
+                        ? TextStyle(backgroundColor: scheme.primaryContainer, color: scheme.onPrimaryContainer)
+                        : null,
+                recognizer: _taps[k],
+                mouseCursor: SystemMouseCursors.click,
+              ),
+          ])),
+        ]),
+      ),
+    );
   }
 }
 

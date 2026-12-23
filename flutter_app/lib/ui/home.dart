@@ -26,6 +26,7 @@ import '../record/stay_running.dart';
 import 'decoder.dart';
 import 'edit.dart';
 import 'paths.dart';
+import 'record_bar.dart';
 import 'recording_panel.dart';
 import '../engine/model_download.dart';
 import '../sync/voice_sync.dart';
@@ -101,7 +102,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   valueListenable: _changed,
                   builder: (_, _, _) => Scaffold(
                     appBar: AppBar(),
-                    body: detail(meetings.where((x) => x.id == _pageOpen).firstOrNull ?? m),
+                    body: Column(children: [
+                      // Reading another meeting on a phone: the recording stays in sight, one tap away
+                      if (_recordingMeeting != null && _recordingMeeting!.id != _pageOpen)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                          child: RecordingStrip(recorder: recorder!, onOpen: _openRecording, onStop: toggleRecord),
+                        ),
+                      Expanded(child: detail(meetings.where((x) => x.id == _pageOpen).firstOrNull ?? m)),
+                    ]),
                   ),
                 )))
         .whenComplete(() => _pageOpen = null);
@@ -519,8 +528,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           switch (v) {
             case 'import':
               importFiles();
-            case 'reference':
-              await showLibraryReference(context, meetings: meetings, openPassage: openMeetingReference);
             case 'suggest':
               suggestAll();
             case 'tidy':
@@ -541,12 +548,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         },
         itemBuilder: (_) => [
           const PopupMenuItem(value: 'import', child: Text('Transcribe a file…')),
-          if (meetings.any((m) => m.turns.isNotEmpty))
-            const PopupMenuItem(value: 'reference', child: Text('Ask your meeting library…')),
+          const PopupMenuDivider(),
           const PopupMenuItem(value: 'suggest', child: Text('Suggest names in all meetings')),
           const PopupMenuItem(value: 'tidy', child: Text('Tidy short bits in all meetings')),
-          const PopupMenuItem(value: 'voices', child: Text('Voices…')),
-          if (GoogleAuth.available && meetingSync != null)
+          const PopupMenuDivider(),
+          // Voices and Sync are buttons above the list once there is a list
+          if (meetings.isEmpty) const PopupMenuItem(value: 'voices', child: Text('Voices…')),
+          if (meetings.isEmpty && GoogleAuth.available && meetingSync != null)
             const PopupMenuItem(value: 'meeting-sync', child: Text('Sync meetings…')),
           const PopupMenuItem(value: 'names', child: Text('Names list…')),
           const PopupMenuItem(value: 'devices', child: Text('Using several devices')),
@@ -628,7 +636,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
     setState(() => previewNote = live == null
         ? 'No live preview: the speech models are not on this device yet.'
-        : 'Rough live preview. A name appears when a voice clearly matches someone you have named; the transcript sorts out everyone else.');
+        : 'A rough draft. The transcript with names is written when you stop.');
   }
 
   /// Stop feeding the preview; the future completes when its models are out of memory.
@@ -674,78 +682,40 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     return null;
   }
 
+  Meeting? get _recordingMeeting => recorder?.busy ?? false ? meetings.where((m) => m.folder == recorder!.folder).firstOrNull : null;
+
+  void _openRecording() {
+    final m = _recordingMeeting;
+    if (m != null) openMeetingReference(m, null);
+  }
+
   Widget recordBar(BuildContext context) {
     final r = recorder;
     if (r == null) return const SizedBox(height: 56);
-    final auto = r.auto;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-      child: Column(children: [
-        Row(children: [
-          FilledButton.icon(
-            style: FilledButton.styleFrom(backgroundColor: r.busy ? Colors.grey.shade700 : const Color(0xFFC62828)),
-            icon: Icon(r.busy ? Icons.stop : Icons.fiber_manual_record),
-            label: Text(r.busy ? 'Stop' : 'Record'),
-            onPressed: toggleRecord,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: DropdownButton<String>(
-              isExpanded: true,
-              value: r.offers(r.chosen) ? r.chosen! : '',
-              items: [
-                DropdownMenuItem(value: '', child: Text('Auto (${auto?.label ?? 'no microphone'})', overflow: TextOverflow.ellipsis)),
-                for (final m in r.listedMics) DropdownMenuItem(value: m.id, child: Text(m.label, overflow: TextOverflow.ellipsis)),
-              for (final hs in r.headsetChoices)
-                DropdownMenuItem(
-                    value: hs.id,
-                    child: Tooltip(
-                        message: "Turns on the headset's microphone while it records. The headphones sound like a phone call until it stops.",
-                        child: Text(hs.label, overflow: TextOverflow.ellipsis))),
-              ],
-              onChanged: (v) {
-                r.choose(v == null || v.isEmpty ? null : v);
-                settings?.set('mic', v == null || v.isEmpty ? null : v);
-              },
-            ),
-          ),
-          IconButton(
-            tooltip: 'Test the microphone: 5 seconds, then it plays back',
-            icon: const Icon(Icons.graphic_eq),
-            onPressed: r.busy ? null : () => showDialog(context: context, builder: (_) => MicTestDialog(recorder: r, player: player)),
-          ),
-          menu(context),
-        ]),
-        Row(children: [
-          if (!onMobile)
-            Tooltip(
-              message: 'Tick for Teams, Zoom or Meet so the other side is recorded too. Headphones avoid an echo.',
-              child: FilterChip(
-                label: const Text('Online call'),
-                selected: settings?.get<bool>('online') ?? false,
-                onSelected: r.busy ? null : (v) => setState(() => settings?.set('online', v ? true : null)),
-              ),
-            ),
-          const Spacer(),
-          Tooltip(
-            message: 'People: leave on Auto. If a meeting shows the wrong number of speakers, set the real number and redo the speakers.',
-            child: DropdownButton<int>(
-              value: settings?.get<int>('people') ?? 0,
-              items: [
-                const DropdownMenuItem(value: 0, child: Text('Auto')),
-                for (var n = 1; n <= 15; n++) DropdownMenuItem(value: n, child: Text('$n ${n == 1 ? 'person' : 'people'}')),
-              ],
-              onChanged: (v) => setState(() => settings?.set('people', v == 0 ? null : v)),
-            ),
-          ),
-        ]),
-      ]),
+    return RecordBar(
+      recorder: r,
+      menu: menu(context),
+      onRecord: toggleRecord,
+      onOpenRecording: _openRecording,
+      onChooseMic: (id) {
+        r.choose(id);
+        settings?.set('mic', id);
+      },
+      onTestMic: () => showDialog(context: context, builder: (_) => MicTestDialog(recorder: r, player: player)),
+      people: settings?.get<int>('people') ?? 0,
+      onPeople: (n) => setState(() => settings?.set('people', n == 0 ? null : n)),
+      online: onMobile ? null : settings?.get<bool>('online') ?? false,
+      onOnline: (v) => setState(() => settings?.set('online', v ? true : null)),
     );
   }
 
   Widget list(BuildContext context, {required bool wide}) {
     final items = shown;
-    final rows = <Widget>[];
+    // These scroll away with the list: on a small phone they left no room for the meetings.
+    final rows = <Widget>[
+      if (paths != null && allJob == null && modelsToGet(paths!.models).isNotEmpty) modelsCard(context),
+      if (recovered.isNotEmpty) recoveredCard(context),
+    ];
     String? last;
     for (final m in items) {
       final g = groupOf(m.started);
@@ -771,8 +741,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
     return Column(children: [
       recordBar(context),
-      if (paths != null && allJob == null && modelsToGet(paths!.models).isNotEmpty) modelsCard(context),
-      if (recovered.isNotEmpty) recoveredCard(context),
       if (allJob != null)
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
@@ -819,9 +787,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           ]),
         ),
       Expanded(
-        child: items.isEmpty
-            ? Center(child: Text(meetings.isEmpty ? 'No meetings yet. Press Record.' : 'Nothing matches "$query".'))
-            : ListView(children: rows),
+        child: ListView(children: [
+          ...rows,
+          if (items.isEmpty)
+            Padding(
+              padding: const EdgeInsets.all(32),
+              child: Text(meetings.isEmpty ? 'No meetings yet. Press Record.' : 'Nothing matches "$query".', textAlign: TextAlign.center),
+            ),
+        ]),
       ),
     ]);
   }
@@ -829,7 +802,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Widget detail(Meeting m) {
     final r = recorder;
     if (r != null && r.folder == m.folder) {
-      return RecordingPanel(recorder: r, onStop: toggleRecord, lines: liveText.lines, note: previewNote);
+      return RecordingPanel(recorder: r, onStop: toggleRecord, lines: liveText.lines, note: previewNote, listening: preview != null);
     }
     final source = _sourcePassage?.id == m.id ? _sourcePassage : null;
     return MeetingView(
@@ -936,7 +909,7 @@ class MeetingRow extends StatelessWidget {
             : m.working != null
                 ? (m.working == 'speakers' ? 'Relabelling…' : 'Transcribing…', scheme.tertiary)
             : m.ready
-                ? ('Ready', scheme.primary)
+                ? ('', scheme.primary) // the normal case needs no label
                 : ('Unfinished', scheme.error);
     final conflictCopy = RegExp(r'-conflict-[0-9a-f]{10}(?:-[0-9]+)?$').hasMatch(m.id);
     final meta = [if (conflictCopy) 'Conflicting copy', whenText(m.started), clock(live ?? m.seconds), m.peopleText];
@@ -949,7 +922,7 @@ class MeetingRow extends StatelessWidget {
           [meta.where((s) => s.isNotEmpty).join(' · '), ?snippet].join('\n'),
           maxLines: snippet != null ? 3 : 1,
           overflow: TextOverflow.ellipsis),
-      trailing: Text(label, style: Theme.of(context).textTheme.labelSmall?.copyWith(color: color)),
+      trailing: label.isEmpty ? null : Text(label, style: Theme.of(context).textTheme.labelMedium?.copyWith(color: color)),
     );
   }
 }

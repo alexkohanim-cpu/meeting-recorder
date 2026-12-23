@@ -31,7 +31,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 100));
     }
     await t.tap(find.text('Stop and transcribe'));
-    await waitFor(t, find.text('Ready'), seconds: 120);
+    await waitFor(t, find.text('Summary'), seconds: 120); // the transcript is written
 
     final folders = Directory(notes!).listSync().whereType<Directory>().toList();
     expect(folders, hasLength(1));
@@ -46,7 +46,6 @@ void main() {
     // ignore: avoid_print
     print('RECORDED ${seconds.toStringAsFixed(1)} s, words: ${(tj['words'] as List).length}');
 
-    await t.tap(find.text('Ready'));
     await waitFor(t, find.byTooltip('Play'));
     await t.tap(find.byTooltip('Play'));
     for (var i = 0; i < 15; i++) {
