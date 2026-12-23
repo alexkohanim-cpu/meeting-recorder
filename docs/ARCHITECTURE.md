@@ -95,6 +95,10 @@ minute and at every event, so a recording that ends early can be explained after
 
 ## Known dead ends
 
+- Pausing a recording on Linux by freezing `parecord` (what the record plugin does): the sound server
+  keeps the sound for it and delivers it at Resume, so the pause ends up in the recording.
+- Ending the live preview with `Isolate.kill()` after a timeout: on a slow device it hits before the
+  models are freed. Set the shared stop flag and let it finish.
 - Ranking speech models by plain word error rate against a phone recorder's transcript: those
   transcripts drop words. Count a word as right when two of three other models heard it.
 - Whisper turbo, Canary, Qwen3 and others as an accuracy pass: none beat the Parakeets here, and all
