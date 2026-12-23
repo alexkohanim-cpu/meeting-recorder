@@ -2,9 +2,11 @@
 // speaker's name when the voice library clearly knows the voice (voices.LiveNames). Runs in its own
 // isolate so it can never slow the recording down; if it fails, the recording carries on.
 import 'dart:async';
+import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
+import 'package:ffi/ffi.dart';
 import 'package:path/path.dart' as p;
 import 'package:sherpa_onnx/sherpa_onnx.dart' as so;
 import 'audio.dart';
@@ -20,11 +22,10 @@ class PreviewLine {
 }
 
 class LivePreview {
-  LivePreview._(this._iso, this._to, this._from, this._progress);
-  final Isolate _iso;
+  LivePreview._(this._to, this._progress, this._halt);
   final SendPort _to;
-  final ReceivePort _from;
   final _Progress _progress;
+  final Pointer<Int32> _halt; // 1 = stop now; both sides see it, also while speech is still queued
   int _sent = 0; // samples handed over
   bool _skipping = false, _stopped = false;
 
@@ -37,7 +38,11 @@ class LivePreview {
     if (missingModels(models).isNotEmpty || !File(p.join(models, 'silero_vad.onnx')).existsSync()) return null;
     final from = ReceivePort();
     final ready = Completer<SendPort>();
-    final progress = _Progress();
+    final progress = _Progress(), halt = calloc<Int32>();
+    progress.freed.future.then((_) {
+      from.close();
+      calloc.free(halt);
+    });
     from.listen((m) {
       if (m is SendPort) {
         ready.complete(m);
@@ -49,8 +54,8 @@ class LivePreview {
         show(PreviewLine(m[0] as String, m[1] as String?));
       }
     });
-    final iso = await Isolate.spawn(_run, [models, from.sendPort, voices.Places.overrides]);
-    return LivePreview._(iso, await ready.future, from, progress);
+    await Isolate.spawn(_run, [models, from.sendPort, voices.Places.overrides, halt.address]);
+    return LivePreview._(await ready.future, progress, halt);
   }
 
   /// 16-bit little-endian samples as recorded.
@@ -67,17 +72,17 @@ class LivePreview {
     _to.send(TransferableTypedData.fromList([pcm]));
   }
 
-  /// End the preview; completes when its speech models are out of memory (over 1 GB). Killing the
-  /// isolate does not free them: they belong to the native library, and each recording left its own
-  /// copy behind until the app was closed.
+  /// End the preview; completes when its speech models are out of memory (over 1 GB). It is asked to
+  /// stop, never killed: the models belong to the native library, and killing the isolate left a copy
+  /// behind with each recording until the app was closed. A slow device gets on with it after 20 s,
+  /// and the models still go when the sentence being read is done.
   Future<void> stop() async {
     if (!_stopped) {
       _stopped = true;
+      if (!_progress.freed.isCompleted) _halt.value = 1;
       _to.send(null);
     }
     await _progress.freed.future.timeout(const Duration(seconds: 20), onTimeout: () {});
-    _iso.kill();
-    _from.close();
   }
 }
 
@@ -89,6 +94,7 @@ class _Progress {
 Future<void> _run(List args) async {
   final models = args[0] as String, out = args[1] as SendPort;
   voices.Places.useOverrides(args[2] as List<String?>);
+  final halt = Pointer<Int32>.fromAddress(args[3] as int);
   final inbox = ReceivePort();
   out.send(inbox.sendPort);
   so.VoiceActivityDetector? vad;
@@ -118,7 +124,7 @@ Future<void> _run(List args) async {
     var pending = Float32List(0);
     var done = 0;
     await for (final m in inbox) {
-      if (m == null) break;
+      if (m == null || halt.value != 0) break;
       final bytes = (m as TransferableTypedData).materialize().asUint8List();
       final d = ByteData.sublistView(bytes);
       final x = Float32List(bytes.length ~/ 2);
@@ -132,7 +138,7 @@ Future<void> _run(List args) async {
         at += 512;
       }
       pending = Float32List.fromList(Float32List.sublistView(pending, at));
-      while (!vad.isEmpty()) {
+      while (!vad.isEmpty() && halt.value == 0) {
         final speech = vad.front().samples;
         vad.pop();
         final text = rec.text(speech);
@@ -163,6 +169,6 @@ Future<void> _run(List args) async {
     ex?.free();
     giveBackMemory();
     out.send(true);
-    inbox.close();
+    inbox.close(); // the last port: the isolate ends by itself
   }
 }
