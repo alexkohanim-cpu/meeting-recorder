@@ -1,46 +1,81 @@
-// The iPad's continued-processing task (ios/Runner/BackgroundWork.swift): a transcription keeps
-// running when you switch apps, with its progress shown by iPadOS. On Android the same calls hold
-// the foreground service (StayRunning), so work goes on with the screen off. Elsewhere nothing.
 import 'dart:async';
 import 'dart:io';
+
 import 'package:flutter/services.dart';
+
 import '../record/stay_running.dart';
 
+/// A single operation owns its progress and expiry, even when jobs overlap.
 class BackgroundWork {
-  static const _ch = MethodChannel('meeting_recorder/background');
-  static Completer<void>? _expired;
-  static double _sent = -1;
+  static const channel = MethodChannel('meeting_recorder/background');
+  static final _active = <String, BackgroundWork>{};
+  static int _next = 0;
+  final String _id = '${++_next}';
+  final _expired = Completer<void>();
+  double _sent = -1;
+  bool _accepted = false;
+  Future<void>? get stop => _accepted ? _expired.future : null;
 
-  /// Start one; returns a completer that completes if iPadOS stops it early, or null when there is no
-  /// background task (not an iPad, iPadOS before 26, or iPadOS refused: then keep the app open).
-  static Future<Completer<void>?> begin(String title, String subtitle) async {
-    if (Platform.isAndroid) await StayRunning.hold('job:$title:$subtitle', title);
-    if (!Platform.isIOS) return null;
-    _ch.setMethodCallHandler((call) async {
-      if (call.method == 'expired' && !(_expired?.isCompleted ?? true)) _expired!.complete();
-    });
+  static Future<String?> run(
+    String title,
+    String subtitle,
+    Future<String?> Function(BackgroundWork work) job, {
+    bool? useIOS,
+  }) async {
+    final work = BackgroundWork();
+    final key = 'job:$title:$subtitle';
+    if (Platform.isAndroid) await StayRunning.hold(key, title);
+    var success = false;
     try {
-      final r = await _ch.invokeMethod<String>('begin', {'title': title, 'subtitle': subtitle});
-      if (r != 'ok') return null;
+      if (useIOS ?? Platform.isIOS) await work._begin(title, subtitle);
+      final error = await job(work);
+      success = error == null;
+      return error;
     } catch (_) {
-      return null;
+      return 'Processing stopped. Open the meeting and try again.';
+    } finally {
+      if (Platform.isAndroid) StayRunning.release(key);
+      if (_active.remove(work._id) != null && work._accepted) {
+        await channel
+            .invokeMethod<void>('end', {'id': work._id, 'success': success})
+            .catchError((_) {});
+      }
     }
-    _sent = -1;
-    _expired = Completer<void>();
-    return _expired;
   }
 
-  static void progress(double fraction, String stage) {
-    if (!Platform.isIOS || _expired == null) return;
-    if ((fraction - _sent).abs() < 0.01 && fraction < 1) return; // every 1 % is plenty
+  Future<void> _begin(String title, String subtitle) async {
+    channel.setMethodCallHandler((call) async {
+      if (call.method == 'expired') {
+        final work = _active.remove(call.arguments);
+        if (work != null) work._expired.complete();
+      }
+    });
+    _active[_id] = this;
+    try {
+      _accepted =
+          await channel.invokeMethod<String>('begin', {
+            'id': _id,
+            'title': title,
+            'subtitle': subtitle,
+          }) ==
+          'ok';
+    } catch (_) {
+      // Background execution is optional. Continue in the foreground.
+      _accepted = false;
+    }
+    if (!_accepted) _active.remove(_id);
+  }
+
+  void progress(double fraction, String stage) {
+    if (!_accepted || !_active.containsKey(_id)) return;
+    if ((fraction - _sent).abs() < 0.01 && fraction < 1) return;
     _sent = fraction;
-    _ch.invokeMethod('progress', {'fraction': fraction, 'stage': stage}).catchError((_) => null);
-  }
-
-  static void end(bool success, [String title = '', String subtitle = '']) {
-    if (Platform.isAndroid) StayRunning.release('job:$title:$subtitle');
-    if (!Platform.isIOS || _expired == null) return;
-    _expired = null;
-    _ch.invokeMethod('end', {'success': success}).catchError((_) => null);
+    channel
+        .invokeMethod<void>('progress', {
+          'id': _id,
+          'fraction': fraction,
+          'stage': stage,
+        })
+        .catchError((_) {});
   }
 }

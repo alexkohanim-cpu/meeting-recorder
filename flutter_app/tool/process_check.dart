@@ -18,7 +18,7 @@ Future<void> main(List<String> a) async {
   rec = Recognizer(a[0], threads: 6, folder: fillFolder);
   words = fillGaps(words, rec.words(q, (_) => true)!);
   rec.free();
-  tellApart(toFloat(q), words, a[0], people: a.length > 3 ? int.parse(a[3]) : 0);
+  tellApart(q, words, a[0], people: a.length > 3 ? int.parse(a[3]) : 0);
   File(a[2]).writeAsStringSync(jsonEncode([for (final w in words) w.toJson()]));
   print('dart: ${words.length} words, ${words.map((w) => w.spk).toSet().length} speakers in ${c.elapsed.inSeconds} s');
 }

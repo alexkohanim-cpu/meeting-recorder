@@ -54,7 +54,15 @@ class WavWriter {
       _odd = data.last;
       data = Uint8List.sublistView(data, 0, data.length - 1);
     }
-    _f.writeFromSync(data);
+    // Always at the end of the good sound: a write that failed (no storage left) may have stopped
+    // halfway through a chunk, or in the header at the start of the file.
+    _f.setPositionSync(44 + frames * 2);
+    try {
+      _f.writeFromSync(data);
+    } on FileSystemException {
+      _odd = null;
+      rethrow;
+    }
     frames += data.length ~/ 2;
     _since += data.length ~/ 2;
     if (_since >= rate * 5) {
@@ -64,10 +72,8 @@ class WavWriter {
   }
 
   void _writeHeader() {
-    final end = _f.positionSync();
     _f.setPositionSync(0);
     _f.writeFromSync(header(frames * 2, rate));
-    _f.setPositionSync(end);
     _f.flushSync();
   }
 

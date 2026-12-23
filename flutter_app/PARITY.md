@@ -13,7 +13,7 @@ Status: ✅ done and checked · 🔎 built, not yet checked on a device · 🔨 
 | --- | --- | --- |
 | Record / Stop and transcribe, Ctrl+R | app.toggle_record, start/stop_recording | ✅ (Linux, integration_test/record_test.dart) |
 | Crash-safe audio (header rewritten every 5 s; `audio.wav` the Python app also reads) | capture.Recording (mic.pcm) | ✅ |
-| Pause / resume | app.on_pause | 🔎 |
+| Pause / resume | app.on_pause | 🔎 On Linux Pause closes the microphone: frozen, it kept listening and wrote the pause into the recording at Resume (test/long_recording_test.dart) |
 | Microphone list that updates itself; Auto = USB > built-in > Bluetooth | capture.microphones, best_microphone, app.fill_mics | 🔎 |
 | Switch mic mid-recording; unplugged mic falls back to the next best | capture.Recording.switch_mic, _run_mic | 🔎 |
 | Test mic: 5 s, level meter, verdict (good / too quiet / too loud / silent), plays it back | capture.MicTest, judge_level | 🔎 |
@@ -23,13 +23,17 @@ Status: ✅ done and checked · 🔎 built, not yet checked on a device · 🔨 
 | Online call: record the computer's own sound too (Linux monitor source, Windows loopback, macOS ScreenCaptureKit; ➖ iPad) | capture._loopback, computer.pcm | ✅ Linux: parecord on @DEFAULT_MONITOR@, mixed into audio.wav while recording (engine.load's sum and clip; test/mix_test.dart), integration_test/online_call_test.dart finds a tone played into a null sink; ⬜ Windows loopback, macOS (the app says only the mic is recorded) |
 | People count (0 = Auto) for the speaker grouping | app.build_options | 🔎 |
 | Live preview transcript while recording, with live names | capture.preview, _live_names, voices.LiveNames | ✅ engine (77 s recording streamed through both apps: identical lines and names; tool/preview_check.dart); on screen 🔎 |
+| Long recordings: a call or another app taking the mic shows on screen and recording goes on after it; a mic stream that dies is reopened; full storage pauses with a message. Android listens on when another app plays sound (a call there records silence, and the silence warning says so) | capture.Recording._run_mic (reopens the mic) | 🔎 unit tests with a made-up mic (test/long_recording_test.dart); a real call not yet tried |
+| Live preview gives its memory back at Stop, and rests while the app is in the background (phones, tablets) | capture.preview | ✅ Linux: about 0.3 GB after each of six recordings (3.7 GB after three before). Flutter-only; the transcript does not use the preview |
+| Recording screen: state, time, meter and Stop beside the live text (above it on a phone); a strip with time and Stop while another meeting is open | app.py's recording view | Flutter layout ✅ widget tests from a small phone to a desktop, also with doubled text (test/recording_screen_test.dart); on devices 🔎 |
+| A recording cut short says so at the next start | app.py marks it Unfinished | Flutter-only card; `recording-log.jsonl` in the meeting folder keeps times and memory use, no words or names, and is not synced |
 | iPad: keeps recording with the screen locked or in another app (mixWithOthers), background transcription task | ios/ (Swift) | ✅ background transcription checked on an iPad 2026-12-06 (iPadOS shows progress while in another app); recording in other apps 🔎 |
 
 ## Meeting notes and references
 
 | Feature | Desktop reference | Status |
 | --- | --- | --- |
-| Topic title suggestions, source excerpts, recap templates, review and export | Flutter meeting notes UI | Flutter-only. Uses the saved transcript; no change to speech recognition. |
+| Automatic topic titles, outcome summaries, linked evidence, recap templates and export | Flutter meeting notes UI | Flutter-only. Uses the saved transcript; no change to speech recognition. |
 | Timestamped bookmarks and document links | Flutter recording and playback UI | Flutter-only. Uses the existing audio timeline. |
 | Series, follow-up history, and passage search across meetings | Flutter library UI | Flutter-only. Stores optional metadata in the existing meeting sync format. |
 | Spelling corrections with original word timings | Flutter transcript editor | Flutter-only. Saves the shared transcript format and keeps an original backup. |
@@ -110,3 +114,7 @@ Drive folder and does not change the Python reference transcription engine.
 ### Automatic voice labels (Flutter only)
 
 The installed app can use a recurring voice without asking for confirmation. This is a presentation and recap policy on top of the unchanged Python-compatible scores. A match needs 30 seconds over three stretches, two other confirmed meetings with similarity at least 0.78 each, a top-two mean of 0.84 and a 0.12 lead over alternatives, including speakers already named. These are similarity thresholds, not calibrated probabilities. The optional automaticNames field is additive. The guessed score remains so older clients and both learning paths cannot treat predictions as human training data. A correction clears the automatic label.
+
+The optional desktop language model runs after transcription in the Flutter
+summary view. It only generates recap metadata. It does not alter engine
+output, audio, speaker identification or the Python reference transcript.

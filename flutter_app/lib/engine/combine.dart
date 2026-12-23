@@ -400,9 +400,9 @@ void combineMeeting(String folder, String raw, String name, String models, {int 
   ];
   final ws = [for (final w in words) Word((w['t'] as num).toDouble(), (w['end'] as num).toDouble(), w['w'] as String)];
   final voice = spk.voiceModelPath(models);
-  final (pa, spans) = spk.embed(normalize(a), ws, voice, threads: threads,
+  final (pa, spans) = spk.embed(Ready(normalize(a)), ws, voice, threads: threads,
       progress: (_, f) => report?.call('Telling speakers apart', 0.82 + f * 0.07));
-  final (pb, _) = spk.embed(normalize(b2), ws, voice, threads: threads,
+  final (pb, _) = spk.embed(Ready(normalize(b2)), ws, voice, threads: threads,
       progress: (_, f) => report?.call('Telling speakers apart', 0.89 + f * 0.07));
   final la = levelDb(a, spans), lb = levelDb(b2, spans);
   final (x, cut) = features(pa, pb, la, lb);

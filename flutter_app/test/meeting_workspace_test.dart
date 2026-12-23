@@ -87,8 +87,8 @@ void main() {
       expect(find.text('Files & links'), findsOneWidget);
       await tester.tap(find.text('Generate summary'));
       await tester.pumpAndSettle();
-      expect(find.text('Library opening hours'), findsOneWidget);
-      expect(find.text('Possible decisions'), findsOneWidget);
+      expect(find.text('Synthetic weekly review'), findsWidgets);
+      expect(find.text('Decisions'), findsOneWidget);
       await tester.tap(find.widgetWithText(TextButton, '0:12'));
       await tester.pumpAndSettle();
       expect(player.requested, 12);

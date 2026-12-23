@@ -112,15 +112,14 @@ void setTitle(Meeting m, String title) {
     writeMeetingMetadataValue(m.folder, 'title', t);
     return;
   }
-  final target = tj;
-  Map<String, dynamic> data = {};
-  try {
-    data = jsonDecode(target.readAsStringSync()) as Map<String, dynamic>;
-  } catch (_) {}
-  data['title'] = t;
-  final tmp = File('${target.path}.ui-partial');
-  tmp.writeAsStringSync(const JsonEncoder.withIndent(' ').convert(data));
-  tmp.renameSync(target.path);
+  withMeetingMetadataLock(m.folder, () {
+    // A damaged transcript must never be replaced by a title-only file.
+    final data = jsonDecode(tj.readAsStringSync()) as Map<String, dynamic>;
+    data['title'] = t;
+    final tmp = File('${tj.path}.ui-partial');
+    tmp.writeAsStringSync(const JsonEncoder.withIndent(' ').convert(data), flush: true);
+    tmp.renameSync(tj.path);
+  });
 }
 
 /// library.export_markdown with each passage on its own (asides arrive with tidy.dart's layout).
@@ -164,7 +163,8 @@ DateTime _started(Directory d) {
 }
 
 String defaultTitle(String folderName, DateTime started) {
-  if (folderName.length > 18) {
+  if (folderName.length > 18 &&
+      !RegExp(r'^-(?:conflict|synced)-[0-9a-f]{10}(?:-[0-9]+)?$').hasMatch(folderName.substring(17))) {
     final t = folderName.substring(18).replaceAll(RegExp(r'[-_]'), ' ').trim();
     if (t.isNotEmpty) return t;
   }
@@ -182,6 +182,13 @@ Meeting? readMeeting(Directory d) {
   var title = defaultTitle(p.basename(d.path), started);
   try {
     final mj = jsonDecode(File(p.join(d.path, 'meeting.json')).readAsStringSync()) as Map<String, dynamic>;
+    // Explicit titles in either file always win, including renames from older clients.
+    // Earlier versions saved the suggestion only inside the recap.
+    final notes = mj['recorderNotes'];
+    final suggestion = mj['recapTitle'] ?? (notes is Map && notes['version'] == 1 ? notes['suggestedTitle'] : null);
+    if (title == defaultTitle('', started) && suggestion is String && suggestion.trim().isNotEmpty) {
+      title = suggestion.trim();
+    }
     if ((mj['title'] as String?)?.trim().isNotEmpty ?? false) title = (mj['title'] as String).trim();
   } catch (_) {}
   double? seconds;

@@ -45,13 +45,14 @@ String voiceModelPath(String models) => p.join(models, voiceModel);
 
 /// speakers.embed: one unit-length voice print (double precision) and (start, end) per run of words.
 /// [audio] is already normalized (see [tellApart]). Call bindSherpa() first.
-(List<Float64List>, List<Span>) embed(Float32List audio, List<Word> words, String model,
+(List<Float64List>, List<Span>) embed(Audio audio, List<Word> words, String model,
     {SpeakerProgress? progress, int threads = 6}) {
   final ex = so.SpeakerEmbeddingExtractor(
       config: so.SpeakerEmbeddingExtractorConfig(model: model, numThreads: threads, debug: false));
   final runs = units(words);
   final prints = <Float64List>[];
   final spans = <Span>[];
+  try {
   for (var n = 0; n < runs.length; n++) {
     final run = runs[n];
     if (n % 20 == 0) progress?.call('Telling speakers apart', n / runs.length);
@@ -79,15 +80,17 @@ String voiceModelPath(String models) => p.join(models, voiceModel);
     prints.add(v);
     spans.add((a, b));
   }
-  ex.free();
+  } finally {
+    ex.free(); // also when the job is stopped halfway
+  }
   return (prints, spans);
 }
 
 /// Python's audio[lo:hi] (clipped to the recording).
-Float32List _slice(Float32List audio, int lo, int hi) {
+Float32List _slice(Audio audio, int lo, int hi) {
   final s = math.min(math.max(lo, 0), audio.length);
   final e = math.min(math.max(hi, s), audio.length);
-  return Float32List.sublistView(audio, s, e);
+  return audio.slice(s, e);
 }
 
 /// speakers.centers: speech-weighted mean print of each group in [ids], unit length.
@@ -344,7 +347,7 @@ class Speakers {
 }
 
 /// speakers.assign_with_prints: set every word's speaker (people = 0 lets the voices decide how many).
-Speakers assignWithPrints(Float32List audio, List<Word> words, String model,
+Speakers assignWithPrints(Audio audio, List<Word> words, String model,
     {int people = 0, SpeakerProgress? progress, int threads = 6, GroupTrace? trace}) {
   if (words.isEmpty) return Speakers([], [], []);
   final (x, spans) = embed(audio, words, model, progress: progress, threads: threads);
@@ -358,8 +361,8 @@ Speakers assignWithPrints(Float32List audio, List<Word> words, String model,
 
 /// The speaker half of engine.tell_apart: level the whole recording as engine.normalize does, then
 /// assign speakers. Tidying, the voice library and introductions run on the result (tidy/voices/intros).
-Speakers tellApart(Float32List audio, List<Word> words, String models,
+Speakers tellApart(Int16List audio, List<Word> words, String models,
     {int people = 0, SpeakerProgress? progress, int threads = 6, GroupTrace? trace}) {
-  return assignWithPrints(normalize(audio), words, voiceModelPath(models),
+  return assignWithPrints(Levelled(audio), words, voiceModelPath(models),
       people: people, progress: progress, threads: threads, trace: trace);
 }

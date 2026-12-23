@@ -6,88 +6,163 @@ import '../record/player.dart';
 import '../record/recorder.dart';
 import '../engine/mics.dart';
 import 'bookmarks.dart';
+import 'record_bar.dart';
 
 class RecordingPanel extends StatelessWidget {
-  const RecordingPanel({super.key, required this.recorder, required this.onStop, this.lines = const [], this.note});
+  const RecordingPanel({super.key, required this.recorder, required this.onStop, this.lines = const [], this.note, this.listening = false});
   final Recorder recorder;
   final VoidCallback onStop;
   final List<PreviewLine> lines;
   final String? note;
+  final bool listening; // the live text is running
+
+  Widget _controls(BuildContext context, VoidCallback bookmark, {required bool side}) {
+    final r = recorder, theme = Theme.of(context), scheme = theme.colorScheme;
+    final paused = r.state == RecState.paused;
+    final (label, color) = recordingState(context, r);
+    final calm = r.state == RecState.recording && !r.needsAttention;
+    final state = Row(mainAxisSize: MainAxisSize.min, children: [
+      Icon(paused || r.interrupted ? Icons.pause : Icons.fiber_manual_record, size: 16, color: color),
+      const SizedBox(width: 8),
+      Flexible(child: Text(label, style: theme.textTheme.titleMedium)),
+    ]);
+    final timer = ValueListenableBuilder<int>(
+      valueListenable: r.elapsed,
+      builder: (_, s, _) => FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: side ? Alignment.centerLeft : Alignment.centerRight,
+        child: Text(clock(s.toDouble()),
+            style: (side ? theme.textTheme.displayLarge : theme.textTheme.displaySmall)
+                ?.copyWith(fontFeatures: const [FontFeature.tabularFigures()])),
+      ),
+    );
+    final stop = FilledButton.icon(
+      style: FilledButton.styleFrom(minimumSize: const Size(0, 48), backgroundColor: recordRed, foregroundColor: Colors.white),
+      icon: const Icon(Icons.stop),
+      label: const Text('Stop and transcribe'),
+      onPressed: onStop,
+    );
+    final pause = OutlinedButton.icon(
+      style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48), padding: const EdgeInsets.symmetric(horizontal: 12)),
+      icon: Icon(paused ? Icons.fiber_manual_record : Icons.pause),
+      label: Text(paused ? 'Resume' : 'Pause'),
+      onPressed: paused ? r.resume : r.pause,
+    );
+    final mark = Tooltip(
+      message: 'Save this moment to find it later (Ctrl+B or ⌘B)',
+      child: OutlinedButton.icon(
+        style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48), padding: const EdgeInsets.symmetric(horizontal: 12)),
+        icon: const Icon(Icons.bookmark_add_outlined),
+        label: const Text('Bookmark'),
+        onPressed: r.folder == null ? null : bookmark,
+      ),
+    );
+    return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (side) ...[Align(alignment: Alignment.centerLeft, child: state), timer] else
+        Row(children: [
+          Expanded(flex: 3, child: state),
+          const SizedBox(width: 12),
+          Expanded(flex: 4, child: Align(alignment: Alignment.centerRight, child: timer)),
+        ]),
+      const SizedBox(height: 12),
+      ValueListenableBuilder<double>(
+          valueListenable: r.meter,
+          builder: (_, level, _) => LevelMeter(level: r.state == RecState.recording ? level : 0)),
+      const SizedBox(height: 10),
+      if (calm)
+        Text(r.note, style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant))
+      else if (r.note.isNotEmpty)
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+              color: paused ? scheme.surfaceContainerHighest : scheme.errorContainer, borderRadius: BorderRadius.circular(8)),
+          child: Text(r.note,
+              style: theme.textTheme.bodyMedium?.copyWith(color: paused ? scheme.onSurface : scheme.onErrorContainer)),
+        ),
+      const SizedBox(height: 16),
+      stop,
+      const SizedBox(height: 8),
+      Row(children: [Expanded(child: pause), const SizedBox(width: 8), Expanded(child: mark)]),
+      const SizedBox(height: 10),
+      Text('Tell the room you are recording. California requires everyone\'s consent.',
+          style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+    ]);
+  }
+
+  Widget _liveText(BuildContext context) {
+    final theme = Theme.of(context), quiet = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('Live text', style: theme.textTheme.titleSmall),
+      if (note != null) Text(note!, style: quiet),
+      const SizedBox(height: 8),
+      Expanded(
+        child: lines.isEmpty
+            ? Align(
+                alignment: Alignment.topLeft,
+                child: Text(listening ? 'Words appear here a few seconds after someone speaks.' : '',
+                    style: theme.textTheme.bodyLarge?.copyWith(color: theme.colorScheme.onSurfaceVariant)))
+            : ListView.builder(
+                reverse: true, // newest at the bottom, and it stays in view
+                itemCount: lines.length,
+                itemBuilder: (context, i) {
+                  final line = lines[lines.length - 1 - i];
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Text.rich(TextSpan(children: [
+                      if (line.name != null)
+                        TextSpan(text: '${line.name}: ', style: TextStyle(fontWeight: FontWeight.w600, color: theme.colorScheme.primary)),
+                      TextSpan(text: line.text),
+                    ]), style: theme.textTheme.bodyLarge?.copyWith(height: 1.4)),
+                  );
+                },
+              ),
+      ),
+    ]);
+  }
 
   @override
   Widget build(BuildContext context) {
-    final r = recorder, theme = Theme.of(context);
+    final r = recorder;
     void bookmark() {
       final folder = r.folder;
       if (folder == null || !r.busy) return;
       captureLiveBookmark(context, folder, r.seconds, canEdit: () => r.busy && r.folder == folder);
     }
-    final controls = ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 520),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Text(clock(r.seconds), style: theme.textTheme.displayLarge?.copyWith(fontFeatures: const [FontFeature.tabularFigures()])),
-          const SizedBox(height: 16),
-          ValueListenableBuilder<double>(
-              valueListenable: r.meter,
-              builder: (_, level, _) => LevelMeter(level: r.state == RecState.recording ? level : 0)),
-          const SizedBox(height: 16),
-          Text(r.note, textAlign: TextAlign.center, style: theme.textTheme.bodyMedium),
-          const SizedBox(height: 24),
-          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-            OutlinedButton.icon(
-              icon: Icon(r.state == RecState.paused ? Icons.fiber_manual_record : Icons.pause),
-              label: Text(r.state == RecState.paused ? 'Resume' : 'Pause'),
-              onPressed: r.state == RecState.paused ? r.resume : r.pause,
-            ),
-            const SizedBox(width: 16),
-            FilledButton.icon(icon: const Icon(Icons.stop), label: const Text('Stop and transcribe'), onPressed: onStop),
-          ]),
-          const SizedBox(height: 12),
-          if (r.folder != null)
-            Tooltip(
-              message: 'Ctrl+B or ⌘B to bookmark',
-              child: OutlinedButton.icon(
-                icon: const Icon(Icons.bookmark_add_outlined),
-                label: const Text('Bookmark this moment'),
-                onPressed: bookmark,
-              ),
-            ),
-          const SizedBox(height: 20),
-          Text('Tell the room you are recording. California requires everyone\'s consent.',
-              style: theme.textTheme.bodySmall, textAlign: TextAlign.center),
-        ]),
-      );
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyB, control: true): bookmark,
         const SingleActivator(LogicalKeyboardKey.keyB, meta: true): bookmark,
       },
-      child: Focus(autofocus: true, child: Padding(
-      padding: const EdgeInsets.fromLTRB(28, 24, 28, 16),
-      child: Column(children: [
-        controls,
-        const SizedBox(height: 16),
-        if (note != null) Text(note!, style: theme.textTheme.bodySmall, textAlign: TextAlign.center),
-        const Divider(height: 24),
-        Expanded(
-          child: ListView.builder(
-            reverse: true, // newest at the bottom, and it stays in view
-            itemCount: lines.length,
-            itemBuilder: (context, i) {
-              final line = lines[lines.length - 1 - i];
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: Text.rich(TextSpan(children: [
-                  if (line.name != null)
-                    TextSpan(text: '${line.name}: ', style: TextStyle(fontWeight: FontWeight.w600, color: theme.colorScheme.primary)),
-                  TextSpan(text: line.text),
-                ]), style: theme.textTheme.bodyLarge?.copyWith(height: 1.4)),
-              );
-            },
-          ),
-        ),
-      ]),
-    )));
+      child: Focus(
+        autofocus: true,
+        child: LayoutBuilder(builder: (context, size) {
+          // Side by side where there is room, so the live text gets the height (an iPad on its side).
+          if (size.maxWidth >= 640) {
+            return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              SizedBox(
+                width: 320,
+                child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(20, 20, 20, 20), child: _controls(context, bookmark, side: true)),
+              ),
+              const VerticalDivider(width: 1),
+              Expanded(child: Padding(padding: const EdgeInsets.fromLTRB(24, 20, 24, 12), child: _liveText(context))),
+            ]);
+          }
+          final controls = Padding(padding: const EdgeInsets.fromLTRB(20, 16, 20, 8), child: _controls(context, bookmark, side: false));
+          // Large text or a short window: scroll, so Stop can always be reached.
+          return SingleChildScrollView(
+            child: Column(children: [
+              controls,
+              const Divider(height: 16),
+              SizedBox(
+                height: (size.maxHeight - 330).clamp(220.0, double.infinity),
+                child: Padding(padding: const EdgeInsets.fromLTRB(20, 4, 20, 8), child: _liveText(context)),
+              ),
+            ]),
+          );
+        }),
+      ),
+    );
   }
 }
 

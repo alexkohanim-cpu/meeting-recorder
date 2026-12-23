@@ -1,8 +1,11 @@
 // Engine work in a background isolate, so the window stays responsive: transcribe, redo speakers,
 // learn the names of one meeting, suggest names in all meetings, tidy all meetings.
+import 'dart:ffi';
 import 'dart:isolate';
+import 'package:ffi/ffi.dart';
 import 'audio.dart';
 import 'combine.dart';
+import 'memory.dart';
 import 'naming.dart';
 import 'pipeline.dart';
 import 'recognizer.dart';
@@ -28,8 +31,13 @@ Future<String?> runJob(JobKind kind, String target, String models,
     Future<void>? stop}) async {
   final port = ReceivePort();
   final done = ReceivePort();
-  final iso = await Isolate.spawn(_work, [kind.index, target, models, people, threads, port.sendPort, done.sendPort, second, voices.Places.overrides],
-      onError: done.sendPort);
+  // The job's isolate is busy in the speech library and reads no messages, so "stop" is a number both
+  // sides can see. Killing the isolate instead would leave its models (over 1 GB) in memory for good.
+  final halt = calloc<Int32>();
+  final ended = ReceivePort()
+    ..first.then((_) => calloc.free(halt));
+  await Isolate.spawn(_work, [kind.index, target, models, people, threads, port.sendPort, done.sendPort, second, voices.Places.overrides, halt.address],
+      onError: done.sendPort, onExit: ended.sendPort);
   port.listen((m) {
     final l = m as List;
     if (l[0] == 'found') {
@@ -40,11 +48,16 @@ Future<String?> runJob(JobKind kind, String target, String models,
   });
   // [stop] completes when the job must end early (iPadOS ended its background task): nothing is
   // saved for an unfinished transcription, so the meeting stays Unfinished to resume later.
-  stop?.then((_) => done.sendPort.send(['error', 'iPadOS stopped the work before the end. Open the meeting and try again.']));
+  var over = false;
+  stop?.then((_) {
+    if (over) return;
+    halt.value = 1;
+    done.sendPort.send(['error', 'iPadOS stopped the work before the end. Open the meeting and try again.']);
+  });
   final result = await done.first;
+  over = true;
   port.close();
   done.close();
-  iso.kill();
   if (result is List && result.isNotEmpty && result.first == 'ok') return null;
   return result is List && result.length > 1 ? '${result[1]}' : '$result';
 }
@@ -61,12 +74,17 @@ Future<void> _work(List args) async {
   final progress = args[5] as SendPort, done = args[6] as SendPort;
   final second = args[7] as String?;
   voices.Places.useOverrides(args[8] as List<String?>);
-  void report(String stage, double f) => progress.send([stage, f]);
+  final halt = Pointer<Int32>.fromAddress(args[9] as int);
+  void report(String stage, double f) {
+    if (halt.value != 0) throw StateError('Stopped.');
+    progress.send([stage, f]);
+  }
+
   // Meetings from before the voice library get their prints from the audio when needed.
   Future<voices.Prints> embed(String folder, List words) async {
     final q = loadAudio16(folder);
     final ws = [for (final w in words) Word((w['t'] as num).toDouble(), (w['end'] as num).toDouble(), w['w'] as String)];
-    final (x, spans) = spk.embed(normalize(toFloat(q)), ws, spk.voiceModelPath(models), threads: threads);
+    final (x, spans) = spk.embed(Levelled(q), ws, spk.voiceModelPath(models), threads: threads);
     return printsOf(spk.Speakers(const [], x, spans));
   }
 
@@ -115,5 +133,7 @@ Future<void> _work(List args) async {
     done.send(['ok']);
   } catch (e) {
     done.send(['error', '$e']);
+  } finally {
+    giveBackMemory();
   }
 }

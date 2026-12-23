@@ -79,8 +79,26 @@ engine can be measured as a change, not lost in noise.
 | iPad | yes (background transcription checked) | no | AVFoundation | the system's | builds; installed by hand so far |
 | Android | yes; a foreground service keeps it going with the screen off | no | MediaCodec + a windowed-sinc resampler (`AudioDecode.kt`) | the system's | CI builds the APK and imports on an emulator; not yet tried on a phone |
 
+## Memory
+
+The speech models take 1 to 2 GB while they are loaded, and they belong to the native library, not to
+Dart. Two rules follow:
+
+- **Free them before the isolate ends.** `Isolate.kill()` frees nothing native: up to 0.4.0 every
+  recording left its live preview's models behind until the app was closed (3.7 GB after three short
+  recordings), and so did a stopped transcription. Long work checks a stop flag and frees in `finally`.
+- **Ask for the pages back** (`engine/memory.dart`). Without it, Linux kept 3 GB after six recordings
+  although everything had been freed.
+
+`recording-log.jsonl` in a meeting's folder has the time, seconds recorded and memory use once a
+minute and at every event, so a recording that ends early can be explained afterwards.
+
 ## Known dead ends
 
+- Pausing a recording on Linux by freezing `parecord` (what the record plugin does): the sound server
+  keeps the sound for it and delivers it at Resume, so the pause ends up in the recording.
+- Ending the live preview with `Isolate.kill()` after a timeout: on a slow device it hits before the
+  models are freed. Set the shared stop flag and let it finish.
 - Ranking speech models by plain word error rate against a phone recorder's transcript: those
   transcripts drop words. Count a word as right when two of three other models heard it.
 - Whisper turbo, Canary, Qwen3 and others as an accuracy pass: none beat the Parakeets here, and all
