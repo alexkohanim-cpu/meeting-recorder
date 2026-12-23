@@ -12,7 +12,10 @@ import 'google_meetings.dart';
 /// Google authentication is shared with voice sync. Consent to send meeting content is
 /// separate and belongs to the selected Google account on this device.
 class MeetingSyncController extends ChangeNotifier {
-  MeetingSyncController(this._notes, this._settings, this._blocked, this._protectReplacement, this._refresh);
+  MeetingSyncController(this._notes, this._settings, this._blocked, this._protectReplacement, this._refresh, {this.hold});
+
+  /// True while a recording runs: sync waits, so the device's memory and processor go to the meeting.
+  final bool Function()? hold;
 
   final String _notes;
   final Settings _settings;
@@ -98,7 +101,7 @@ class MeetingSyncController extends ChangeNotifier {
 
   Future<void> syncNow() async {
     final approved = account;
-    if (approved == null || busy || _disposed) return;
+    if (approved == null || busy || _disposed || (hold?.call() ?? false)) return;
     busy = true;
     error = null;
     _notify();

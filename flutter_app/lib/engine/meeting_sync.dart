@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
+import 'file_hash.dart';
 import 'library.dart';
 import 'meeting_attachments.dart';
 import 'meeting_metadata.dart';
@@ -119,8 +120,16 @@ class _Asset {
   final int bytes;
   String get key => 'blob-$hash';
 
-  static Future<_Asset> read(File file) async =>
-      _Asset((await sha256.bind(file.openRead()).first).toString(), await file.length());
+  static Future<_Asset> read(File file) async {
+    final result = await hashFile(file.path);
+    return _Asset(result.hash, result.bytes);
+  }
+
+  /// A meeting's own file: read again only when its size or time changed.
+  static Future<_Asset> remembered(Directory dir, String name, HashCache cache) async {
+    final result = await cache.read(File(p.join(dir.path, name)), '${p.basename(dir.path)}/$name');
+    return _Asset(result.hash, result.bytes);
+  }
 
   Map<String, Object> json() => {'sha256': hash, 'bytes': bytes};
 
@@ -354,6 +363,8 @@ Future<MeetingSyncResult> _sync(Directory root, Directory work, MeetingCloud clo
   File receipt(String hash) => File(p.join(seen.path, hash));
   final revisions = <String, _Revision>{};
   final locals = <_Local>[];
+  final hashes = HashCache(File(p.join(work.path, 'hashes.json')));
+  var visited = false;
   try {
     // Drive lists immutable keys. Reuse only verified objects still in that
     // listing, independently of receipts (which track applied heads).
@@ -416,7 +427,7 @@ Future<MeetingSyncResult> _sync(Directory root, Directory work, MeetingCloud clo
       final existing = File(p.join(dir.path, _marker)).existsSync() ? _Local.open(dir) : null;
       if (existing != null) locals.add(existing);
       final assets = {
-        for (final name in stats.keys) name: await _Asset.read(File(p.join(dir.path, name))),
+        for (final name in stats.keys) name: await _Asset.remembered(dir, name, hashes),
       };
       if (blocked(dir.path) || !_sameStats(stats, dir)) {
         result.deferred++;
@@ -475,6 +486,9 @@ Future<MeetingSyncResult> _sync(Directory root, Directory work, MeetingCloud clo
       result.uploaded++;
     }
 
+    visited = result.deferred == 0;
+    hashes.save(complete: visited); // before the downloads: they can fail, and the reading is done
+
     final heads = _heads(revisions).values.toList()..sort((a, b) => a.hash.compareTo(b.hash));
     for (final revision in heads) {
       if (receipt(revision.hash).existsSync() ||
@@ -490,7 +504,7 @@ Future<MeetingSyncResult> _sync(Directory root, Directory work, MeetingCloud clo
       final stats = candidate == null ? null : _stats(candidate.dir);
       final base = revisions[candidate?.base];
       final canReplace = candidate != null && base != null &&
-          base.sameFiles({for (final name in stats!.keys) name: await _Asset.read(File(p.join(candidate.dir.path, name)))});
+          base.sameFiles({for (final name in stats!.keys) name: await _Asset.remembered(candidate.dir, name, hashes)});
       if (canReplace && (blocked(candidate.dir.path) || !_sameStats(stats, candidate.dir))) {
         result.deferred++;
         continue;
@@ -561,6 +575,7 @@ Future<MeetingSyncResult> _sync(Directory root, Directory work, MeetingCloud clo
     }
     return result;
   } finally {
+    hashes.save(complete: visited);
     scratch.deleteSync(recursive: true);
   }
 }

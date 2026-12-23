@@ -16,6 +16,7 @@ import '../engine/mix.dart';
 import '../engine/wav_writer.dart';
 import 'bluetooth.dart';
 import 'computer_sound.dart';
+import 'recording_log.dart';
 import 'stay_running.dart';
 
 enum RecState { idle, recording, paused }
@@ -36,9 +37,11 @@ String localIso(DateTime d) => folderStamp(d).replaceFirst('_', 'T').replaceFirs
     RegExp(r'T(\d{2})(\d{2})(\d{2})$'), (m) => 'T${m[1]}:${m[2]}:${m[3]}');
 
 class Recorder extends ChangeNotifier {
-  Recorder({this.chosen, Bluetooth? bluetooth, this.onBluetoothInUse}) : bt = bluetooth ?? Bluetooth();
+  Recorder({this.chosen, Bluetooth? bluetooth, this.onBluetoothInUse, AudioRecorder? recorder})
+      : bt = bluetooth ?? Bluetooth(),
+        _rec = recorder ?? AudioRecorder();
 
-  final AudioRecorder _rec = AudioRecorder();
+  final AudioRecorder _rec;
   List<Mic> mics = [];
   String? chosen; // a mic id, a Bluetooth headset ('bt:<card>'), or null for Auto
   final Bluetooth bt;
@@ -54,10 +57,24 @@ class Recorder extends ChangeNotifier {
   String note = '';
   double level = 0; // 0..1 for the meter
   /// The meter on its own, so it can redraw smoothly without the rest of the window (a phone
-  /// could not rebuild the whole screen for every bit of sound). Listeners hear about the timer
-  /// once a second and about everything else as it happens.
+  /// could not rebuild the whole screen for every bit of sound). So does the timer, once a second.
+  /// Listeners of the recorder itself hear about everything else as it happens.
   final meter = ValueNotifier<double>(0);
-  int _shownSecond = -1;
+  final elapsed = ValueNotifier<int>(0); // whole seconds recorded
+
+  /// The system took the microphone (a phone call, another app): nothing is recorded until it gives
+  /// it back, which the recorder keeps asking for.
+  bool interrupted = false;
+  StreamSubscription<RecordState>? _states;
+  DateTime? _lastChunk; // sound arrives many times a second, even in a silent room
+  DateTime? _lastTry;
+  bool _checking = false, _full = false, _resuming = false;
+  int _checks = 0;
+  RecordingLog? trail;
+
+  /// No sound at all for this long means the microphone's stream died, not that the room is quiet.
+  static const stalled = Duration(seconds: 8);
+  static const tryAgain = Duration(seconds: 10);
   DateTime? _lastSound;
   WavWriter? _wav;
   StreamSubscription<Uint8List>? _sub;
@@ -166,6 +183,10 @@ class Recorder extends ChangeNotifier {
         autoGain: false,
         echoCancel: false,
         noiseSuppress: false,
+        // The defaults pause and wait for the app to ask again, so answering a call ended the
+        // recording while the screen still said "Recording".
+        audioInterruption: AudioInterruptionMode.pauseResume,
+        audioRouteChange: AudioRouteChangeMode.follow,
         iosConfig: const IosRecordConfig(categoryOptions: [
           IosAudioCategoryOption.mixWithOthers,
           IosAudioCategoryOption.defaultToSpeaker,
@@ -195,6 +216,11 @@ class Recorder extends ChangeNotifier {
     }));
     folder = dir.path;
     _wav = WavWriter(p.join(dir.path, 'audio.wav'));
+    elapsed.value = 0;
+    interrupted = _full = false;
+    _checks = 0;
+    trail = RecordingLog(dir.path);
+    _states ??= _rec.onStateChanged().listen(_onState, onError: (Object _) {});
     _lastSound = DateTime.now();
     final problem = await _headsetOn();
     try {
@@ -220,6 +246,7 @@ class Recorder extends ChangeNotifier {
       }
     }
     state = RecState.recording;
+    trail?.add('started', seconds: 0);
     note = problem == null ? _recordingNote : '$problem $_recordingNote';
     WakelockPlus.enable().catchError((_) {});
     await StayRunning.hold('record', 'Recording', mic: true); // Android: on with the screen off
@@ -231,9 +258,18 @@ class Recorder extends ChangeNotifier {
   Future<void> _open(Mic? mic) async {
     final stream = await _rec.startStream(_config(mic));
     activeId = mic?.id;
+    _lastChunk = DateTime.now();
+    void lost() => _lastChunk = DateTime.fromMillisecondsSinceEpoch(0); // the next check opens it again
     _sub = stream.listen((chunk) {
+      _lastChunk = DateTime.now();
+      if (state == RecState.paused) return; // Paused means nothing is recorded, whatever the system does
       final mixed = _mixer?.mix(chunk) ?? chunk; // the meter and the silence warning stay on the mic
-      _wav?.add(mixed);
+      try {
+        _wav?.add(mixed);
+      } on FileSystemException {
+        _storageFull();
+        return;
+      }
       if (state == RecState.recording) onAudio?.call(mixed);
       final d = ByteData.sublistView(chunk);
       var s = 0.0;
@@ -247,11 +283,50 @@ class Recorder extends ChangeNotifier {
       final db = 20 * log(max(rms, 1e-6)) / ln10;
       level = ((db + 60) / 60).clamp(0.0, 1.0);
       meter.value = level;
-      final whole = seconds.floor();
-      if (whole != _shownSecond) {
-        _shownSecond = whole;
-        notifyListeners();
-      }
+      elapsed.value = seconds.floor();
+    }, onError: (Object _) => lost(), onDone: lost);
+  }
+
+  /// The system paused, resumed or ended the recording by itself.
+  void _onState(RecordState now) {
+    if (state == RecState.paused && now == RecordState.record && !_resuming && !_switching) {
+      // Paused during a call: the system starts the microphone again after it, but the user did not.
+      _rec.pause().catchError((Object _) {});
+      return;
+    }
+    if (state != RecState.recording || _switching) return; // our own Pause, Stop or change of mic
+    switch (now) {
+      case RecordState.pause:
+        if (interrupted) return;
+        interrupted = true;
+        _lastTry = DateTime.now();
+        level = 0;
+        meter.value = 0;
+        trail?.add('interrupted', seconds: seconds);
+        note = 'A call or another app is using the microphone. Recording goes on by itself when it is free.';
+      case RecordState.record:
+        if (!interrupted) return;
+        interrupted = false;
+        _lastSound = _lastChunk = DateTime.now();
+        trail?.add('recording again', seconds: seconds);
+        note = _recordingNote;
+      case RecordState.stop:
+        interrupted = false;
+        _lastChunk = DateTime.fromMillisecondsSinceEpoch(0);
+        trail?.add('ended by the system', seconds: seconds);
+        return;
+    }
+    notifyListeners();
+  }
+
+  void _storageFull() {
+    if (_full) return;
+    _full = true;
+    trail?.add('storage full', seconds: seconds);
+    pause().then((_) {
+      note = 'This device is out of storage, so recording is paused. Everything so far is saved. '
+          'Free some space, then press Resume.';
+      notifyListeners();
     });
   }
 
@@ -265,8 +340,35 @@ class Recorder extends ChangeNotifier {
 
   /// Every 2 s: the mic list, a vanished mic (fall back), and silence.
   Future<void> _check() async {
+    if (!busy || _switching || _checking) return;
+    _checking = true;
+    try {
+      await _look();
+    } finally {
+      _checking = false;
+    }
+  }
+
+  Future<void> _look() async {
+    final now = DateTime.now();
+    if (_checks++ % 30 == 0) trail?.add(state.name, seconds: seconds); // once a minute
+    if (state == RecState.recording && interrupted) {
+      // Not every interruption says when it is over. While a call has the microphone this just fails.
+      if (now.difference(_lastTry ?? now) < tryAgain) return;
+      _lastTry = now;
+      try {
+        await _rec.resume();
+      } catch (_) {}
+      return;
+    }
+    if (state == RecState.recording && now.difference(_lastChunk ?? now) >= stalled) {
+      trail?.add('microphone stopped answering', seconds: seconds);
+      await refreshMics();
+      if (state == RecState.recording && !_switching) await _switch(wanted, because: 'The microphone stopped answering');
+      return;
+    }
+    if (_checks.isOdd) await refreshMics();
     if (!busy || _switching) return;
-    await refreshMics();
     if (state == RecState.recording && activeId != null && !mics.any((m) => m.id == activeId)) {
       final gone = note;
       await _switch(auto, because: 'The microphone was disconnected');
@@ -292,6 +394,8 @@ class Recorder extends ChangeNotifier {
     } catch (e) {
       note = 'Could not switch microphones: $e';
     } finally {
+      interrupted = false;
+      _lastChunk = DateTime.now(); // give it time before trying again
       _switching = false;
       notifyListeners();
     }
@@ -312,8 +416,10 @@ class Recorder extends ChangeNotifier {
 
   Future<void> pause() async {
     if (state != RecState.recording) return;
+    state = RecState.paused; // first, so the recorder's own report of the pause is not an interruption
+    interrupted = false;
     await _rec.pause();
-    state = RecState.paused;
+    trail?.add('paused', seconds: seconds);
     level = 0;
     meter.value = 0;
     note = 'Paused. Nothing is recorded until you press Resume.';
@@ -323,9 +429,20 @@ class Recorder extends ChangeNotifier {
   Future<void> resume() async {
     if (state != RecState.paused) return;
     _mixer?.clear(); // nothing from the pause slips in
-    await _rec.resume();
+    _full = false;
+    _resuming = true;
+    try {
+      await _rec.resume();
+    } catch (e) {
+      note = 'Could not start the microphone again: $e. Press Resume to try once more, or Stop to keep what is recorded.';
+      notifyListeners();
+      return;
+    } finally {
+      _resuming = false;
+    }
     state = RecState.recording;
-    _lastSound = DateTime.now();
+    trail?.add('resumed', seconds: seconds);
+    _lastSound = _lastChunk = DateTime.now();
     note = _recordingNote;
     notifyListeners();
   }
@@ -340,7 +457,13 @@ class Recorder extends ChangeNotifier {
     _computerSub = null;
     _computer = null;
     _mixer = null;
-    _wav?.close();
+    trail?.add('stopped', seconds: seconds);
+    trail = null;
+    try {
+      _wav?.close();
+    } on FileSystemException {
+      // Out of storage: the sound is in the file, and its header is at most a few seconds old.
+    }
     final done = folder;
     if (done != null) {
       try {
@@ -354,6 +477,7 @@ class Recorder extends ChangeNotifier {
     WakelockPlus.disable().catchError((_) {});
     await StayRunning.release('record');
     state = RecState.idle;
+    interrupted = false;
     await releaseBluetooth();
     level = 0;
     meter.value = 0;
@@ -406,16 +530,23 @@ class Recorder extends ChangeNotifier {
   @override
   void dispose() {
     _poll?.cancel();
+    _states?.cancel();
     meter.dispose();
+    elapsed.dispose();
     _rec.dispose();
     super.dispose();
   }
 }
 
-/// Recordings cut short by a crash: fix the WAV header and mark them finished.
-void recoverUnfinished(String notes, {String? except}) {
+typedef Recovered = ({String folder, double seconds});
+
+/// Recordings cut short by a crash: fix the WAV header and mark them finished. Returns them, so the
+/// window can say what happened. One written to a moment ago may be running in another window: it is
+/// left alone, and the caller looks again a little later.
+List<Recovered> recoverUnfinished(String notes, {String? except, Duration quiet = const Duration(seconds: 10)}) {
   final dir = Directory(notes);
-  if (!dir.existsSync()) return;
+  final found = <Recovered>[];
+  if (!dir.existsSync()) return found;
   for (final d in dir.listSync().whereType<Directory>()) {
     if (d.path == except) continue;
     final meta = File(p.join(d.path, 'meeting.json'));
@@ -423,14 +554,20 @@ void recoverUnfinished(String notes, {String? except}) {
     if (!meta.existsSync() || !wav.existsSync()) continue;
     try {
       if (readMeetingMetadata(d.path)['finished'] != false) continue;
+      if (DateTime.now().difference(wav.lastModifiedSync()).abs() < quiet) continue;
       editMeetingMetadata(d.path, (j, save) {
         if (j['finished'] != false) return;
-        j['seconds'] = WavWriter.repair(wav.path);
+        final seconds = WavWriter.repair(wav.path);
+        j['seconds'] = seconds;
         j['finished'] = true;
+        j['interrupted'] = true;
         save();
+        found.add((folder: d.path, seconds: seconds));
+        RecordingLog(d.path).add('recovered at the next start', seconds: seconds);
       });
     } catch (_) {}
   }
+  return found;
 }
 
 /// Test recordings as WAV bytes, for playing back.

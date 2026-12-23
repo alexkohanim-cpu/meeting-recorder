@@ -54,7 +54,13 @@ class WavWriter {
       _odd = data.last;
       data = Uint8List.sublistView(data, 0, data.length - 1);
     }
-    _f.writeFromSync(data);
+    try {
+      _f.writeFromSync(data);
+    } on FileSystemException {
+      _odd = null;
+      _f.setPositionSync(44 + frames * 2); // drop a half-written chunk, so later sound stays aligned
+      rethrow;
+    }
     frames += data.length ~/ 2;
     _since += data.length ~/ 2;
     if (_since >= rate * 5) {

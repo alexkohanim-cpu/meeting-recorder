@@ -12,6 +12,8 @@ import '../engine/combine.dart' show decodeSecond;
 import '../engine/import.dart';
 import '../engine/job.dart';
 import '../engine/library.dart';
+import '../engine/library_index.dart';
+import '../engine/preview_text.dart';
 import '../engine/meeting_notes.dart';
 import '../engine/preview.dart';
 import '../engine/recognizer.dart';
@@ -40,7 +42,38 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
+  LibraryIndex? library;
+  bool _visible = true;
+  bool _toggling = false; // Record or Stop is being handled: a second tap must not start another
+  List<Recovered> recovered = []; // recordings cut short last time, until the notice is dismissed
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _visible = state != AppLifecycleState.paused && state != AppLifecycleState.hidden;
+    final r = recorder;
+    if (r?.busy ?? false) r!.trail?.add('app ${state.name}', seconds: r.seconds);
+    if (state == AppLifecycleState.resumed) refresh();
+    if (!onMobile) return;
+    // Nobody reads the live text in the background, and its speech models are over 1 GB: enough for
+    // iPadOS to choose this app when another one needs memory. The recording itself needs very little.
+    _previewRest?.cancel();
+    if (state == AppLifecycleState.paused && (r?.busy ?? false)) {
+      _previewRest = Timer(const Duration(seconds: 10), () => _stopPreview('Live text rests while the app is in the background.'));
+    } else if (state == AppLifecycleState.resumed && (r?.busy ?? false) && preview == null && !_previewOff) {
+      _startPreview();
+    }
+  }
+
+  @override
+  void didHaveMemoryPressure() {
+    final r = recorder;
+    if (r == null || !r.busy) return;
+    r.trail?.add('low memory', seconds: r.seconds);
+    if (preview == null) return;
+    _previewOff = true;
+    _stopPreview('Live text is off to save memory. Everything is still being recorded.');
+  }
   Paths? paths;
   Settings? settings;
   Recorder? recorder;
@@ -136,10 +169,19 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     () async {
       final p = await Paths.resolve();
       final s = await Settings.load();
-      recoverUnfinished(p.notes);
+      recovered = recoverUnfinished(p.notes);
+      // One written to seconds ago was left alone (another window may be recording): look once more.
+      Timer(const Duration(seconds: 15), () {
+        if (!mounted) return;
+        final late = recoverUnfinished(p.notes, except: recorder?.folder);
+        if (late.isEmpty) return;
+        setState(() => recovered = [...recovered, ...late]);
+        refresh();
+      });
       final r = Recorder(chosen: s.get<String>('mic'), onBluetoothInUse: (m) => s.set('bt_restore', m.isEmpty ? null : m))
         ..addListener(() => setState(() {}));
       VoiceSync.instance.onChanged = refresh; // names from other devices show in the list
@@ -152,6 +194,7 @@ class _HomePageState extends State<HomePage> {
       await r.refreshMics();
       setState(() {
         paths = p;
+        library = LibraryIndex(p.notes);
         settings = s;
         recorder = r;
         meetingSync = MeetingSyncController(p.notes, s, (folder) {
@@ -160,19 +203,23 @@ class _HomePageState extends State<HomePage> {
         }, (folder) {
           final id = pth.basename(folder);
           return id == selected || id == _pageOpen;
-        }, refresh);
+        }, refresh, hold: () => r.busy);
       });
       unawaited(meetingSync!.start());
       refresh();
       timer = Timer.periodic(const Duration(seconds: 4), (_) {
+        if (r.busy || !_visible) return; // the meeting being recorded comes first; Stop looks again
         refresh();
-        if (!r.busy) r.refreshMics();
+        r.refreshMics();
       });
     }();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _previewRest?.cancel();
+    preview?.stop();
     _changed.dispose();
     timer?.cancel();
     meetingSync?.dispose();
@@ -182,10 +229,10 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> refresh() async {
-    final p = paths;
-    if (p == null) return;
-    final list = await compute(scanLibrary, p.notes);
-    if (mounted) setState(() => meetings = list);
+    final lib = library;
+    if (lib == null) return;
+    await lib.refresh();
+    if (mounted && !identical(meetings, lib.meetings)) setState(() => meetings = lib.meetings);
   }
 
   Meeting? get current => meetings.where((m) => m.id == selected).firstOrNull;
@@ -279,7 +326,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   LivePreview? preview;
-  final previewLines = <PreviewLine>[];
+  final liveText = PreviewText();
   String? previewNote;
 
   String? allJob; // Suggest names / Tidy short bits in all meetings / Reading an imported file
@@ -336,6 +383,35 @@ class _HomePageState extends State<HomePage> {
     }
     await StayRunning.release('models');
     if (mounted) setState(() => allJob = null);
+  }
+
+  /// The app closed during a recording last time: say so, and that the sound is safe.
+  Widget recoveredCard(BuildContext context) {
+    final last = recovered.last;
+    final m = meetings.where((x) => x.folder == last.folder).firstOrNull;
+    return Card(
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Your last recording was cut short', style: Theme.of(context).textTheme.titleSmall),
+          const SizedBox(height: 4),
+          Text('The app closed while it was recording. The first ${clock(last.seconds)} is saved.',
+              style: Theme.of(context).textTheme.bodySmall),
+          Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+            TextButton(onPressed: () => setState(() => recovered = []), child: const Text('Dismiss')),
+            if (m != null)
+              FilledButton.tonal(
+                onPressed: () {
+                  setState(() => recovered = []);
+                  openMeetingReference(m, null);
+                },
+                child: const Text('Open it'),
+              ),
+          ]),
+        ]),
+      ),
+    );
   }
 
   Widget modelsCard(BuildContext context) => Card(
@@ -479,21 +555,30 @@ class _HomePageState extends State<HomePage> {
       );
 
   Future<void> toggleRecord() async {
+    if (_toggling) return;
+    _toggling = true;
+    try {
+      await (recorder?.busy ?? false ? _stopRecording() : _startRecording());
+    } finally {
+      _toggling = false;
+    }
+  }
+
+  Future<void> _stopRecording() async {
+    final r = recorder!;
+    final live = _detachPreview();
+    final folder = await r.stop();
+    await refresh();
+    if (!mounted) return;
+    final m = meetings.where((x) => x.folder == folder).firstOrNull;
+    if (m != null) setState(() => selected = m.id);
+    await live; // the live text's speech models leave memory before the transcript loads them again
+    if (m != null && mounted) unawaited(transcribeMeeting(m));
+  }
+
+  Future<void> _startRecording() async {
     final r = recorder, p = paths;
     if (r == null || p == null) return;
-    if (r.busy) {
-      r.onAudio = null;
-      preview?.stop();
-      preview = null;
-      final folder = await r.stop();
-      await refresh();
-      final m = meetings.where((x) => x.folder == folder).firstOrNull;
-      if (m != null) {
-        setState(() => selected = m.id);
-        transcribeMeeting(m);
-      }
-      return;
-    }
     await player.unload();
     final error = await r.start(p.notes, online: !onMobile && (settings?.get<bool>('online') ?? false));
     if (error != null) {
@@ -501,36 +586,65 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     await refresh();
+    if (!mounted) return;
     setState(() {
       selected = meetings.where((x) => x.folder == r.folder).firstOrNull?.id ?? selected;
-      previewLines.clear();
+      liveText.clear();
+      _previewOff = false;
       if (!_wide) {
         // a phone: show the recording (timer, meter, live text) instead of leaving the list up
         final m = meetings.where((x) => x.folder == r.folder).firstOrNull;
         if (m != null) WidgetsBinding.instance.addPostFrameCallback((_) => openPage(m));
       }
-      previewNote = 'Starting the live preview…';
     });
-    final live = await LivePreview.start(p.models, (line) {
-      if (!mounted) return;
-      setState(() {
-        final last = previewLines.isEmpty ? null : previewLines.last;
-        if (last != null && line.name != null && last.name == line.name) {
-          previewLines[previewLines.length - 1] = PreviewLine('${last.text} ${line.text}', line.name); // same person carrying on
-        } else {
-          previewLines.add(line);
-        }
+    unawaited(_startPreview());
+  }
+
+  Timer? _previewRest;
+  bool _previewOff = false; // memory ran low: no live text for the rest of this recording
+  bool _previewStarting = false;
+
+  Future<void> _startPreview() async {
+    final r = recorder, p = paths;
+    if (r == null || p == null || preview != null || _previewStarting) return;
+    _previewStarting = true;
+    final folder = r.folder;
+    setState(() => previewNote = 'Starting the live preview…');
+    LivePreview? live;
+    try {
+      live = await LivePreview.start(p.models, (line) {
+        if (mounted) setState(() => liveText.add(line));
       });
-    });
-    if (!mounted) return;
-    if (r.busy && live != null) {
+    } finally {
+      _previewStarting = false;
+    }
+    if (!mounted || !r.busy || r.folder != folder || _previewOff) {
+      await live?.stop();
+      return;
+    }
+    if (live != null) {
       preview = live;
       r.onAudio = live.add;
-      setState(() => previewNote = 'Rough live preview. A name appears when a voice clearly matches someone you have named; the transcript sorts out everyone else.');
-    } else {
-      live?.stop();
-      setState(() => previewNote = live == null ? 'No live preview: the speech models are not on this device yet.' : null);
     }
+    setState(() => previewNote = live == null
+        ? 'No live preview: the speech models are not on this device yet.'
+        : 'Rough live preview. A name appears when a voice clearly matches someone you have named; the transcript sorts out everyone else.');
+  }
+
+  /// Stop feeding the preview; the future completes when its models are out of memory.
+  Future<void> _detachPreview() {
+    _previewRest?.cancel();
+    final live = preview;
+    preview = null;
+    recorder?.onAudio = null;
+    return live?.stop() ?? Future.value();
+  }
+
+  Future<void> _stopPreview(String why) async {
+    final r = recorder;
+    r?.trail?.add('live text off', seconds: r.seconds);
+    if (mounted) setState(() => previewNote = why);
+    await _detachPreview();
   }
 
   void toast(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
@@ -648,7 +762,7 @@ class _HomePageState extends State<HomePage> {
         job: jobs[m.id],
         recording: recorder?.folder == m.folder,
         snippet: snippet(m),
-        liveSeconds: recorder?.folder == m.folder ? recorder!.seconds : null,
+        elapsed: recorder?.folder == m.folder ? recorder!.elapsed : null,
         onTap: () {
           openMeetingReference(m, null);
         },
@@ -658,6 +772,7 @@ class _HomePageState extends State<HomePage> {
     return Column(children: [
       recordBar(context),
       if (paths != null && allJob == null && modelsToGet(paths!.models).isNotEmpty) modelsCard(context),
+      if (recovered.isNotEmpty) recoveredCard(context),
       if (allJob != null)
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
@@ -714,7 +829,7 @@ class _HomePageState extends State<HomePage> {
   Widget detail(Meeting m) {
     final r = recorder;
     if (r != null && r.folder == m.folder) {
-      return RecordingPanel(recorder: r, onStop: toggleRecord, lines: previewLines, note: previewNote);
+      return RecordingPanel(recorder: r, onStop: toggleRecord, lines: liveText.lines, note: previewNote);
     }
     final source = _sourcePassage?.id == m.id ? _sourcePassage : null;
     return MeetingView(
@@ -797,18 +912,22 @@ class MeetingRow extends StatelessWidget {
       this.onLongPress,
       this.job,
       this.recording = false,
-      this.liveSeconds,
+      this.elapsed,
       this.snippet});
   final Meeting meeting;
   final bool selected, recording;
   final Progress? job;
   final String? snippet;
-  final double? liveSeconds; // the recording's length so far, while it records
+  final ValueListenable<int>? elapsed; // the recording's length so far, while it records
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => elapsed == null
+      ? _row(context, null)
+      : ValueListenableBuilder<int>(valueListenable: elapsed!, builder: (context, s, _) => _row(context, s.toDouble()));
+
+  Widget _row(BuildContext context, double? live) {
     final m = meeting, scheme = Theme.of(context).colorScheme;
     final (label, color) = recording
         ? ('Recording…', const Color(0xFFC62828))
@@ -820,7 +939,7 @@ class MeetingRow extends StatelessWidget {
                 ? ('Ready', scheme.primary)
                 : ('Unfinished', scheme.error);
     final conflictCopy = RegExp(r'-conflict-[0-9a-f]{10}(?:-[0-9]+)?$').hasMatch(m.id);
-    final meta = [if (conflictCopy) 'Conflicting copy', whenText(m.started), clock(liveSeconds ?? m.seconds), m.peopleText];
+    final meta = [if (conflictCopy) 'Conflicting copy', whenText(m.started), clock(live ?? m.seconds), m.peopleText];
     return ListTile(
       selected: selected,
       onTap: onTap,

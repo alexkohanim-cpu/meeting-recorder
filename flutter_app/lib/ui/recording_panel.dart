@@ -25,7 +25,10 @@ class RecordingPanel extends StatelessWidget {
     final controls = ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 520),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Text(clock(r.seconds), style: theme.textTheme.displayLarge?.copyWith(fontFeatures: const [FontFeature.tabularFigures()])),
+          ValueListenableBuilder<int>(
+              valueListenable: r.elapsed,
+              builder: (_, seconds, _) => Text(clock(seconds.toDouble()),
+                  style: theme.textTheme.displayLarge?.copyWith(fontFeatures: const [FontFeature.tabularFigures()]))),
           const SizedBox(height: 16),
           ValueListenableBuilder<double>(
               valueListenable: r.meter,

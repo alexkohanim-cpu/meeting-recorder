@@ -94,23 +94,31 @@ void process(String folder, String models, {int people = 0, int threads = 6, Rep
   final fill = missingModels(models, fillFolder).isEmpty;
   final share = fill ? 0.45 : 0.8;
   var rec = Recognizer(models, threads: threads);
-  var ws = rec.words(q, (f) {
-    report?.call('Writing the transcript', f * share);
-    return true;
-  })!;
-  rec.free();
+  List<Word> ws;
+  try {
+    ws = rec.words(q, (f) {
+      report?.call('Writing the transcript', f * share);
+      return true;
+    })!;
+  } finally {
+    rec.free(); // also when the job is stopped halfway (report throws)
+  }
   var model = asrName;
   if (fill) {
     rec = Recognizer(models, threads: threads, folder: fillFolder);
-    final other = rec.words(q, (f) {
-      report?.call('Checking for missed words', share + f * 0.35);
-      return true;
-    })!;
-    rec.free();
+    final List<Word> other;
+    try {
+      other = rec.words(q, (f) {
+        report?.call('Checking for missed words', share + f * 0.35);
+        return true;
+      })!;
+    } finally {
+      rec.free();
+    }
     ws = fillGaps(ws, other);
     model += '+gaps-from-v2';
   }
-  final s = tellApart(toFloat(q), ws, models, people: people, threads: threads,
+  final s = tellApart(q, ws, models, people: people, threads: threads,
       progress: (stage, f) => report?.call(stage, 0.8 + f * 0.18));
   final words = wordMaps(ws);
   if (words.isEmpty) {
@@ -143,7 +151,7 @@ void respeak(String folder, String models, {int people = 0, int threads = 6, Rep
   final words = [for (final w in old['words'] as List) Map<String, dynamic>.from(w as Map)];
   final before = [for (final w in words) (w['spk'] as num).toInt()];
   final ws = [for (final w in words) Word((w['t'] as num).toDouble(), (w['end'] as num).toDouble(), w['w'] as String)];
-  final s = tellApart(toFloat(q), ws, models, people: people, threads: threads,
+  final s = tellApart(q, ws, models, people: people, threads: threads,
       progress: (stage, f) => report?.call(stage, f * 0.98));
   for (var i = 0; i < words.length; i++) {
     words[i]['spk'] = ws[i].spk;

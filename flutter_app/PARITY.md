@@ -23,6 +23,9 @@ Status: ✅ done and checked · 🔎 built, not yet checked on a device · 🔨 
 | Online call: record the computer's own sound too (Linux monitor source, Windows loopback, macOS ScreenCaptureKit; ➖ iPad) | capture._loopback, computer.pcm | ✅ Linux: parecord on @DEFAULT_MONITOR@, mixed into audio.wav while recording (engine.load's sum and clip; test/mix_test.dart), integration_test/online_call_test.dart finds a tone played into a null sink; ⬜ Windows loopback, macOS (the app says only the mic is recorded) |
 | People count (0 = Auto) for the speaker grouping | app.build_options | 🔎 |
 | Live preview transcript while recording, with live names | capture.preview, _live_names, voices.LiveNames | ✅ engine (77 s recording streamed through both apps: identical lines and names; tool/preview_check.dart); on screen 🔎 |
+| Long recordings: a call or another app taking the mic shows on screen and recording goes on after it; a mic stream that dies is reopened; full storage pauses with a message | capture.Recording._run_mic (reopens the mic) | 🔎 unit tests with a made-up mic (test/long_recording_test.dart); a real call not yet tried |
+| Live preview gives its memory back at Stop, and rests while the app is in the background (phones, tablets) | capture.preview | ✅ Linux: about 0.3 GB after each of six recordings (3.7 GB after three before). Flutter-only; the transcript does not use the preview |
+| A recording cut short says so at the next start | app.py marks it Unfinished | Flutter-only card; `recording-log.jsonl` in the meeting folder keeps times and memory use, no words or names, and is not synced |
 | iPad: keeps recording with the screen locked or in another app (mixWithOthers), background transcription task | ios/ (Swift) | ✅ background transcription checked on an iPad 2026-12-06 (iPadOS shows progress while in another app); recording in other apps 🔎 |
 
 ## Meeting notes and references
