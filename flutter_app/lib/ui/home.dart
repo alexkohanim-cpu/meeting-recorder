@@ -281,13 +281,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       errors.remove(m.id);
     });
     final what = {JobKind.respeak: 'Redoing speakers', JobKind.combine: 'Adding the second recording'}[kind] ?? 'Transcribing';
-    final stop = await BackgroundWork.begin(what, m.title);
-    final error = await whileWorking(m.folder, kind == JobKind.respeak ? 'speakers' : 'transcribing',
-        () => runJob(kind, m.folder, p.models, second: second, people: people, threads: threads, stop: stop?.future, onProgress: (pr) {
-              BackgroundWork.progress(pr.fraction, pr.stage);
+    final error = await BackgroundWork.run(what, m.title, (work) =>
+      whileWorking(m.folder, kind == JobKind.respeak ? 'speakers' : 'transcribing',
+        () => runJob(kind, m.folder, p.models, second: second, people: people, threads: threads, stop: work.stop, onProgress: (pr) {
+              work.progress(pr.fraction, pr.stage);
               if (mounted) setState(() => jobs[m.id] = pr);
-            }));
-    BackgroundWork.end(error == null, what, m.title);
+            })));
     if (!mounted) return;
     if (error == null && kind == JobKind.transcribe) await _prepareMeetingNotes(m);
     if (!mounted) return;
@@ -373,12 +372,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       allFraction = 0;
     });
     final found = <String>[];
-    final stop = await BackgroundWork.begin('Suggesting names', 'All meetings');
-    final error = await runJob(JobKind.suggestAll, p.notes, p.models, threads: threads, stop: stop?.future, onProgress: (pr) {
-      BackgroundWork.progress(pr.fraction, pr.stage);
+    final error = await BackgroundWork.run('Suggesting names', 'All meetings', (work) =>
+      runJob(JobKind.suggestAll, p.notes, p.models, threads: threads, stop: work.stop, onProgress: (pr) {
+      work.progress(pr.fraction, pr.stage);
       if (mounted) setState(() => allFraction = pr.fraction);
-    }, onFound: found.add);
-    BackgroundWork.end(error == null, 'Suggesting names', 'All meetings');
+    }, onFound: found.add));
     if (!mounted) return;
     setState(() => allJob = null);
     refresh();
