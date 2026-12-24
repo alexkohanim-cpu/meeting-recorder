@@ -251,6 +251,8 @@ class _FollowUpDialogState extends State<_FollowUpDialog> {
     ];
     // On a Sunday next week starts tomorrow: only the first chip for a day lights up.
     final chosen = days.where((day) => day.$2 == _due).firstOrNull;
+    // With large text on a phone the tick takes the room of the date in "Next week (Mon, Dec 28)".
+    final tick = MediaQuery.textScalerOf(context).scale(1) < 1.4;
     return AlertDialog(
       scrollable: true,
       title: Text(widget.title),
@@ -305,7 +307,8 @@ class _FollowUpDialogState extends State<_FollowUpDialog> {
               children: [
                 for (final day in days)
                   ChoiceChip(
-                    label: Text(day.$1, softWrap: true, maxLines: 2), // large text on a phone
+                    label: Text(day.$1, softWrap: true, maxLines: 4),
+                    showCheckmark: tick,
                     tooltip: _day(day.$2, widget.today),
                     selected: day == chosen,
                     onSelected: (_) => setState(() => _due = day.$2),
@@ -313,11 +316,13 @@ class _FollowUpDialogState extends State<_FollowUpDialog> {
                 ChoiceChip(
                   label: Text(_due == null || chosen != null ? 'Pick a day' : _day(_due!, widget.today)),
                   tooltip: 'Pick a day',
+                  showCheckmark: tick,
                   selected: _due != null && chosen == null,
                   onSelected: (_) => _pick(),
                 ),
                 ChoiceChip(
                   label: const Text('No date'),
+                  showCheckmark: tick,
                   selected: _due == null,
                   onSelected: (_) => setState(() => _due = null),
                 ),
