@@ -44,6 +44,35 @@ void main() {
     personalNotes: personal,
   );
 
+  /// Save the summary the way versions 0.3 and 0.4 do: they read what they know and write only that.
+  void inVersion04({void Function(Map<String, dynamic> line)? line, String? mine, bool again = false}) =>
+      editMeetingMetadata(folder.path, (metadata, save) {
+        final notes = metadata['recorderNotes'] as Map<String, dynamic>;
+        final lines = [
+          for (final old in (notes['excerpts'] as List).cast<Map<String, dynamic>>())
+            {
+              for (final key in const ['id', 'kind', 'outcome', 'summary', 'relatedStarts', 'sourceText', 'start',
+                'speaker', 'editedText', 'approved', 'hasSource'])
+                if (old.containsKey(key)) key: old[key],
+            },
+        ];
+        if (line != null) lines.forEach(line);
+        metadata['recorderNotes'] = {
+          'version': 1,
+          'sourceDigest': notes['sourceDigest'],
+          'template': notes['template'],
+          'excerpts': [
+            for (final l in lines)
+              // Written again there: only lines it knows as edited or tracked stay, the rest is found again.
+              if (!again || l['approved'] == true || l['editedText'] != null) l
+              else if ('${l['sourceText']}'.contains('budget')) {...l, 'summary': 'As 0.4 puts it'},
+          ],
+          if (notes['suggestedTitle'] != null) 'suggestedTitle': notes['suggestedTitle'],
+          if (mine ?? notes['personalNotes'] case final String text) 'personalNotes': text,
+        };
+        save();
+      });
+
   setUp(() => folder = Directory.systemTemp.createTempSync('2026-01-05 0900 Keep edits '));
   tearDown(() => folder.deleteSync(recursive: true));
 
@@ -135,10 +164,11 @@ void main() {
     });
     final notes = readMeetingNotes(meeting)!;
     expect((notes.model, needsQuickSummary(meeting, notes)), ('a language model', false));
-    // The app's own summary, saved by 0.4, is still brought up to date.
+    // The app's own summary, written by 0.4, is still brought up to date.
     putMeetingNotes(meeting, generateMeetingNotes(meeting));
     editMeetingMetadata(folder.path, (metadata, save) {
       (metadata['recorderNotes'] as Map).remove('revision');
+      metadata.remove('recorderNotesBeside');
       save();
     });
     expect(needsQuickSummary(meeting, readMeetingNotes(meeting)), isTrue);
@@ -185,19 +215,91 @@ void main() {
     final meeting = write();
     addMeetingNote(meeting, kind: MeetingNoteKind.decision, text: 'Buy a second shed');
     addMeetingNote(meeting, kind: MeetingNoteKind.question, text: said[2], start: 20, sourceText: said[2]);
-    // 0.4 saves the lines without the fields it does not know, and without the revision.
+    // 0.4 saves the lines without the fields it does not know, and without the revision. This one was
+    // saved by a version that kept no second copy of them.
     editMeetingMetadata(folder.path, (metadata, save) {
-      final notes = metadata['recorderNotes'] as Map<String, dynamic>..remove('revision');
-      for (final line in notes['excerpts'] as List) {
-        (line as Map).removeWhere((key, _) => const {'added', 'removed', 'owner', 'due'}.contains(key));
-      }
+      metadata.remove('recorderNotesBeside');
       save();
     });
+    inVersion04();
     final back = readMeeting(folder)!, notes = readMeetingNotes(back);
     expect(needsQuickSummary(back, notes), isTrue);
     putMeetingNotes(back, generateMeetingNotes(back, previous: notes));
     final now = readMeetingNotes(back)!;
     expect(now.ofKind(MeetingNoteKind.decision).map((e) => e.text), contains('Buy a second shed'));
     expect(now.ofKind(MeetingNoteKind.question).map((e) => e.text), [said[2]]);
+  });
+
+  group('a summary an older version saved', () {
+    late Meeting meeting;
+    MeetingNotes now() => readMeetingNotes(meeting)!;
+    MeetingNoteExcerpt about(int i) => now().excerpts.firstWhere((e) => e.sourceText == said[i] && !e.added);
+
+    setUp(() {
+      meeting = write();
+      putMeetingNotes(meeting, generateMeetingNotes(meeting));
+      editMeetingNotes(meeting, (n) => MeetingNotes(
+        sourceDigest: n!.sourceDigest,
+        template: n.template,
+        excerpts: n.excerpts,
+        suggestedTitle: n.suggestedTitle,
+        overview: 'The budget and the new form.',
+        topics: const [MeetingTopic(title: 'Budget', start: 0), MeetingTopic(title: 'New form', start: 10)],
+        model: 'a model',
+      ));
+      updateMeetingNote(meeting, about(0).id, (e) => e.copyWith(approved: true, owner: 'Riley Chen', due: DateTime(2026, 1, 9)));
+      updateMeetingNote(meeting, about(2).id, (e) => e.copyWith(removed: true));
+      addMeetingNote(meeting, kind: MeetingNoteKind.action, text: 'Book the room', owner: 'Sam Park');
+    });
+
+    test('has the owners, days, removed lines and parts back, and the words edited there', () {
+      final before = now().toJson();
+      inVersion04();
+      expect(jsonEncode(readMeetingMetadata(folder.path)['recorderNotes']), isNot(contains('Riley Chen')));
+      expect(now().toJson(), before);
+      expect(needsQuickSummary(meeting, now()), isFalse);
+
+      inVersion04(mine: 'Typed there.', line: (l) {
+        if (l['sourceText'] == said[0]) l['editedText'] = 'Budget goes out Friday';
+        if (l['sourceText'] == said[1]) l['approved'] = true;
+      });
+      expect((about(0).text, about(0).owner, about(0).due), ('Budget goes out Friday', 'Riley Chen', DateTime(2026, 1, 9)));
+      expect((about(1).approved, now().personalNotes), (true, 'Typed there.'));
+      expect((now().overview, now().topics.length, now().model), ('The budget and the new form.', 2, 'a model'));
+      expect(now().shown.map((e) => e.sourceText), isNot(contains(said[2])));
+      expect(readFollowUps(meeting).map((e) => e.line.owner), containsAll(['Riley Chen', 'Sam Park']));
+    });
+
+    test('does not bring back an owner or a day someone cleared here, also when it is written again', () {
+      inVersion04();
+      updateMeetingNote(meeting, about(0).id, (e) => e.copyWith(owner: null, due: null));
+      inVersion04();
+      expect((about(0).owner, about(0).due), (null, null));
+      inVersion04(again: true);
+      expect(needsQuickSummary(meeting, now()), isTrue, reason: 'the older version wrote another summary');
+      expect((now().overview, now().topics.length, now().model), (null, 0, null));
+      putMeetingNotes(meeting, generateMeetingNotes(meeting, previous: now()));
+      expect((about(0).approved, about(0).owner, about(0).due), (true, null, null));
+      expect(now().shown.map((e) => e.sourceText), isNot(contains(said[2])), reason: 'removed here');
+      expect(now().shown.where((e) => e.added).single.owner, 'Sam Park');
+    });
+
+    test('shows a removed line again only when someone edits or keeps it there', () {
+      inVersion04(line: (l) {
+        if (l['sourceText'] == said[2]) l['editedText'] = 'Call the printer on Monday';
+      });
+      expect(now().shown.map((e) => e.text), contains('Call the printer on Monday'));
+    });
+
+    test('is the same file on two devices that change the same thing next', () {
+      inVersion04();
+      final file = File('${folder.path}/meeting.json'), there = file.readAsStringSync();
+      String next() {
+        file.writeAsStringSync(there);
+        updateMeetingNote(meeting, about(1).id, (e) => e.copyWith(approved: true));
+        return file.readAsStringSync();
+      }
+      expect(next(), next());
+    });
   });
 }

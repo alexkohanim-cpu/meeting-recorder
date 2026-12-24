@@ -41,6 +41,12 @@ enum MeetingNoteKind {
 
 const _notesKey = 'recorderNotes';
 
+/// What versions 0.3 and 0.4 leave out when they save a summary. They carry over a key of meeting.json
+/// they do not know, but nothing they do not know inside the summary, so it is kept beside it as well.
+const _besideKey = 'recorderNotesBeside';
+const _newInSummary = ['overview', 'topics', 'model', 'revision'];
+const _newInLine = ['owner', 'due', 'added', 'removed'];
+
 /// Raise this when the quick summary gets better: meetings written by an earlier one are written again
 /// when they are opened, keeping every hand edit.
 const quickSummaryRevision = 2;
@@ -226,6 +232,7 @@ class MeetingNotes {
     this.topics = const [],
     this.model,
     this.revision = 1,
+    this.known = const {},
   });
 
   final String sourceDigest;
@@ -245,6 +252,9 @@ class MeetingNotes {
 
   /// Which [quickSummaryRevision] wrote this.
   final int revision;
+
+  /// Lines whose owner and day this version saved before, also when there were none. Not saved itself.
+  final Set<String> known;
 
   /// What the summary shows: everything except lines someone removed.
   Iterable<MeetingNoteExcerpt> get shown =>
@@ -297,6 +307,7 @@ class MeetingNotes {
     topics: topics,
     model: model,
     revision: revision,
+    known: known,
   );
 
   Map<String, Object?> toJson() => {
@@ -313,7 +324,7 @@ class MeetingNotes {
     if (revision != 1) 'revision': revision,
   };
 
-  factory MeetingNotes.fromJson(Map<String, dynamic> json) {
+  factory MeetingNotes.fromJson(Map<String, dynamic> json, {Set<String> known = const {}}) {
     if (json['version'] != 1) {
       throw const FormatException('Unsupported notes format.');
     }
@@ -337,19 +348,89 @@ class MeetingNotes {
       ],
       model: json['model'] is String ? json['model'] as String : (byModel ? 'a language model' : null),
       revision: json['revision'] is int ? json['revision'] as int : 1,
+      known: known,
     );
   }
 }
 
 MeetingNotes? readMeetingNotes(Meeting meeting) {
   try {
-    final data = readMeetingMetadata(meeting.folder)[_notesKey];
-    return data == null
-        ? null
-        : MeetingNotes.fromJson(data as Map<String, dynamic>);
+    return notesIn(readMeetingMetadata(meeting.folder));
   } catch (_) {
     return null;
   }
+}
+
+/// The summary in a meeting's [metadata], with what an older version of the app left out of it put back.
+/// Throws when this version cannot read it.
+MeetingNotes? notesIn(Map<String, dynamic> metadata) {
+  final data = metadata[_notesKey] as Map<String, dynamic>?;
+  if (data == null) return null;
+  final beside = metadata[_besideKey];
+  if (data['version'] != 1 || beside is! Map || beside['version'] != 1 || beside['lines'] is! List) {
+    return MeetingNotes.fromJson(data);
+  }
+  final lines = {
+    for (final line in beside['lines'] as List)
+      if (line is Map<String, dynamic> && line['id'] is String) line['id'] as String: line,
+  };
+  final here = <Object?>{};
+  Map<String, dynamic> whole(Map<String, dynamic> line) {
+    here.add(line['id']);
+    final ours = lines[line['id']];
+    if (ours == null || _newInLine.any(line.containsKey)) return line;
+    // Someone who edits or keeps a line in the older version, which still shows it, wants it back.
+    final wanted = ours['removed'] == true &&
+        (line['editedText'] != ours['editedText'] || line['approved'] == true && ours['approved'] != true);
+    return {
+      ...line,
+      for (final key in _newInLine)
+        if (ours.containsKey(key) && !(wanted && key == 'removed')) key: ours[key],
+    };
+  }
+
+  final same = beside['summary'] == _summaryId(data);
+  return MeetingNotes.fromJson({
+    ...data,
+    if (same)
+      for (final key in _newInSummary)
+        if (beside.containsKey(key)) key: beside[key],
+    'excerpts': [
+      for (final line in data['excerpts'] as List) whole(line as Map<String, dynamic>),
+      // A removed line the older version did not list again: still removed when the summary is written here.
+      for (final line in lines.values)
+        if (line['removed'] == true && !here.contains(line['id'])) line,
+    ],
+  }, known: lines.keys.toSet());
+}
+
+/// Tells a summary an older version only edited from one it wrote again.
+String _summaryId(Map<String, dynamic> notes) => _digest([
+  notes['sourceDigest'],
+  notes['template'],
+  notes['suggestedTitle'],
+  for (final line in notes['excerpts'] as List)
+    [(line as Map)['id'], line['kind'], line['outcome'], line['summary']],
+]);
+
+/// The same summary always gives the same bytes: two devices that write it agree.
+void _write(Map<String, dynamic> metadata, MeetingNotes notes) {
+  final data = notes.toJson();
+  metadata[_notesKey] = data;
+  metadata[_besideKey] = {
+    'version': 1,
+    'summary': _summaryId(data),
+    for (final key in _newInSummary)
+      if (data.containsKey(key)) key: data[key],
+    'lines': [
+      for (final line in notes.excerpts)
+        if (line.touched || line.owner != null || line.due != null)
+          {
+            for (final MapEntry(:key, :value) in line.toJson().entries)
+              if (line.removed || key == 'id' || _newInLine.contains(key)) key: value,
+          },
+    ],
+  };
 }
 
 class RecapChanged implements Exception {}
@@ -361,11 +442,8 @@ void saveMeetingNotes(
   MeetingNotes? previous,
 }) {
   editMeetingMetadata(meeting.folder, (metadata, save) {
-    final existing = metadata[_notesKey];
     // Preserve notes from a newer client, or originals we could not decode.
-    final saved = existing == null
-        ? null
-        : MeetingNotes.fromJson(existing as Map<String, dynamic>);
+    final saved = notesIn(metadata);
     if (checkPrevious &&
         jsonEncode(saved?.toJson()) != jsonEncode(previous?.toJson())) {
       throw RecapChanged();
@@ -376,7 +454,7 @@ void saveMeetingNotes(
 }
 
 void _store(Map<String, dynamic> metadata, Meeting meeting, MeetingNotes notes) {
-  metadata[_notesKey] = notes.toJson();
+  _write(metadata, notes);
   if (notes.isStale(meeting)) return;
   final title = notes.suggestedTitle?.trim();
   if (title == null || title.isEmpty) {
@@ -397,14 +475,7 @@ bool needsQuickSummary(Meeting meeting, MeetingNotes? notes) =>
 /// when it was made while the new one was being written.
 MeetingNotes putMeetingNotes(Meeting meeting, MeetingNotes written) =>
     editMeetingMetadata(meeting.folder, (metadata, save) {
-      final existing = metadata[_notesKey];
-      final notes = keepEdits(
-        written,
-        existing == null
-            ? null
-            : MeetingNotes.fromJson(existing as Map<String, dynamic>),
-        meeting,
-      );
+      final notes = keepEdits(written, notesIn(metadata), meeting);
       _store(metadata, meeting, notes);
       save();
       return notes;
@@ -423,14 +494,9 @@ MeetingNotes? editMeetingNotes(
   Meeting meeting,
   MeetingNotes? Function(MeetingNotes? current) change,
 ) => editMeetingMetadata(meeting.folder, (metadata, save) {
-  final existing = metadata[_notesKey];
-  final updated = change(
-    existing == null
-        ? null
-        : MeetingNotes.fromJson(existing as Map<String, dynamic>),
-  );
+  final updated = change(notesIn(metadata));
   if (updated == null) return null;
-  metadata[_notesKey] = updated.toJson();
+  _write(metadata, updated);
   save();
   return updated;
 });
@@ -444,7 +510,8 @@ MeetingNotes keepEdits(MeetingNotes fresh, MeetingNotes? before, Meeting meeting
   // Version 0.4 knew no owners or due days: a follow-up tracked there gets the ones found now.
   final older = before.model == null && before.revision == 1;
   MeetingNoteExcerpt known(MeetingNoteExcerpt line) {
-    if (!older || line.editedText != null || line.owner != null || line.due != null) return line;
+    if (!older || before.known.contains(line.id)) return line; // without one here: someone cleared it
+    if (line.editedText != null || line.owner != null || line.due != null) return line;
     final found = fresh.excerpts.where((e) => e.id == line.id).firstOrNull;
     return found == null ? line : line.copyWith(owner: found.owner, due: found.due);
   }
