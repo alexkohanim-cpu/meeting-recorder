@@ -796,21 +796,28 @@ class _MeetingSummaryState extends State<MeetingSummary> {
         padding: _inset,
         child: Semantics(
           label: 'My notes',
-          child: TextField(
-            controller: mine,
-            focusNode: mineFocus,
-            enabled: widget.canEdit || mineFocus.hasFocus,
-            minLines: 2,
-            maxLines: null,
-            textCapitalization: TextCapitalization.sentences,
-            decoration: const InputDecoration(
-              hintText: 'Type your own notes. They save as you type.',
-              border: OutlineInputBorder(),
-            ),
-            onChanged: (_) {
-              saveMine?.cancel();
-              saveMine = Timer(const Duration(milliseconds: 900), keepMine);
+          // While typing, Ctrl+R must not start a recording and take this page away.
+          child: CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.keyR, control: true): () {},
+              const SingleActivator(LogicalKeyboardKey.keyR, meta: true): () {},
             },
+            child: TextField(
+              controller: mine,
+              focusNode: mineFocus,
+              enabled: widget.canEdit || mineFocus.hasFocus,
+              minLines: 2,
+              maxLines: null,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: const InputDecoration(
+                hintText: 'Type your own notes. They save as you type.',
+                border: OutlineInputBorder(),
+              ),
+              onChanged: (_) {
+                saveMine?.cancel();
+                saveMine = Timer(const Duration(milliseconds: 900), keepMine);
+              },
+            ),
           ),
         ),
       ),

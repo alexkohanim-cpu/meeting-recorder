@@ -317,6 +317,35 @@ void main() {
     expect((typed.text, typed.selection.baseOffset), ('Call Sam\nAsk Riley\n', 8));
   });
 
+  testWidgets('Ctrl+R while typing my notes does not reach the page, where it starts a recording', (tester) async {
+    save(write());
+    final keys = <String>[];
+    await show(tester);
+    final page = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    await tester.pumpWidget(
+      CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.keyR, control: true): () => keys.add('record'),
+          const SingleActivator(LogicalKeyboardKey.keyR, meta: true): () => keys.add('record'),
+          const SingleActivator(LogicalKeyboardKey.keyK, control: true): () => keys.add('search'),
+        },
+        child: page,
+      ),
+    );
+    await tester.showKeyboard(find.byType(TextField));
+    Future<void> press(LogicalKeyboardKey held, LogicalKeyboardKey key) async {
+      await tester.sendKeyDownEvent(held);
+      await tester.sendKeyEvent(key);
+      await tester.sendKeyUpEvent(held);
+    }
+
+    await press(LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.keyR);
+    await press(LogicalKeyboardKey.metaLeft, LogicalKeyboardKey.keyR);
+    expect(keys, isEmpty);
+    await press(LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.keyK);
+    expect(keys, ['search'], reason: 'the other keys still work');
+  });
+
   testWidgets('my notes that cannot be saved stay in the field, also after leaving, and are saved later', (tester) async {
     save(write());
     final file = File('${folder.path}/meeting.json'), before = file.readAsStringSync();
