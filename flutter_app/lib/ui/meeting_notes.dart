@@ -41,6 +41,8 @@ class MeetingSummary extends StatefulWidget {
   State<MeetingSummary> createState() => _MeetingSummaryState();
 }
 
+const _saveAgain = Duration(seconds: 10);
+
 typedef _Person = ({int spk, String name, bool sure, double seconds, double share});
 
 class _MeetingSummaryState extends State<MeetingSummary> {
@@ -60,6 +62,10 @@ class _MeetingSummaryState extends State<MeetingSummary> {
   final mine = TextEditingController();
   final mineFocus = FocusNode();
   Timer? saveMine;
+
+  /// My notes that could not be saved yet, by meeting folder: tried again here and when it is opened again.
+  static final unsaved = <String, String>{};
+  bool leaving = false;
 
   Meeting get meeting => widget.meeting;
   SummaryModel get models => SummaryModel.instance;
@@ -104,6 +110,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
   @override
   void dispose() {
     models.removeListener(onModel);
+    leaving = true;
     keepMine();
     saveMine?.cancel();
     mine.dispose();
@@ -139,8 +146,10 @@ class _MeetingSummaryState extends State<MeetingSummary> {
     // Words being typed are newer than the file, which has no new line at its end: setting the text for
     // that alone would take away the line just started, and the cursor's place.
     if (saveMine == null) {
-      final saved = notes?.personalNotes.trim() ?? '';
+      final kept = unsaved[meeting.folder];
+      final saved = (kept ?? notes?.personalNotes ?? '').trim();
       if (mine.text.trim() != saved) mine.text = saved;
+      if (kept != null) saveMine = Timer(_saveAgain, keepMine);
     }
   }
 
@@ -174,6 +183,8 @@ class _MeetingSummaryState extends State<MeetingSummary> {
       final written = long ? await compute(quickSummary, job) : quickSummary(job);
       if (workingOn(about.folder) != null) return;
       putMeetingNotes(about, written);
+    } on FormatException {
+      problem = 'The summary of this meeting cannot be read here. If a newer version of the app wrote it, update this one.';
     } catch (_) {
       problem = 'The summary could not be saved. Check that this computer has free space, then try again.';
     } finally {
@@ -205,6 +216,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
     saveMine!.cancel();
     saveMine = null;
     final text = mine.text.trim(), to = about ?? meeting;
+    final tried = unsaved.remove(to.folder) != null;
     if (text == (notes?.personalNotes ?? '')) return;
     final changed = widget.onChanged;
     try {
@@ -214,8 +226,16 @@ class _MeetingSummaryState extends State<MeetingSummary> {
       );
       if (about == null) notes = saved;
       WidgetsBinding.instance.addPostFrameCallback((_) => changed());
-    } catch (_) {
-      if (mounted) say('Your notes could not be saved yet. Copy them, then try again.');
+    } catch (error) {
+      unsaved[to.folder] = text;
+      if (leaving) return;
+      if (about == null) saveMine = Timer(_saveAgain, keepMine);
+      if (tried) return; // said once
+      say(
+        error is FormatException
+            ? 'Your notes cannot be saved, because the summary of this meeting cannot be read here. Copy them to keep them.'
+            : 'Your notes could not be saved yet. Leave the app open: it tries again while you are on this meeting.',
+      );
     }
   }
 
@@ -396,10 +416,12 @@ class _MeetingSummaryState extends State<MeetingSummary> {
                   ),
                 ),
               if (current == null)
-                Padding(
+                problem != null ? const SizedBox.shrink() : Padding(
                   padding: _inset.copyWith(top: 16),
                   child: Text(
-                    meeting.turns.isEmpty
+                    meeting.damaged
+                        ? 'The transcript of this meeting is damaged, so there is nothing to summarize.'
+                        : meeting.turns.isEmpty
                         ? 'No speech was found in this recording, so there is nothing to summarize.'
                         : writing
                         ? 'Writing the summary…'

@@ -43,6 +43,8 @@ class _Model extends SummaryModel {
   Future<List<LocalModel>> installed() async => const [LocalModel('made-up:20b', 14000000000, suggested: true), LocalModel('tiny:1b', 900000000)];
 }
 
+final _isRoot = !Platform.isWindows && '${Process.runSync('id', ['-u']).stdout}'.trim() == '0';
+
 void main() {
   late Directory root, folder;
   late int changes;
@@ -294,6 +296,52 @@ void main() {
     await show(tester, meeting: readMeeting(folder)); // the library read the folder again
     final typed = tester.widget<TextField>(find.byType(TextField)).controller!;
     expect((typed.text, typed.selection.baseOffset), ('Call Sam\nAsk Riley\n', 8));
+  });
+
+  testWidgets('my notes that cannot be saved stay in the field, also after leaving, and are saved later', (tester) async {
+    save(write());
+    final file = File('${folder.path}/meeting.json'), before = file.readAsStringSync();
+    void full(bool now) => Process.runSync('chmod', [now ? '555' : '755', folder.path]);
+    addTearDown(() => full(false));
+    await show(tester);
+    full(true);
+    await tester.enterText(find.byType(TextField), 'Ask about parking');
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.textContaining('could not be saved yet'), findsOneWidget);
+    await show(tester, meeting: readMeeting(folder)); // the library read the folder again
+    expect(find.text('Ask about parking'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    expect(tester.takeException(), isNull);
+    expect(file.readAsStringSync(), before);
+    await show(tester);
+    expect(find.text('Ask about parking'), findsOneWidget);
+    full(false);
+    await tester.pump(const Duration(seconds: 10));
+    expect(saved().personalNotes, 'Ask about parking');
+    await tester.pumpWidget(const SizedBox());
+  }, skip: Platform.isWindows || _isRoot); // a folder nobody may write in: root still may (the Fedora job)
+
+  testWidgets('a summary from a newer version is left alone, and the page does not blame the disk', (tester) async {
+    final meeting = write();
+    File('${folder.path}/meeting.json').writeAsStringSync('{"recorderNotes":{"version":2,"future":true}}');
+    await show(tester, meeting: meeting);
+    await tester.pumpAndSettle();
+    expect(File('${folder.path}/meeting.json').readAsStringSync(), '{"recorderNotes":{"version":2,"future":true}}');
+    expect(find.textContaining('free space'), findsNothing);
+    expect(find.textContaining('newer version'), findsOneWidget);
+  });
+
+  testWidgets('a damaged transcript is not called silence', (tester) async {
+    final file = File('${folder.path}/transcript.json');
+    for (final (text, sentence) in [
+      ('{"title":"Garden","seconds":60.0,"turns":[{"start":0.0,"en', 'damaged'),
+      ('{"title":"Garden","seconds":60.0,"turns":[]}', 'No speech was found'),
+    ]) {
+      file.writeAsStringSync(text);
+      await show(tester);
+      expect(find.textContaining(sentence), findsOneWidget);
+      expect(file.readAsStringSync(), text);
+    }
   });
 
   testWidgets('notes typed while recording are listed with their time', (tester) async {

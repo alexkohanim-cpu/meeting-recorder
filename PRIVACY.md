@@ -82,7 +82,7 @@ and follow the same optional sync settings.
 
 ### Summaries by a model in Ollama (optional)
 
-In **Summaries** settings, on a computer, you can pick a language model you already have in Ollama.
+In **Summary settings**, on a computer, you can pick a language model you already have in Ollama.
 This is off until you choose one. To offer it, the app asks Ollama on the same computer which models
 it has when you open a summary or these settings; that request says nothing about your meetings.
 

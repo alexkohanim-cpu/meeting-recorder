@@ -33,6 +33,7 @@ Future<int> refreshQuickSummaries(
       final written = await compute(quickSummary, (meeting, notes?.template ?? MeetingNotesTemplate.general, notes));
       if (!idle()) break;
       if (workingOn(meeting.folder) != null) continue;
+      if (!needsQuickSummary(meeting, readMeetingNotes(meeting))) continue; // written meanwhile, on its own page
       putMeetingNotes(meeting, written);
       changed++;
       onDone?.call(meeting);

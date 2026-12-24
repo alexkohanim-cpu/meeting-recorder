@@ -22,6 +22,15 @@ class Meeting {
   final Map<String, double> guessed;
   String get id => p.basename(folder);
   late final bool ready = File(p.join(folder, 'transcript.json')).existsSync();
+
+  /// There is a transcript, but not one that can be read (cut short by a sync program, say). That is not silence.
+  late final bool damaged = ready && turns.isEmpty && () {
+    try {
+      return (jsonDecode(File(p.join(folder, 'transcript.json')).readAsStringSync()) as Map)['turns'] is! List?;
+    } catch (_) {
+      return true;
+    }
+  }();
   late final String? audioToTranscribe = _firstOf(['audio.wav', 'mic.pcm']);
 
   String? _firstOf(List<String> names) {

@@ -20,8 +20,8 @@ class Player extends ChangeNotifier {
   Future<void> _loading = Future.value();
   bool _disposed = false;
 
-  /// Replaced in tests.
-  Future<void> Function() startSound = SoLoud.instance.init;
+  /// Replaced in tests: they must not open the sound device of the computer they run on.
+  static Future<void> Function() startSound = SoLoud.instance.init;
 
   Future<bool> _init() async {
     if (SoLoud.instance.isInitialized) return true;

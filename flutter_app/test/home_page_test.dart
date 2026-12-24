@@ -11,6 +11,7 @@ import 'package:meeting_recorder/engine/library.dart';
 import 'package:meeting_recorder/engine/meeting_notes.dart';
 import 'package:meeting_recorder/engine/model_download.dart';
 import 'package:meeting_recorder/engine/recognizer.dart' show missingModels;
+import 'package:meeting_recorder/record/player.dart';
 import 'package:meeting_recorder/record/recorder.dart';
 import 'package:meeting_recorder/sync/voice_sync.dart';
 import 'package:meeting_recorder/ui/home.dart';
@@ -51,6 +52,7 @@ void main() {
   final notes = Directory(env['MEETING_NOTES_DIR'] ?? '');
 
   setUpAll(() async {
+    Player.startSound = () async => throw StateError('no sound here');
     if (!skip) await VoiceSync.instance.start(); // its timer lives as long as the app, not one test
   });
   setUp(() {
@@ -238,7 +240,7 @@ void main() {
     }
     bool loaded() => (t.state(find.byType(HomePage, skipOffstage: false)) as dynamic).player.path != null;
     bool canPlay() =>
-        loaded() && t.widget<IconButton>(find.ancestor(of: find.byTooltip('Play'), matching: find.byType(IconButton))).onPressed != null;
+        loaded() && t.widget<IconButton>(find.ancestor(of: find.byTooltip('Play (Space)'), matching: find.byType(IconButton))).onPressed != null;
 
     await open(t, const Size(360, 640));
     await t.tap(find.text('Meeting 0'));

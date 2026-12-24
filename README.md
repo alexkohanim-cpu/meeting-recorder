@@ -186,7 +186,7 @@ prints are personal data: keep the folder private, and tell people you use voice
 what, about a minute per hour of meeting; words and typed names are kept), **Add second recording**,
 **Open folder** and **Delete meeting** (moves it to the Trash). The Python app has them as buttons,
 with **People** beside **Redo speakers**. The main menu, ⋮ beside **Record** (at the top right in the
-Python app), has *Transcribe a file…*, *Voices…*, *Summaries…* (Flutter app), *Names list…* and *Open
+Python app), has *Transcribe a file…*, *Voices…*, *Summary settings…* (Flutter app), *Names list…* and *Open
 notes folder*.
 
 **If something was interrupted.** A recording whose transcript was never finished shows **No transcript
@@ -305,7 +305,7 @@ shown in separate copies. See [Privacy](PRIVACY.md).
 The summary needs no language model. If you have one in [Ollama](https://ollama.com) on the same
 computer, it can write a fuller summary, starting with a few sentences on what the meeting was about.
 A summary offers this by itself when it finds a suitable model. Otherwise choose one under
-**Summaries…** in the main menu, then press **Write with gpt-oss 20b** (or whichever you chose) on a
+**Summary settings…** in the main menu, then press **Write with gpt-oss 20b** (or whichever you chose) on a
 summary, or turn on **Write one after every transcript**. **Use the quick summary** in the summary's
 ⋮ menu goes back to the app's own, the only one on phones and tablets.
 
@@ -322,7 +322,7 @@ and titles are kept.
 **With llama.cpp instead.** On Linux or macOS, set `MEETING_LLAMA_COMPLETION` to the absolute path of
 a trusted llama.cpp `llama-completion` executable and `MEETING_RECAP_MODEL` to a local
 ChatML instruct GGUF. Launch the app with both variables set, leave **Quick summary** chosen under
-**Summaries…**, and press **Write with the local model** on a summary. Tested on Linux with llama.cpp
+**Summary settings…**, and press **Write with the local model** on a summary. Tested on Linux with llama.cpp
 b13000 and Qwen3-4B-Instruct-2507 Q4_K_M. No model is bundled.
 
 Saved summaries sync with the meeting if you enabled meeting sync.

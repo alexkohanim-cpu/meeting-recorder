@@ -296,6 +296,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       meetingSync!.updateConflicts(entries.where((e) => e.conflictCopy).length); // the list was here first
       unawaited(meetingSync!.start());
       refresh();
+      if (library!.complete) _refreshSummaries();
       timer = Timer.periodic(const Duration(seconds: 4), (_) {
         if (r.busy || !_visible) return; // the meeting being recorded comes first; Stop looks again
         refresh();
@@ -349,17 +350,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   /// Meetings recorded with an earlier version, or synced from one, get today's quick summary, so the
   /// list and the follow-ups are useful without opening each of them.
+  /// What another device wrote comes first: writing here a summary someone changed there makes a second
+  /// copy of the meeting.
   final _summaryTried = <String>{};
   bool _refreshingSummaries = false;
+  bool get _mayRefresh => _quiet && (meetingSync?.caughtUp ?? false);
   Future<void> _refreshSummaries() async {
-    if (_refreshingSummaries || !_quiet) return;
+    if (_refreshingSummaries || !_mayRefresh) return;
     final old = [for (final e in entries) if (e.oldSummary && !_summaryTried.contains(e.id)) e.meeting];
     if (old.isEmpty) return;
     _refreshingSummaries = true;
     var changed = 0;
     try {
       await Future.delayed(const Duration(seconds: 1)); // opening the app comes first
-      changed = await refreshQuickSummaries(old, idle: () => _quiet, onDone: (m) => _summaryTried.add(m.id));
+      changed = await refreshQuickSummaries(old, idle: () => _mayRefresh, onDone: (m) => _summaryTried.add(m.id));
     } finally {
       _refreshingSummaries = false;
     }

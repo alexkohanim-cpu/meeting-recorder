@@ -97,7 +97,9 @@ class MeetingNoteExcerpt {
   /// [owner] and [due] take null to clear them; leave them out to keep what is there.
   MeetingNoteExcerpt copyWith({
     MeetingNoteKind? kind,
+    String? sourceText,
     String? editedText,
+    String? summary,
     bool? approved,
     bool? hasSource,
     bool? removed,
@@ -106,11 +108,11 @@ class MeetingNoteExcerpt {
   }) => MeetingNoteExcerpt(
     id: id,
     kind: kind ?? this.kind,
-    sourceText: sourceText,
+    sourceText: sourceText ?? this.sourceText,
     start: start,
     speaker: speaker,
     editedText: editedText ?? this.editedText,
-    summary: summary,
+    summary: summary ?? this.summary,
     relatedStarts: relatedStarts,
     approved: approved ?? this.approved,
     hasSource: hasSource ?? this.hasSource,
@@ -315,13 +317,17 @@ class MeetingNotes {
     if (json['version'] != 1) {
       throw const FormatException('Unsupported notes format.');
     }
+    final excerpts = [
+      for (final excerpt in json['excerpts'] as List)
+        MeetingNoteExcerpt.fromJson(excerpt as Map<String, dynamic>),
+    ];
+    // Version 0.4 does not say that a language model wrote the lines, but the model's have other ids.
+    final byModel = json['revision'] == null &&
+        excerpts.any((e) => !e.touched && !e.id.startsWith('added-') && e.id != noteId(e.start, e.sourceText));
     return MeetingNotes(
       sourceDigest: json['sourceDigest'] as String,
       template: MeetingNotesTemplate.values.byName(json['template'] as String),
-      excerpts: [
-        for (final excerpt in json['excerpts'] as List)
-          MeetingNoteExcerpt.fromJson(excerpt as Map<String, dynamic>),
-      ],
+      excerpts: excerpts,
       suggestedTitle: json['suggestedTitle'] as String?,
       personalNotes: json['personalNotes'] as String? ?? '',
       overview: json['overview'] is String ? json['overview'] as String : null,
@@ -329,7 +335,7 @@ class MeetingNotes {
         for (final topic in json['topics'] is List ? json['topics'] as List : const [])
           ?MeetingTopic.fromJson(topic),
       ],
-      model: json['model'] is String ? json['model'] as String : null,
+      model: json['model'] is String ? json['model'] as String : (byModel ? 'a language model' : null),
       revision: json['revision'] is int ? json['revision'] as int : 1,
     );
   }
@@ -440,7 +446,9 @@ MeetingNotes keepEdits(MeetingNotes fresh, MeetingNotes? before, Meeting meeting
       if (line.touched)
         same || line.added && !line.hasSource
             ? line
-            : line.copyWith(hasSource: _stillSaid(meeting, line)),
+            : _stillSaid(meeting, line)
+            ? line.copyWith(hasSource: true)
+            : _corrected(meeting, line, fresh) ?? line.copyWith(hasSource: false),
   ];
   bool covered(MeetingNoteExcerpt line) => edited.any(
     (e) =>
@@ -484,6 +492,35 @@ bool _stillSaid(Meeting meeting, MeetingNoteExcerpt line) {
   return false;
 }
 
+/// [line] with its sentence as it reads now that a word in it was corrected; null when something else
+/// was said there. A correction keeps the number of words and their times. The line keeps its id, so
+/// a tick stays with it.
+MeetingNoteExcerpt? _corrected(Meeting meeting, MeetingNoteExcerpt line, MeetingNotes fresh) {
+  final [first, ...more] = line.sourceText.split('\n'); // a language model can cite several sentences
+  final before = first.trim().split(_whiteSpace);
+  bool corrected(double start, String text) {
+    final words = text.split(_whiteSpace);
+    if ((start - line.start).abs() > .05 || words.length != before.length) return false;
+    return words.indexed.where((e) => e.$2 == before[e.$1]).length * 2 >= words.length;
+  }
+
+  final now = {
+    for (final source in _sources(meeting))
+      if (corrected(source.start, source.text)) source.text,
+    for (final turn in meeting.turns)
+      if ('${turn['text']}'.trim() case final text when corrected((turn['start'] as num).toDouble(), text)) text,
+  };
+  if (now.length != 1) return null; // without word times several sentences share a start
+  final text = [now.single, ...more].join('\n');
+  final again = fresh.excerpts.where((e) => e.start == line.start && e.sourceText == text).firstOrNull;
+  return line.copyWith(
+    hasSource: true,
+    sourceText: text,
+    summary: again?.summary,
+    editedText: line.editedText == line.sourceText ? text : null, // added as it was said
+  );
+}
+
 /// Change one line of the summary. Throws a StateError when it is not there any more.
 MeetingNotes updateMeetingNote(
   Meeting meeting,
@@ -502,7 +539,8 @@ MeetingNotes updateMeetingNote(
 })!;
 
 /// Put a line on the summary by hand: typed, or picked from the transcript, when [start] and
-/// [sourceText] say where it was said. A passage that is already listed is kept, not repeated.
+/// [sourceText] say where it was said. A passage the app listed moves; a line someone changed about it
+/// under another heading stays as well. The new line is the last one.
 MeetingNotes addMeetingNote(
   Meeting meeting, {
   required MeetingNoteKind kind,
@@ -519,7 +557,9 @@ MeetingNotes addMeetingNote(
   final said = sourceText?.trim() ?? '';
   final fromTranscript = start != null && said.isNotEmpty;
   final id = fromTranscript
-      ? noteId(start, said)
+      ? notes.shown.any((e) => e.id == noteId(start, said) && e.touched && e.kind != kind)
+            ? noteId(start, '${kind.name}: $said')
+            : noteId(start, said)
       : 'added-${_digest([DateTime.now().microsecondsSinceEpoch, notes.excerpts.length, line])}';
   final entry = MeetingNoteExcerpt(
     id: id,
@@ -527,7 +567,7 @@ MeetingNotes addMeetingNote(
     sourceText: fromTranscript ? said : line,
     start: fromTranscript ? start : 0,
     speaker: speaker,
-    editedText: fromTranscript && line != said ? line : null,
+    editedText: line, // version 0.4 drops a line without it when it writes the summary again
     approved: kind == MeetingNoteKind.action,
     hasSource: fromTranscript,
     owner: owner,

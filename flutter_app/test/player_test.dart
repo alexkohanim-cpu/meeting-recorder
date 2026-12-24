@@ -3,14 +3,16 @@ import 'package:meeting_recorder/record/player.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  final real = Player.startSound;
+  tearDown(() => Player.startSound = real);
 
   test('no sound output: plain words, and Play looks for one again', () async {
     var tries = 0;
-    final player = Player()
-      ..startSound = () async {
-        tries++;
-        throw StateError('miniaudio (on the C++ side)');
-      };
+    Player.startSound = () async {
+      tries++;
+      throw StateError('miniaudio (on the C++ side)');
+    };
+    final player = Player();
     addTearDown(player.dispose);
 
     await player.load('/made-up/audio.flac');
@@ -25,7 +27,8 @@ void main() {
   });
 
   test('a recording that cannot be opened is reported without the technical reason', () async {
-    final player = Player()..startSound = () async {};
+    Player.startSound = () async {};
+    final player = Player();
     addTearDown(player.dispose);
     await player.load('/made-up/audio.flac');
     expect(player.error, 'This recording could not be opened. The file may be damaged, or still copying from another device.');

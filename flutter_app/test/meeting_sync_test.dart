@@ -11,8 +11,10 @@ import 'package:meeting_recorder/ui/meeting_sync_dialog.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:meeting_recorder/engine/library.dart' show scanLibrary, setTitle;
+import 'package:meeting_recorder/engine/meeting_history.dart';
 import 'package:meeting_recorder/engine/meeting_notes.dart';
 import 'package:meeting_recorder/sync/meeting_sync_controller.dart';
+import 'package:meeting_recorder/ui/summary_upkeep.dart';
 import 'package:meeting_recorder/ui/settings.dart';
 import 'package:meeting_recorder/engine/meeting_attachments.dart';
 import 'package:meeting_recorder/engine/meeting_metadata.dart';
@@ -171,6 +173,38 @@ void main() {
     expect(reopened.pending, isFalse);
     expect(reopened.activity.sent, isNull);
     expect(prefs.data['meeting_sync_activity'], isNull);
+  });
+
+  test('the background summaries wait for what other devices wrote, so nobody gets a second copy', () async {
+    final day = DateTime(2026, 2, 27);
+    final source = Directory(p.join(a.path, '2026-02-27_090000'))..createSync();
+    _write(source, 'meeting.json', '{"started":"2026-02-27T09:00:00"}');
+    _write(source, 'transcript.json', jsonEncode({'names': {'0': 'Jordan Lee'}, 'turns': [
+      {'start': 0.0, 'end': 5.0, 'spk': 0, 'text': 'I will send the garden budget on Friday.'},
+    ]}));
+    await syncMeetings(a.path, cloud);
+    await syncMeetings(b.path, cloud);
+    // The first device gets the new version, and someone ticks a follow-up there.
+    Future<int> refresh(Directory library, bool Function() idle) =>
+        refreshQuickSummaries(scanLibrary(library.path), idle: idle, now: day);
+    expect(await refresh(a, () => true), 1);
+    final here = scanLibrary(a.path).single;
+    setActionDone(here, readFollowUps(here).single.line.id, true);
+    await syncMeetings(a.path, cloud);
+
+    final sync = MeetingSyncController(b.path, _Preferences(), (_) => false, (_) => false,
+        () async {}, connect: (_) async => cloud);
+    addTearDown(sync.dispose);
+    expect(await refresh(b, () => sync.caughtUp), 0);
+    final checking = sync.syncNow();
+    expect(sync.caughtUp, isFalse);
+    await checking;
+    expect(sync.caughtUp, isTrue);
+    expect(await refresh(b, () => sync.caughtUp), 0, reason: 'it came with the sync');
+    expect(sync.conflicts, 0);
+    expect(readFollowUps(scanLibrary(b.path).single).single.done, isTrue);
+    sync.disable();
+    expect(sync.caughtUp, isTrue);
   });
 
   test('overlapping requests queue one follow-up and a failed manifest is not an upload', () async {

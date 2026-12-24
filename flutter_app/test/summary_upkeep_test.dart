@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meeting_recorder/engine/library.dart';
+import 'package:meeting_recorder/engine/meeting_history.dart';
 import 'package:meeting_recorder/engine/meeting_metadata.dart';
 import 'package:meeting_recorder/engine/meeting_notes.dart';
 import 'package:meeting_recorder/ui/summary_upkeep.dart';
@@ -56,6 +57,33 @@ void main() {
     expect(File('${current.folder}/meeting.json').readAsStringSync(), before);
     expect(readMeetingMetadata(newer.folder)['recorderNotes'], {'version': 2, 'future': true});
     expect(readMeetingNotes(longAgo), isNull);
+  });
+
+  test('what someone does in the same second stays', () async {
+    final typed = meeting(DateTime(2026, 2, 27)), chosen = meeting(DateTime(2026, 2, 26));
+    for (final each in [typed, chosen]) {
+      putMeetingNotes(each, generateMeetingNotes(each));
+      age(each);
+    }
+    var asked = 0;
+    // Asked before each meeting and again when its summary is ready to be saved.
+    await refreshQuickSummaries([typed, chosen], now: now, idle: () {
+      asked++;
+      if (asked == 2) {
+        editMeetingNotes(typed, (notes) => notes!.copyWith(personalNotes: 'Bring gloves'));
+        addMeetingNote(typed, kind: MeetingNoteKind.decision, text: 'Buy a shed');
+        setActionDone(typed, readFollowUps(typed).single.line.id, true);
+      }
+      if (asked == 4) {
+        putMeetingNotes(chosen, generateMeetingNotes(chosen, template: MeetingNotesTemplate.training));
+      }
+      return true;
+    });
+    final notes = readMeetingNotes(typed)!;
+    expect((notes.revision, notes.personalNotes), (quickSummaryRevision, 'Bring gloves'));
+    expect(notes.shown.where((e) => e.text == 'Buy a shed'), hasLength(1));
+    expect(readFollowUps(typed).single.done, isTrue);
+    expect(readMeetingNotes(chosen)!.template, MeetingNotesTemplate.training);
   });
 
   test('stops as soon as something else needs the computer', () async {
