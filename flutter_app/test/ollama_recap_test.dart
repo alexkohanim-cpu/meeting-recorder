@@ -70,6 +70,17 @@ void main() {
   tearDown(() async {
     await server.close(force: true);
     folder.deleteSync(recursive: true);
+    // Now and then a model says one sentence again and again: every text it is asked for has to end.
+    void look(Object? form) {
+      if (form is List) form.forEach(look);
+      if (form is! Map) return;
+      if (form['type'] == 'string') expect(form.keys, anyOf(contains('enum'), contains('maxLength')));
+      form.values.forEach(look);
+    }
+
+    for (final request in asked) {
+      look(request['format']);
+    }
   });
 
   const said = [
@@ -454,6 +465,39 @@ void main() {
       expect(made.ofKind(MeetingNoteKind.takeaway).single.start, 10);
     });
 
+    test('of a class takes for a mistake only what a student answered and somebody else put right', () async {
+      final made = await tell(
+        account(),
+        meeting: write([
+          (0, 'Now a quiz about this lesson, as an exercise. What do the openings of a leaf let in, and why?'),
+          (1, 'They let in water.'),
+          (0, 'Not quite. They let in the air, and water goes out.'),
+          (1, 'My lunch today was only cookies.'),
+          (0, 'Cookies are no lunch, eat some greens.'),
+          (0, 'Every tree keeps its needles in winter.'),
+          (2, 'The larch drops its needles.'),
+          (2, 'A root drinks with its thick end.'),
+          (0, 'Think about what is on the root.'),
+          (2, 'With the fine hairs then.'),
+        ]),
+        notesOf: notes(
+          title: 'Leaf quiz',
+          overview: 'Jordan Lee gave a quiz about leaves in this lesson, as an exercise.',
+          keypoints: [line('The larch drops its needles.', [6])],
+          answers: [
+            {'asked': 'what the openings let in', 'said': 'They let in water', 'right': 'They let in the air', 'result': 'wrong', 'text': 'The openings of a leaf let in the air; water goes out.'},
+            // Nobody had asked: a joke.
+            {'asked': '', 'said': 'My lunch today was only cookies', 'right': 'Cookies are no lunch', 'result': 'wrong', 'text': 'Cookies are no lunch; greens are.'},
+            // Who teaches had it wrong.
+            {'asked': 'which trees keep their needles', 'said': 'Every tree keeps its needles in winter', 'right': 'The larch drops its needles', 'result': 'wrong', 'text': 'The larch drops its needles in winter, not every tree keeps them.'},
+            // Nobody else had to say it.
+            {'asked': 'how a root drinks', 'said': 'A root drinks with its thick end', 'right': 'With the fine hairs', 'result': 'wrong', 'text': 'A root drinks with its fine hairs, not with its thick end.'},
+          ],
+        ),
+      );
+      expect([for (final line in made.ofKind(MeetingNoteKind.takeaway)) line.text], ['The openings of a leaf let in the air; water goes out.']);
+    });
+
     test('a voice gets its name in the summary as soon as somebody gives it', () async {
       final meeting = write();
       final made = await tell(account(tasks: 'Speaker 3 will call the headset supplier.'), meeting: meeting);
@@ -523,19 +567,21 @@ void main() {
           'headset supplier': 'done right there',
           'computer lab tour': 'only an idea, a habit or a joke',
           'too small': 'solved right there',
+          'library or the cafeteria': 'only a guess',
           'Design the flyer': 'part of a game or quiz', // a promise of the app's own rules is looked at too
         },
         notes(
           decisions: [line('Use the cafeteria for the open house.', [1, 2, 3])],
           followups: [line('Call the headset supplier.', [5]), line('Offer a computer lab tour.', [7])],
           problems: [{...line('The library is too small for the open house.', [2]), 'solved': false}],
-          questions: [line('Who greets visitors at the door?', [6])],
+          questions: [line('Who greets visitors at the door?', [6]), line('Do we use the library or the cafeteria?', [1])],
           keypoints: [line('The library holds sixty people.', [2])],
         ),
       );
       expect([for (final line in made.excerpts) line.text], [
         'Use the cafeteria for the open house.',
         'Who greets visitors at the door?', // no answer about it: the words do prove it
+        'Do we use the library or the cafeteria?',
         'The library holds sixty people.',
       ]);
       expect(asks(asked.last), contains('Problems solved in the meeting:\n- The library is too small'));
