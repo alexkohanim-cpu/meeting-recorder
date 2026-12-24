@@ -182,7 +182,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
     try {
       final written = long ? await compute(quickSummary, job) : quickSummary(job);
       if (workingOn(about.folder) != null) return;
-      putMeetingNotes(about, written);
+      putMeetingNotes(about, written, automatic: template == null);
     } on FormatException {
       problem = 'The summary of this meeting cannot be read here. If a newer version of the app wrote it, update this one.';
     } catch (_) {

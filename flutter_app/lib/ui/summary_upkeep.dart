@@ -34,7 +34,7 @@ Future<int> refreshQuickSummaries(
       if (!idle()) break;
       if (workingOn(meeting.folder) != null) continue;
       if (!needsQuickSummary(meeting, readMeetingNotes(meeting))) continue; // written meanwhile, on its own page
-      putMeetingNotes(meeting, written);
+      putMeetingNotes(meeting, written, automatic: true);
       changed++;
       onDone?.call(meeting);
     } catch (error) {

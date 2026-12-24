@@ -460,6 +460,19 @@ Future<MeetingSyncResult> _sync(Directory root, Directory work, MeetingCloud clo
         receipt(alike.hash).writeAsStringSync('');
         continue;
       }
+      // Another device changed this meeting, and here only the app wrote its summary again, when it was
+      // opened: the other version comes first, without a second copy of the meeting.
+      final before = current?.id == local.id ? current!.files['meeting.json'] : null;
+      if (before != null &&
+          current!.sameFiles({...assets, 'meeting.json': before}) &&
+          _heads(revisions).values.any((head) => _descends(local.base, head, revisions)) &&
+          onlyAutomaticSummary(dir.path, before.hash)) {
+        if (blocked(dir.path) || protectReplacement(dir.path)) {
+          result.deferred++; // on the screen: when it is closed
+          continue;
+        }
+        if (undoAutomaticSummary(dir.path, before.hash)) continue;
+      }
       final revision = _Revision(local.id, local.folder, current?.id == local.id ? current?.hash : null, assets);
       var changed = false;
       for (final entry in revision.files.entries) {
@@ -487,6 +500,7 @@ Future<MeetingSyncResult> _sync(Directory root, Directory work, MeetingCloud clo
       local.base = revision.hash; // if another edit landed while publishing, it is still local
       local.save();
       receipt(revision.hash).writeAsStringSync('');
+      if (_sameStats(stats, dir)) forgetAutomaticSummary(dir.path);
       result.uploaded++;
       onProgress?.call(result);
     }

@@ -34,6 +34,7 @@ void main() {
   void age(Meeting of) {
     final notes = Map<String, dynamic>.from(readMeetingMetadata(of.folder)['recorderNotes'] as Map)..remove('revision');
     writeMeetingMetadataValue(of.folder, 'recorderNotes', notes);
+    writeMeetingMetadataValue(of.folder, 'recorderNotesBeside', null); // that version kept no second copy
   }
 
   test('writes missing and older quick summaries, keeps edits, and leaves the rest alone', () async {

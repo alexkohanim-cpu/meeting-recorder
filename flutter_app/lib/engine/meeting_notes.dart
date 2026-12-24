@@ -473,12 +473,13 @@ bool needsQuickSummary(Meeting meeting, MeetingNotes? notes) =>
         notes.model == null && (notes.revision < quickSummaryRevision || notes.isStale(meeting)));
 
 /// Save a newly written summary over the old one in one locked step, so a hand edit is kept even
-/// when it was made while the new one was being written.
-MeetingNotes putMeetingNotes(Meeting meeting, MeetingNotes written) =>
+/// when it was made while the new one was being written. [automatic] when nobody asked for it: meeting
+/// sync then prefers what another device changed.
+MeetingNotes putMeetingNotes(Meeting meeting, MeetingNotes written, {bool automatic = false}) =>
     editMeetingMetadata(meeting.folder, (metadata, save) {
       final notes = keepEdits(written, notesIn(metadata), meeting);
       _store(metadata, meeting, notes);
-      save();
+      automatic ? saveAutomaticSummary(meeting.folder, save) : save();
       return notes;
     });
 
