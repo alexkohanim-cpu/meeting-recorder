@@ -31,6 +31,8 @@ class MeetingSyncController extends ChangeNotifier {
   bool _queued = false;
   bool get pending => _queued || (_soon?.isActive ?? false);
   bool get current => enabled && !busy && !pending && !waiting && !needsAttention && checkedAt != null;
+  /// What other devices changed is here: sync is off, or it got through since the app started.
+  bool get caughtUp => !enabled || !busy && checkedAt != null;
   bool get waiting => (last?.deferred ?? 0) + (last?.attachmentsPending ?? 0) > 0;
   int conflicts = 0;
   bool get needsAttention => error != null || conflicts > 0 || (last?.attachmentsUnverified ?? 0) > 0;
