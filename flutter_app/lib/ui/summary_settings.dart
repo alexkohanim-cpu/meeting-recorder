@@ -130,7 +130,11 @@ class _SummarySettingsState extends State<_SummarySettings> {
                     ] else ...[
                       SwitchListTile(
                         title: const Text('Write one after every transcript'),
-                        subtitle: Text(chosen == null ? 'Choose a model first.' : 'It can take a few minutes for a long meeting.'),
+                        subtitle: Text(
+                          chosen == null
+                              ? 'Choose a model first.'
+                              : 'Also for recordings from your phone. A long meeting takes a few minutes. Turn this on on one computer only.',
+                        ),
                         value: settings.automatic,
                         onChanged: chosen == null ? null : (on) => settings.choose(chosen, automatic: on),
                       ),

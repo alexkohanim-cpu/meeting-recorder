@@ -405,7 +405,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       entries = lib.entries;
       _countFollowUps();
     });
-    if (lib.complete) _refreshSummaries();
+    if (!lib.complete) return;
+    _refreshSummaries();
+    _summaries.arrived(
+      [for (final m in lib.meetings) if (m.turns.isNotEmpty && m.working == null) m.folder],
+      settled: meetingSync?.caughtUp ?? false,
+    );
   }
 
   void _countFollowUps() => followUps = followUpsButton([for (final e in entries) ...e.open], You.instance.name);

@@ -143,6 +143,36 @@ void main() {
     expect((finished.single, writer.started.length), (('One', null), 2));
   });
 
+  test('a recording from another device gets a real summary too, once everything has arrived', () async {
+    writer.go.complete();
+    final here = meeting('Here');
+    queue.arrived([here], settled: false); // the app has just been opened
+    final phone = meeting('Phone'), told = meeting('Told');
+    // Another computer wrote this one.
+    final meant = readMeeting(Directory(told))!;
+    saveMeetingNotes(meant, MeetingNotes(sourceDigest: meetingNotesSourceDigest(meant), template: MeetingNotesTemplate.general, excerpts: const [], overview: 'Theirs.', model: 'made-up'));
+    queue.arrived([here, phone, told], settled: false);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(writer.started, isEmpty, reason: 'the other device may still be sending');
+    queue.arrived([here, phone, told], settled: true);
+    await until(() => finished.isNotEmpty);
+    queue.arrived([here, phone, told], settled: true);
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(writer.started, ['Phone']);
+    expect(readMeetingNotes(readMeeting(Directory(told))!)!.overview, 'Theirs.');
+  });
+
+  test('recordings from another device keep their quick summary when nobody asked for more', () async {
+    model.load(model: 'made-up');
+    queue.arrived([], settled: true);
+    final phone = meeting('Phone');
+    queue.arrived([phone], settled: true);
+    model.load(model: 'made-up', automatic: true);
+    queue.arrived([phone], settled: true);
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(writer.started, isEmpty);
+  });
+
   test('older meetings wait for new ones, are counted, and stop on request or when the model is gone', () async {
     final old = [for (var i = 1; i < 6; i++) meeting('Old $i')];
     queue.addOlder(old);

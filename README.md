@@ -330,8 +330,9 @@ which questions nobody could answer. A summary offers this by itself when it fin
 press **Turn on**, and every new meeting gets one. The app then asks whether to write the meetings of
 the last two months too, and does it in the background. **Summary settings…** in the main menu has the
 same choices. **Use the quick summary** under **Summary options** goes back to the app's own. Phones
-and tablets cannot run a model. A meeting recorded there gets its summary when you open it on the
-computer, and meeting sync brings it back.
+and tablets cannot run a model. A meeting recorded there gets its summary on the computer once meeting
+sync has brought it, and sync takes the summary back to the phone. Turn this on on one computer only:
+two would each write their own.
 
 A voice nobody has named yet is called "Speaker 2" in the text. Name it, and the summary says the name
 at once. When you correct names or words, the summary is written again after you leave the meeting.

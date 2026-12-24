@@ -85,6 +85,25 @@ class SummaryQueue {
     if (model.automatic) _waiting.add(folder);
   }
 
+  Set<String>? _here; // the folders that had a transcript when last looked
+
+  /// [folders] are all that have a transcript now. One that was not among them before came from another
+  /// device, perhaps a phone, which cannot write a real summary: it gets one here. Not before
+  /// [settled]: that device, or a third one, may still be sending its own.
+  void arrived(Iterable<String> folders, {required bool settled}) {
+    final before = _here, now = folders.toSet();
+    if (before != null && model.automatic && !settled) return;
+    _here = now;
+    if (before == null || !model.automatic) return;
+    final came = now.difference(before);
+    if (came.isEmpty) return;
+    _came.addAll(came);
+    _waiting.addAll(came);
+    look();
+  }
+
+  final _came = <String>{}; // of the waiting ones: here from another device, perhaps with a real summary
+
   /// Somebody was in [folder], or got changes to it from another device. Should names or words be different
   /// from what a model wrote about, it writes again, so that a summary never waits for a button.
   void changed(String folder) {
@@ -126,7 +145,7 @@ class SummaryQueue {
         return;
       }
       // Another device may have sent a real one meanwhile.
-      if (meeting != null && !(_writingOlder && hasAccount(meeting))) {
+      if (meeting != null && !((_came.remove(folder) || _writingOlder) && hasAccount(meeting))) {
         final error = await model.write(meeting);
         if (error == SummaryModel.changedMeanwhile && !_asked.contains(folder)) {
           _changed.add(folder);
