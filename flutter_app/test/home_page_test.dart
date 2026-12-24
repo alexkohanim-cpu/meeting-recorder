@@ -184,10 +184,61 @@ void main() {
     await close(t);
   }, skip: skip);
 
+  final models = Directory('${env['MEETING_DATA'] ?? '${env['XDG_DATA_HOME']}/meeting-recorder'}/models');
+
+  /// The names of the speech models, without the models.
+  void putModels() {
+    for (final m in modelFiles) {
+      File(m.proof == null ? '${models.path}/${m.name}' : '${models.path}/${m.name}/${m.proof}').createSync(recursive: true);
+    }
+    for (final file in missingModels(models.path)) {
+      File('${models.path}/$file').createSync(recursive: true);
+    }
+  }
+
+  testWidgets('recordings left without a transcript are offered in one line, and written one after the other', (t) async {
+    putModels();
+    addTearDown(() => models.deleteSync(recursive: true));
+    final earlier = DateTime.now().subtract(const Duration(minutes: 5));
+    Directory recording(int daysAgo, String time, {DateTime? written}) {
+      final day = DateTime.now().subtract(Duration(days: daysAgo)).toIso8601String().substring(0, 10);
+      final folder = Directory('${notes.path}/${day}_$time')..createSync();
+      File('${folder.path}/audio.wav')
+        ..writeAsBytesSync(wavBytes(List.filled(1600, .1)))
+        ..setLastModifiedSync(written ?? earlier);
+      return folder;
+    }
+    final two = [recording(1, '100000'), recording(2, '100000')];
+    recording(40, '100000'); // too long ago to bring up again
+    final elsewhere = recording(3, '100000'); // another computer is writing this one
+    File('${elsewhere.path}/.working').writeAsStringSync(jsonEncode({'pid': 1, 'host': 'another-computer', 'what': 'transcribing'}));
+    recording(3, '110000', written: DateTime.now().add(const Duration(seconds: 6))); // still being recorded in another window
+
+    for (final size in const [Size(1100, 800), Size(360, 640)]) {
+      await open(t, size);
+      await settle(t, () => find.text('2 recordings have no transcript yet.').evaluate().isNotEmpty);
+      expect(t.takeException(), isNull);
+      if (size.width < 720) break;
+      await t.tap(find.descendant(of: find.byType(MeetingList), matching: find.byTooltip('Close')));
+      await t.pump();
+      expect(find.textContaining('no transcript yet.'), findsNothing);
+      await close(t);
+    }
+    final home = t.state(find.byType(HomePage)) as dynamic;
+    await t.tap(find.text('Write them now'));
+    await settle(t, () {
+      expect((home.jobs as Map).length, lessThan(2), reason: 'one after the other');
+      return (home.errors as Map).length == 2; // there is no speech engine in a test
+    });
+    expect((home.errors as Map).keys.toSet(), {for (final d in two) d.path.split('/').last});
+    await t.pump();
+    expect(find.textContaining('no transcript yet.'), findsNothing, reason: 'each says on its own page what went wrong');
+    await close(t);
+  }, skip: skip);
+
   testWidgets('a recording made before the speech models are here waits for them, without an error', (t) async {
     final folder = Directory('${notes.path}/${DateTime.now().toIso8601String().substring(0, 10)}_235900')..createSync();
     File('${folder.path}/audio.wav').writeAsBytesSync(const []);
-    final models = Directory('${env['MEETING_DATA'] ?? '${env['XDG_DATA_HOME']}/meeting-recorder'}/models');
     if (models.existsSync()) models.deleteSync(recursive: true);
     addTearDown(() => models.existsSync() ? models.deleteSync(recursive: true) : null);
     await open(t, const Size(1100, 800));
@@ -202,12 +253,7 @@ void main() {
     expect(find.textContaining('The transcript failed'), findsNothing);
 
     // The download ends: the transcript starts by itself. (There is no speech engine in a test, so it fails.)
-    for (final m in modelFiles) {
-      File(m.proof == null ? '${models.path}/${m.name}' : '${models.path}/${m.name}/${m.proof}').createSync(recursive: true);
-    }
-    for (final file in missingModels(models.path)) {
-      File('${models.path}/$file').createSync(recursive: true);
-    }
+    putModels();
     unawaited(home.getModels() as Future<void>);
     await settle(t, () => (home.errors as Map).containsKey(made.id));
     await close(t);

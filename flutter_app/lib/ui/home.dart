@@ -592,11 +592,62 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (!mounted) return;
     setState(() => allJob = null);
     if (_missing.isNotEmpty) return;
+    await _writeWaiting();
+  }
+
+  /// One after the other: each transcript needs over 1 GB of memory.
+  Future<void> _writeWaiting() async {
     for (final id in _waitingForModels.toList()) {
       _waitingForModels.remove(id);
       final m = meetings.where((m) => m.id == id && !m.ready).firstOrNull;
       if (m != null && mounted) await transcribeMeeting(m);
     }
+  }
+
+  bool _unwrittenClosed = false; // the line about them was closed, until the app starts again
+
+  /// Recordings of the last 30 days whose transcript was never written: the app was closed before the
+  /// speech models were here, say. One that failed says so on its own page.
+  List<Meeting> get _unwritten {
+    if (_unwrittenClosed || _modelsMissing || _settling || jobs.isNotEmpty || allJob != null || (recorder?.busy ?? true)) return const [];
+    final now = DateTime.now(), since = now.subtract(const Duration(days: 30));
+    return [
+      for (final e in entries)
+        if (!e.ready && e.meeting.started.isAfter(since) && e.meeting.working == null && !errors.containsKey(e.id))
+          if (e.meeting.audioToTranscribe case final audio? when !_growing(audio, now)) e.meeting,
+    ];
+  }
+
+  /// Written to a moment ago: another window is still recording it (see recoverUnfinished).
+  static bool _growing(String audio, DateTime now) {
+    try {
+      return now.difference(File(audio).lastModifiedSync()).abs() < const Duration(seconds: 10);
+    } on FileSystemException {
+      return true;
+    }
+  }
+
+  Widget _unwrittenLine(BuildContext context, List<Meeting> unwritten) {
+    final one = unwritten.length == 1;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 8, 8, 0),
+      child: Row(children: [
+        Expanded(
+          child: Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            Text(one ? '1 recording has no transcript yet.' : '${unwritten.length} recordings have no transcript yet.',
+                style: Theme.of(context).textTheme.bodyMedium),
+            TextButton(
+              onPressed: () {
+                _waitingForModels.addAll([for (final m in unwritten) m.id]);
+                unawaited(_writeWaiting());
+              },
+              child: Text(one ? 'Write it now' : 'Write them now'),
+            ),
+          ]),
+        ),
+        IconButton(tooltip: 'Close', icon: const Icon(Icons.close), onPressed: () => setState(() => _unwrittenClosed = true)),
+      ]),
+    );
   }
 
   /// The app closed during a recording last time: say so, and that the sound is safe.
@@ -1003,7 +1054,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       );
 
   Widget list(BuildContext context, {required bool wide}) {
-    final reading = library?.started != true;
+    final reading = library?.started != true, unwritten = _unwritten;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       // Looking for something on a phone: the keyboard leaves room for little else.
       ListenableBuilder(
@@ -1045,6 +1096,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             if (!wide) tools(context),
             if (_modelsMissing && allJob == null) modelsCard(context),
             if (recovered.isNotEmpty) recoveredCard(context),
+            if (unwritten.isNotEmpty) _unwrittenLine(context, unwritten),
           ],
           empty: reading
               ? const Padding(padding: EdgeInsets.all(32), child: Center(child: Text('Opening your meetings…')))
