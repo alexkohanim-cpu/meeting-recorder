@@ -386,6 +386,17 @@ void main() {
     expect(player.position, 20);
   });
 
+  testWidgets('a screen reader hears the title, then the page, then the player, not everything at once', (t) async {
+    final reader = t.ensureSemantics();
+    await show(t, _meeting(['Good morning.', 'Hello.']));
+    final title = t.getSemantics(find.text('Synthetic review'));
+    expect(title.label, startsWith('Synthetic review'));
+    expect(title.label.split('\n'), hasLength(2), reason: 'the title and the day, without the player');
+    expect(title.rect.height, lessThan(200), reason: 'not the whole page');
+    expect(t.getSemantics(find.byType(Slider)), isSemantics(label: 'Place in the recording', value: '0:00 of 1:40:00', hasIncreaseAction: true));
+    reader.dispose();
+  });
+
   testWidgets('the speed is chosen from the bar and shown there', (t) async {
     await show(t, _meeting(review));
     await t.tap(find.byTooltip('Playback speed'));

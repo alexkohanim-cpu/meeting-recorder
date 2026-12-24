@@ -170,7 +170,7 @@ class TranscriptSearchBar extends StatelessWidget {
               ),
             );
             final close = IconButton(tooltip: 'Close search', icon: const Icon(Icons.close), onPressed: onClose);
-            final count = Semantics(liveRegion: true, child: Text(search.count));
+            final count = Semantics(liveRegion: true, container: true, child: Text(search.count));
             final steps = [
               IconButton(tooltip: 'Previous match', icon: const Icon(Icons.keyboard_arrow_up), onPressed: none ? null : previous),
               IconButton(tooltip: 'Next match', icon: const Icon(Icons.keyboard_arrow_down), onPressed: none ? null : next),

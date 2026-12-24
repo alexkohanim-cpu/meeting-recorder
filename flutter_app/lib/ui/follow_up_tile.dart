@@ -103,10 +103,13 @@ class FollowUpTile extends StatelessWidget {
     // The whole text opens the moment it was said: a bigger target than the time alone.
     final words = onOpen == null
         ? text
-        : Tooltip(
-            message: from == null ? 'Listen from here' : 'Open the meeting',
-            triggerMode: TooltipTriggerMode.manual, // a long press selects the words on a phone
-            child: InkWell(borderRadius: BorderRadius.circular(8), onTap: onOpen, child: text),
+        : Semantics(
+            button: true,
+            child: Tooltip(
+              message: from == null ? 'Listen from here' : 'Open the meeting',
+              triggerMode: TooltipTriggerMode.manual, // a long press selects the words on a phone
+              child: InkWell(borderRadius: BorderRadius.circular(8), onTap: onOpen, child: text),
+            ),
           );
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
