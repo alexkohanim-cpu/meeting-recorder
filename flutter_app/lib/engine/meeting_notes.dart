@@ -9,6 +9,7 @@ import 'meeting_metadata.dart';
 
 export 'summary_export.dart';
 
+part 'follow_up_person.dart';
 part 'meeting_outline.dart';
 part 'recap_outcomes.dart';
 
@@ -83,7 +84,8 @@ class MeetingNoteExcerpt {
   /// A reviewed note can outlive its passage after retranscription.
   final bool hasSource;
 
-  /// Who does it: a confirmed speaker's own promise, or the name someone typed.
+  /// Who does it, as saved: a confirmed speaker's own promise, or the name someone typed; empty when
+  /// someone took the name off. Voices are named later: ask [FollowUpPeople] who has it now.
   final String? owner;
 
   /// The day it is due (no time of day).
@@ -100,7 +102,7 @@ class MeetingNoteExcerpt {
   /// Someone changed, tracked, added or removed this line: writing the summary again keeps it.
   bool get touched => editedText != null || approved || added || removed;
 
-  /// [owner] and [due] take null to clear them; leave them out to keep what is there.
+  /// [speaker], [owner] and [due] take null to clear them; leave them out to keep what is there.
   MeetingNoteExcerpt copyWith({
     MeetingNoteKind? kind,
     String? sourceText,
@@ -110,6 +112,7 @@ class MeetingNoteExcerpt {
     bool? approved,
     bool? hasSource,
     bool? removed,
+    Object? speaker = _keep,
     Object? owner = _keep,
     Object? due = _keep,
   }) => MeetingNoteExcerpt(
@@ -117,7 +120,7 @@ class MeetingNoteExcerpt {
     kind: kind ?? this.kind,
     sourceText: sourceText ?? this.sourceText,
     start: start ?? this.start,
-    speaker: speaker,
+    speaker: identical(speaker, _keep) ? this.speaker : speaker as String?,
     editedText: editedText ?? this.editedText,
     summary: summary ?? this.summary,
     relatedStarts: relatedStarts,
@@ -959,6 +962,7 @@ MeetingNotes generateMeetingNotes(
 }) {
   final sources = _sources(meeting).toList();
   final talk = _Talk(meeting, sources);
+  final people = FollowUpPeople(meeting);
   final kinds = <_Source, MeetingNoteKind>{};
   final tasks = <_Source, _Task>{};
   for (final (i, source) in sources.indexed) {
@@ -996,7 +1000,10 @@ MeetingNotes generateMeetingNotes(
             ? null
             : task.mine
             ? source.speaker
-            : task.owner,
+            // A name the app only suggests can still turn out to be someone else.
+            : people._called(task.owner)?.guess == false
+            ? task.owner
+            : null,
         due: task?.due,
       ),
     );
@@ -1096,15 +1103,32 @@ const _picked = {
   MeetingNoteKind.overview,
 };
 
+/// The line under a meeting in the list.
+class RecapPreview {
+  const RecapPreview(this.text, {this.followUp = false, this.who});
+  final String text;
+
+  /// It is something to do, and [who] has to do it (null when nobody can tell).
+  final bool followUp;
+  final FollowUpPerson? who;
+
+  /// "To do" is only for [you], the person using this device; what someone else has to do says who.
+  String shown(String? you) => !followUp
+      ? text
+      : who == null
+      ? 'Follow-up: $text'
+      : '${who!.isYou(you) ? 'To do' : who!.label}: $text';
+}
+
 /// The line under a meeting in the list: what a language model says it was about, else a decision, a
 /// follow-up or a key point. A transcript edit can make it obsolete, so only a current one counts.
-String? recapPreview(Meeting meeting) {
+/// [done] holds the ids of finished follow-ups.
+RecapPreview? previewOf(Meeting meeting, MeetingNotes? notes, FollowUpPeople people, {Set<String> done = const {}}) {
   if (meeting.working != null || meeting.turns.isEmpty) return null;
-  final notes = readMeetingNotes(meeting);
   if (notes == null) return null;
   final about = notes.overview?.replaceAll(_whiteSpace, ' ').trim() ?? '';
-  if (about.isNotEmpty) return notes.isStale(meeting) ? null : about;
-  final lines = notes.shown.where((entry) => entry.hasSource).toList();
+  if (about.isNotEmpty) return notes.isStale(meeting) ? null : RecapPreview(about);
+  final lines = notes.shown.where((entry) => entry.hasSource && !done.contains(entry.id)).toList();
   final line = [
     for (final kind in const [
       MeetingNoteKind.decision,
@@ -1116,5 +1140,11 @@ String? recapPreview(Meeting meeting) {
   ].firstOrNull;
   if (line == null || notes.isStale(meeting)) return null;
   final text = line.text.replaceAll(_whiteSpace, ' ').trim();
-  return line.kind == MeetingNoteKind.action ? 'To do: $text' : text;
+  return line.kind == MeetingNoteKind.action
+      ? RecapPreview(text, followUp: true, who: people.whoHas(line))
+      : RecapPreview(text);
 }
+
+/// [previewOf] a meeting that is not in the list's index, as [you] see it.
+String? recapPreview(Meeting meeting, {String? you}) =>
+    previewOf(meeting, readMeetingNotes(meeting), FollowUpPeople(meeting))?.shown(you);

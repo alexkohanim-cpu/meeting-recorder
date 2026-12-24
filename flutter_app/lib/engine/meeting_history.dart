@@ -73,10 +73,25 @@ class FollowUpSource {
 
 /// A line from a meeting's summary about something to do.
 class FollowUp {
-  const FollowUp(this.meeting, this.line, {this.done = false, this.doneOn});
+  /// [people] saves looking at the meeting again for every line of it.
+  factory FollowUp(
+    Meeting meeting,
+    MeetingNoteExcerpt line, {
+    bool done = false,
+    DateTime? doneOn,
+    FollowUpPeople? people,
+  }) {
+    people ??= FollowUpPeople(meeting);
+    final who = people.whoHas(line);
+    return FollowUp._(meeting, line, who, who == null ? people.saidBy(line) : null, done, doneOn);
+  }
+  const FollowUp._(this.meeting, this.line, this.who, this.saidBy, this.done, this.doneOn);
 
   final Meeting meeting;
   final MeetingNoteExcerpt line;
+
+  /// Who has to do it, by the names of now. Null when nobody can tell; [saidBy] then says who said it.
+  final FollowUpPerson? who, saidBy;
   final bool done;
 
   /// The day it was ticked, when that is known.
@@ -239,10 +254,11 @@ List<String> meetingSeriesNames(
 }
 
 /// One meeting's follow-ups in the order of the summary, without the removed ones.
-List<FollowUp> readFollowUps(Meeting meeting) {
+List<FollowUp> readFollowUps(Meeting meeting, [FollowUpPeople? people]) {
   // One read of the file for both: a list over all meetings asks this of every one of them.
   final metadata = readMeetingMetadata(meeting.folder);
   final history = _history(metadata);
+  people ??= FollowUpPeople(meeting);
   return [
     for (final line
         in _notes(metadata)?.ofKind(MeetingNoteKind.action) ??
@@ -252,6 +268,7 @@ List<FollowUp> readFollowUps(Meeting meeting) {
         line,
         done: history.completed.contains(line.id),
         doneOn: history.doneOn[line.id],
+        people: people,
       ),
   ];
 }
@@ -264,15 +281,31 @@ MeetingNotes? _notes(Map<String, dynamic> metadata) {
   }
 }
 
-/// Follow-ups still to do in one meeting: kept by someone, not checked off.
-int openFollowUpCount(Meeting meeting) =>
-    readFollowUps(meeting).where((item) => item.open).length;
+/// How many open follow-ups are [yours], how many nobody has yet (they can be yours as well), and how
+/// many somebody else has.
+typedef FollowUpCount = ({int yours, int unnamed, int others});
+
+/// [open]: who has each of them. [you]: the name of the person using this device.
+FollowUpCount countFollowUps(Iterable<FollowUpPerson?> open, String you) {
+  var yours = 0, unnamed = 0, others = 0;
+  for (final who in open) {
+    if (who == null || who.mayBeYou(you)) {
+      unnamed++;
+    } else if (who.isSame(you)) {
+      yours++;
+    } else {
+      others++;
+    }
+  }
+  return (yours: yours, unnamed: unnamed, others: others);
+}
 
 enum FollowUpGroup {
   overdue('Overdue'),
   thisWeek('This week'),
   later('Later'),
   noDate('No date'),
+  unnamed('No name yet'),
   suggested('Suggested'),
   done('Done');
 
@@ -312,26 +345,28 @@ FollowUpGroup? followUpGroup(FollowUp item, DateTime today) {
   return due.isBefore(days.monday) ? FollowUpGroup.thisWeek : FollowUpGroup.later;
 }
 
-/// [items] by group, in the order to work through them. [owner] and [text] narrow the list.
+/// [items] by group, in the order to work through them. [owner] and [text] narrow the list; with
+/// [unnamed], open ones nobody has yet stay on it, in a group of their own.
 Map<FollowUpGroup, List<FollowUp>> groupFollowUps(
   Iterable<FollowUp> items,
   DateTime today, {
   String? owner,
+  bool unnamed = false,
   String text = '',
 }) {
-  final person = owner?.toLowerCase();
   final words = text.toLowerCase().split(RegExp(r'\s+'))..remove('');
   final groups = {
     for (final group in FollowUpGroup.values) group: <FollowUp>[],
   };
   for (final item in items) {
-    if (person != null && item.line.owner?.toLowerCase() != person) continue;
+    final aside = unnamed && item.open && (item.who?.mayBeYou(owner) ?? true);
+    if (owner != null && !aside && !(item.who?.isSame(owner) ?? false)) continue;
     if (words.isNotEmpty) {
-      final all = '${item.line.text} ${item.line.owner ?? ''} ${item.meeting.title}'
+      final all = '${item.line.text} ${item.who?.name ?? ''} ${item.meeting.title}'
           .toLowerCase();
       if (!words.every(all.contains)) continue;
     }
-    groups[followUpGroup(item, today)]?.add(item);
+    groups[aside ? FollowUpGroup.unnamed : followUpGroup(item, today)]?.add(item);
   }
   int newest(FollowUp a, FollowUp b) {
     final byMeeting = b.meeting.started.compareTo(a.meeting.started);
@@ -341,14 +376,15 @@ Map<FollowUpGroup, List<FollowUp>> groupFollowUps(
     return byFolder == 0 ? a.line.start.compareTo(b.line.start) : byFolder;
   }
 
+  final someday = DateTime.utc(9999);
   for (final MapEntry(key: group, value: list) in groups.entries) {
     DateTime finished(FollowUp item) => item.doneOn ?? item.meeting.started;
     list.sort((a, b) {
       final first = switch (group) {
         FollowUpGroup.done => finished(b).compareTo(finished(a)),
-        _ when a.line.due != null && b.line.due != null && group != FollowUpGroup.suggested =>
-          a.line.due!.compareTo(b.line.due!),
-        _ => 0,
+        FollowUpGroup.suggested => 0,
+        // Of the ones nobody has yet, those with a due day come first.
+        _ => (a.line.due ?? someday).compareTo(b.line.due ?? someday),
       };
       return first == 0 ? newest(a, b) : first;
     });
@@ -356,18 +392,29 @@ Map<FollowUpGroup, List<FollowUp>> groupFollowUps(
   return groups;
 }
 
-/// Everyone who has a follow-up in [items], by name.
+/// Everyone who has a follow-up in [items], by name. "Speaker 3" is someone else in every meeting.
 List<String> followUpOwners(Iterable<FollowUp> items) {
   final names = <String, String>{};
+  final alone = <String, List<FollowUpPerson>>{}; // only a first name
   for (final item in items) {
-    final owner = item.line.owner?.trim() ?? '';
-    if (owner.isEmpty) continue;
+    final who = item.who;
+    if (who == null || !who.named) continue;
+    final key = nameKey(who.name);
     // Of "sam park" and "Sam Park" show the one with capitals, which sorts first.
     names.update(
-      owner.toLowerCase(),
-      (other) => owner.compareTo(other) < 0 ? owner : other,
-      ifAbsent: () => owner,
+      key,
+      (other) => who.name.compareTo(other) < 0 ? who.name : other,
+      ifAbsent: () => who.name,
     );
+    if (!key.contains(' ')) (alone[key] ??= []).add(who);
+  }
+  // "Sam" is not one more person when it can only be Sam Park.
+  final full = [
+    for (final MapEntry(:key, :value) in names.entries)
+      if (key.contains(' ')) value,
+  ];
+  for (final MapEntry(:key, value: people) in alone.entries) {
+    if (people.every((who) => full.where(who.isSame).length == 1)) names.remove(key);
   }
   return names.values.toList()
     ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
@@ -378,24 +425,37 @@ List<String> followUpOwners(Iterable<FollowUp> items) {
 String followUpsText(Iterable<FollowUp> items, DateTime today) {
   final start = DateTime(today.year, today.month, today.day);
   String line(FollowUp item) {
-    final due = item.line.due;
+    final due = item.line.due, by = item.saidBy;
+    final facts = [
+      if (by != null && by.voice == null) 'said by ${by.name}',
+      if (due != null)
+        '${due.isBefore(start) ? 'was due' : 'due'} ${longDate(due).substring(0, 3)}, ${shortDate(due, year: due.year != today.year)}',
+    ];
     final text = item.line.text.replaceAll(RegExp(r'\s+'), ' ').trim();
-    if (due == null) return '- $text';
-    final day = '${longDate(due).substring(0, 3)}, ${shortDate(due, year: due.year != today.year)}';
-    return '- $text (${due.isBefore(start) ? 'was due' : 'due'} $day)';
+    return '- $text${facts.isEmpty ? '' : ' (${facts.join(', ')})'}';
   }
 
-  String section(String name, Iterable<FollowUp> own) =>
-      '$name\n${own.map(line).join('\n')}';
-  final unowned = items.where((item) => (item.line.owner?.trim() ?? '').isEmpty);
+  final names = followUpOwners(items);
+  String title(FollowUp item, FollowUpPerson who) {
+    // "Speaker 3" alone would be someone else in the next meeting.
+    if (!who.named) return '${who.name} in ${item.meeting.title}, ${shortDate(item.meeting.started)}';
+    final same = names.where((name) => nameKey(name) == nameKey(who.name));
+    final name = same.firstOrNull ?? names.firstWhere(who.isSame);
+    return who.guess ? '$name?' : name;
+  }
+
+  final sections = {
+    for (final name in names) ...{name: <FollowUp>[], '$name?': <FollowUp>[]},
+  };
+  final unowned = <FollowUp>[];
+  for (final item in items) {
+    final who = item.who;
+    (who == null ? unowned : sections[title(item, who)] ??= []).add(item);
+  }
   return [
     'Follow-ups',
-    for (final name in followUpOwners(items))
-      section(
-        name,
-        items.where((item) => item.line.owner?.trim().toLowerCase() == name.toLowerCase()),
-      ),
-    if (unowned.isNotEmpty) section('No owner', unowned),
+    for (final MapEntry(key: name, value: own) in [...sections.entries, MapEntry('No owner', unowned)])
+      if (own.isNotEmpty) '$name\n${own.map(line).join('\n')}',
   ].join('\n\n');
 }
 

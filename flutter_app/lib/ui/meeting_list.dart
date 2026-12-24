@@ -17,6 +17,7 @@ class MeetingList extends StatefulWidget {
     required this.onOpen,
     this.onLongPress,
     this.selected,
+    this.you,
     this.jobs = const {},
     this.recording,
     this.elapsed,
@@ -30,6 +31,7 @@ class MeetingList extends StatefulWidget {
   final void Function(LibraryEntry entry, SearchHit? hit) onOpen;
   final void Function(LibraryEntry entry)? onLongPress;
   final String? selected; // meeting id
+  final String? you; // the user's name: only what they have to do says "To do"
   final Map<String, Progress> jobs;
   final String? recording; // folder of the meeting being recorded
   final ValueListenable<int>? elapsed; // its length so far, in seconds
@@ -40,7 +42,7 @@ class MeetingList extends StatefulWidget {
   State<MeetingList> createState() => _MeetingListState();
 }
 
-typedef _RowState = ({LibraryEntry entry, SearchHit? hit, bool selected, bool recording, Progress? job});
+typedef _RowState = ({LibraryEntry entry, SearchHit? hit, bool selected, String? you, bool recording, Progress? job});
 
 class _MeetingListState extends State<MeetingList> {
   List<LibraryEntry>? _entries;
@@ -74,6 +76,7 @@ class _MeetingListState extends State<MeetingList> {
       entry: entry,
       hit: _hits == null ? null : item,
       selected: m.id == widget.selected,
+      you: widget.you,
       recording: m.folder == widget.recording,
       job: widget.jobs[m.id],
     );
@@ -85,6 +88,7 @@ class _MeetingListState extends State<MeetingList> {
       hit: state.hit,
       words: _words,
       selected: state.selected,
+      you: state.you,
       job: state.job,
       elapsed: state.recording ? widget.elapsed : null,
       onTap: () => widget.onOpen(entry, state.hit),
@@ -140,12 +144,14 @@ class MeetingRow extends StatelessWidget {
       required this.selected,
       required this.onTap,
       this.onLongPress,
+      this.you,
       this.job,
       this.hit,
       this.words = const [],
       this.elapsed});
   final LibraryEntry entry;
   final bool selected;
+  final String? you;
   final Progress? job;
   final SearchHit? hit;
   final List<String> words; // looked for: shown in bold
@@ -184,9 +190,9 @@ class MeetingRow extends StatelessWidget {
         : ValueListenableBuilder<int>(valueListenable: elapsed!, builder: (_, s, _) => line(s.toDouble(), running: true));
     final labels = [
       if (status.isNotEmpty) Text(status, style: theme.textTheme.labelMedium?.copyWith(color: selected ? strong : color)),
-      if (entry.openFollowUps > 0) _OpenCount(entry.openFollowUps),
+      if (entry.open.isNotEmpty) _OpenCount(entry.open.length),
     ];
-    final said = hit?.text ?? (hit == null && status.isEmpty ? entry.preview : null);
+    final said = hit?.text ?? (hit == null && status.isEmpty ? entry.preview?.shown(you) : null);
     final where = hit?.text == null
         ? ''
         : hit!.seconds == null

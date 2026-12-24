@@ -202,6 +202,38 @@ void main() {
     semantics.dispose();
   });
 
+  testWidgets('the line under a meeting: "To do" for the user, a name for someone else, "Follow-up" when nobody has it', (t) async {
+    for (final (i, said) in const [
+      [(0, "I'll send the permit form.")],
+      [(0, 'Good morning.'), (1, "I'll call the painter.")],
+      [(0, 'Good morning.'), (2, "I'll book the small room.")],
+      [(0, 'Someone needs to order the chairs.')],
+    ].indexed) {
+      final m = readMeeting(write(now.subtract(Duration(days: i)), 'Meeting $i', said: said, names: {'0': 'Jordan Lee', '1': 'Sam Park'}))!;
+      if (i < 3) {
+        saveMeetingNotes(m, generateMeetingNotes(m));
+      } else {
+        saveMeetingNotes(m, MeetingNotes(sourceDigest: meetingNotesSourceDigest(m), template: MeetingNotesTemplate.general, excerpts: [
+          MeetingNoteExcerpt(id: 'chairs', kind: MeetingNoteKind.action, sourceText: said.single.$2, start: 0, summary: 'Order the chairs'),
+        ]));
+      }
+    }
+    final entries = read(), search = await show(t, entries);
+    List<String?> lines() => [
+          for (final row in find.byType(MeetingRow).evaluate())
+            (row.widget as MeetingRow).entry.preview?.shown((row.widget as MeetingRow).you),
+        ];
+    const others = ['Sam Park: Call the painter', 'Speaker 2: Book the small room', 'Follow-up: Order the chairs'];
+    expect(lines(), ['Jordan Lee: Send the permit form', ...others]);
+    for (final line in lines()) {
+      expect(find.text(line!), findsOneWidget);
+    }
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: MeetingList(entries: entries, search: search, you: 'jordan  lee', onOpen: (_, _) {}))));
+    expect(lines(), ['To do: Send the permit form', ...others]);
+    expect(find.text('To do: Send the permit form'), findsOneWidget);
+    expect(find.text('Jordan Lee: Send the permit form'), findsNothing);
+  });
+
   testWidgets('while recording only that row changes, and a rebuild of the page leaves the rows alone', (t) async {
     for (var i = 0; i < 4; i++) {
       write(now.subtract(Duration(days: i)), 'Meeting $i');

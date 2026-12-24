@@ -15,7 +15,7 @@ import '../engine/library_index.dart';
 import '../engine/library_search.dart';
 import '../engine/plain_error.dart';
 import '../engine/preview_text.dart';
-import '../engine/meeting_notes.dart' show meetingNotesSourceDigest;
+import '../engine/meeting_notes.dart' show meetingNotesSourceDigest, namedPeople;
 import '../engine/preview.dart';
 import '../engine/quick_summary.dart';
 import '../engine/recognizer.dart';
@@ -48,6 +48,7 @@ import 'summary_model.dart';
 import 'summary_queue.dart';
 import 'summary_settings.dart';
 import 'summary_upkeep.dart';
+import 'you.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -107,7 +108,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   final player = Player();
   List<Meeting> meetings = [];
   List<LibraryEntry> entries = [];
-  int openFollowUps = 0; // across all meetings
+  var followUps = followUpsButton(const [], null); // across all meetings
   final search = LibrarySearch();
 
   /// What the screen as a whole depends on. The recorder reports far more than this, several times a
@@ -286,6 +287,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       _summaries.look();
     });
     SummaryModel.instance.recording = () => recorder?.busy ?? false;
+    You.instance.addListener(_onYou);
     () async {
       final p = await Paths.resolve();
       final s = await Settings.load();
@@ -297,6 +299,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         save: (model, automatic) {
           s.set('summary_model', model);
           s.set('summary_auto', automatic);
+        },
+      );
+      You.instance.load(
+        name: s.get<String>('your_name'),
+        ask: s.get<bool>('your_name_ask') ?? true,
+        save: (name, ask) {
+          s.set('your_name', name);
+          s.set('your_name_ask', ask ? null : false);
         },
       );
       if (!mounted) return;
@@ -355,6 +365,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    You.instance.removeListener(_onYou);
     _previewRest?.cancel();
     _recoverLater?.cancel();
     preview?.stop();
@@ -384,10 +395,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     setState(() {
       meetings = lib.meetings;
       entries = lib.entries;
-      openFollowUps = entries.fold(0, (n, e) => n + e.openFollowUps);
+      _countFollowUps();
     });
     if (lib.complete) _refreshSummaries();
   }
+
+  void _countFollowUps() => followUps = followUpsButton([for (final e in entries) ...e.open], You.instance.name);
+  void _onYou() => setState(_countFollowUps);
 
   /// Nothing that needs the computer or the meetings is going on.
   bool get _quiet =>
@@ -844,6 +858,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               suggestAll();
             case 'tidy':
               tidyAll();
+            case 'you':
+              final name = await askYourName(context, namedPeople(meetings).names);
+              if (name != null) You.instance.set(name);
             case 'voices':
               await showDialog(context: context, builder: (_) => const VoicesDialog());
               refresh();
@@ -868,6 +885,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           const PopupMenuItem(value: 'suggest', child: Text('Suggest names in all meetings')),
           const PopupMenuItem(value: 'tidy', child: Text('Tidy short bits in all meetings')),
           const PopupMenuDivider(),
+          const PopupMenuItem(value: 'you', child: Text('Your name…')),
           const PopupMenuItem(value: 'voices', child: Text('Voices…')),
           if (!onMobile) const PopupMenuItem(value: 'summaries', child: Text('Summary settings…')), // models run on a computer only
           // Sync is a button above the list once there is a list
@@ -1067,11 +1085,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         child: Wrap(spacing: 8, runSpacing: 4, children: [
           if (meetings.isNotEmpty)
             Tooltip(
-              message: openFollowUps == 0 ? 'What to do from all meetings' : '$openFollowUps still open from all meetings',
+              message: followUps.hint,
               child: FilledButton.tonalIcon(
                 onPressed: _showFollowUps,
                 icon: const Icon(Icons.checklist, size: 18),
-                label: Text(openFollowUps == 0 ? 'Follow-ups' : 'Follow-ups · $openFollowUps'),
+                label: Text(followUps.number == 0 ? 'Follow-ups' : 'Follow-ups · ${followUps.number}'),
               ),
             ),
           if (meetings.any((meeting) => meeting.turns.isNotEmpty))
@@ -1125,6 +1143,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           entries: entries,
           search: search,
           selected: wide ? selected : null,
+          you: You.instance.name,
           jobs: jobs,
           recording: recorder?.folder,
           elapsed: recorder?.elapsed,

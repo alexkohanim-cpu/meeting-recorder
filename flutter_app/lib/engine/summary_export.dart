@@ -33,10 +33,11 @@ String exportMeetingNotes(
   if (overview.isNotEmpty) lines.addAll(['', overview]);
 
   final (kept, suggested) = sortFollowUps(notes, done);
+  final owners = FollowUpPeople(meeting);
   String task(MeetingNoteExcerpt line) {
-    final due = line.due;
-    return entry(line.text, [
-      ?line.owner,
+    final due = line.due, who = owners.whoHas(line), by = who == null ? owners.saidBy(line) : null;
+    return entry(who == null ? line.text : '${who.label}: ${line.text}', [
+      if (by != null && by.voice == null) 'said by ${by.name}',
       if (done.contains(line.id))
         'done'
       else if (due != null)
@@ -69,11 +70,14 @@ String exportMeetingNotes(
 }
 
 /// The follow-ups someone kept (open ones first, soonest due day first), then those only suggested.
+/// On the screen [yours] come before what others have to do.
 (List<MeetingNoteExcerpt>, List<MeetingNoteExcerpt>) sortFollowUps(
   MeetingNotes notes,
-  Set<String> done,
-) {
+  Set<String> done, {
+  bool Function(MeetingNoteExcerpt line)? yours,
+}) {
   final all = notes.ofKind(MeetingNoteKind.action).toList();
+  bool first(MeetingNoteExcerpt line) => yours?.call(line) ?? false;
   final kept = [
     for (final (i, line) in all.indexed)
       if (line.approved) (i, line),
@@ -81,6 +85,7 @@ String exportMeetingNotes(
   kept.sort((a, b) {
     final finished = (done.contains(a.$2.id) ? 1 : 0) - (done.contains(b.$2.id) ? 1 : 0);
     if (finished != 0) return finished;
+    if (first(a.$2) != first(b.$2)) return first(a.$2) ? -1 : 1;
     final (dueA, dueB) = (a.$2.due, b.$2.due);
     if (dueA != dueB) {
       if (dueA == null) return 1;
@@ -91,7 +96,11 @@ String exportMeetingNotes(
   });
   return (
     [for (final (_, line) in kept) line],
-    [for (final line in all) if (!line.approved) line],
+    [
+      for (final own in [true, false])
+        for (final line in all)
+          if (!line.approved && first(line) == own) line,
+    ],
   );
 }
 

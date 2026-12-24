@@ -13,7 +13,8 @@ data to its author or anyone else.
 Recordings, transcripts, summaries, the notes and names you type, the voice library (voice prints: a
 few numbers per person, never audio), the Names list and settings are stored on the device that made
 them unless you opt into cloud sync. Speech recognition, speaker recognition and the quick summary run
-on the device.
+on the device. If you tell the app which name is yours, that stays in this device's settings and is
+never synced.
 
 Services you turned on for the whole device can still copy the app's files: a backup (iCloud, Google, a
 backup program), and on a computer anything that keeps your Documents folder in its cloud, such as
