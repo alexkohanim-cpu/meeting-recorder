@@ -292,15 +292,17 @@ class _FollowUpsPageState extends State<_FollowUpsPage> {
               ),
         body: _loading && _rows.isEmpty
             ? const SizedBox.shrink()
-            : ListView.builder(
-                // Room to scroll the last line clear of the button.
-                padding: const EdgeInsets.fromLTRB(8, 0, 8, 96),
-                itemCount: _rows.length + 1,
-                itemBuilder: (context, index) => switch (index == 0 ? null : _rows[index - 1]) {
-                  final FollowUpGroup group => _heading(group),
-                  final FollowUp item => _tile(item),
-                  _ => _top(wide),
-                },
+            : SafeArea(
+                child: ListView.builder(
+                  // Room to scroll the last line clear of the button.
+                  padding: const EdgeInsets.fromLTRB(8, 0, 8, 96),
+                  itemCount: _rows.length + 1,
+                  itemBuilder: (context, index) => switch (index == 0 ? null : _rows[index - 1]) {
+                    final FollowUpGroup group => _heading(group),
+                    final FollowUp item => _tile(item),
+                    _ => _top(wide),
+                  },
+                ),
               ),
       ),
     );
@@ -381,26 +383,32 @@ class _FollowUpsPageState extends State<_FollowUpsPage> {
     final folds =
         _search.text.trim().isEmpty && (group == FollowUpGroup.suggested || group == FollowUpGroup.done);
     final folded = _isFolded(group);
-    final overdue = group == FollowUpGroup.overdue;
+    final title = Text(
+      '${group.label} (${_groups[group]!.length})',
+      style: theme.textTheme.titleMedium!.copyWith(
+        color: group == FollowUpGroup.overdue ? theme.colorScheme.error : null,
+      ),
+    );
+    if (!folds) {
+      return Semantics(
+        header: true,
+        child: Padding(padding: const EdgeInsets.fromLTRB(12, 16, 12, 0), child: title),
+      );
+    }
     return Semantics(
       header: true,
-      expanded: folds ? !folded : null,
+      expanded: !folded,
       child: ListTile(
         contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-        title: Text(
-          '${group.label} (${_groups[group]!.length})',
-          style: theme.textTheme.titleMedium!.copyWith(color: overdue ? theme.colorScheme.error : null),
-        ),
+        title: title,
         subtitle: group == FollowUpGroup.suggested
             ? const Text('Found in your meetings. Keep the ones you want to track.')
             : null,
-        trailing: folds ? Icon(folded ? Icons.expand_more : Icons.expand_less) : null,
-        onTap: !folds
-            ? null
-            : () {
-                _folded[group] = !folded;
-                _arrange();
-              },
+        trailing: Icon(folded ? Icons.expand_more : Icons.expand_less),
+        onTap: () {
+          _folded[group] = !folded;
+          _arrange();
+        },
       ),
     );
   }

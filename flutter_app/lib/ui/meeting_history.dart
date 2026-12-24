@@ -244,7 +244,10 @@ class _HistoryDialogState extends State<_HistoryDialog> {
     final open = items.where(
       (item) => item.open || _ticked.contains((item.meeting.folder, item.line.id)),
     );
-    final latest = meeting == _earlier.first.$1 ? _preview : null;
+    // The main point of the latest one, unless it is a follow-up listed right below.
+    final latest = meeting == _earlier.first.$1 && !open.any((item) => item.line.text == _preview)
+        ? _preview
+        : null;
     return [
       ListTile(
         contentPadding: EdgeInsets.zero,
@@ -353,6 +356,11 @@ class _ReferenceDialogState extends State<_ReferenceDialog> {
 
   Widget _results(MeetingQuestionAnswer result) {
     final hasAnswer = result.citations.isNotEmpty;
+    final cited = {for (final c in result.citations) (c.reference.meeting.id, c.reference.start)};
+    final related = [
+      for (final hit in result.related)
+        if (!cited.contains((hit.meeting.id, hit.start))) hit,
+    ];
     return ListView(
       children: [
         if (hasAnswer) ...[
@@ -367,7 +375,6 @@ class _ReferenceDialogState extends State<_ReferenceDialog> {
             const Text(
               'People may have changed their minds later. Open the newest one to check.',
             ),
-          const Divider(),
         ] else if (result.isQuestion)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 12),
@@ -375,12 +382,13 @@ class _ReferenceDialogState extends State<_ReferenceDialog> {
               'No clear answer in your transcripts.',
             ),
           ),
-        if (result.related.isNotEmpty) ...[
+        if (related.isNotEmpty) ...[
+          if (hasAnswer) const Divider(),
           Text(
             hasAnswer ? 'Also about this' : 'These parts may help',
             style: Theme.of(context).textTheme.titleSmall,
           ),
-          for (final hit in result.related) _relatedPassage(hit),
+          for (final hit in related) _relatedPassage(hit),
         ] else if (!hasAnswer)
           const Text('Nothing found. Try a name or another word.'),
       ],
