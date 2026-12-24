@@ -188,7 +188,9 @@ class _MeetingViewState extends State<MeetingView> {
     }
     final drawn = WidgetsBinding.instance.endOfFrame; // the text first, then the words behind it
     _reading = drawn.then((_) => meeting.loadPassageWords()).then((read) {
-      if (mounted && identical(meeting, m)) setState(() => _useWords(read));
+      if (!mounted || !identical(meeting, m)) return;
+      setState(() => _useWords(read));
+      if (spot.value.passage >= 0) spot.value = spotAt(player.position);
     });
   }
 
@@ -752,8 +754,6 @@ class _MeetingViewState extends State<MeetingView> {
       if (m.ready) pageButton('Summary', _MeetingPage.summary),
       pageButton('Transcript', _MeetingPage.transcript),
       pageButton('Files & links', _MeetingPage.files),
-      if (m.turns.isNotEmpty)
-        IconButton(tooltip: 'Find in transcript', icon: const Icon(Icons.search), onPressed: findInTranscript),
     ];
     return Padding(
       padding: const EdgeInsets.fromLTRB(24, 14, 16, 6),
@@ -770,6 +770,8 @@ class _MeetingViewState extends State<MeetingView> {
                   )
                 : Text(m.title, style: theme.textTheme.headlineSmall, maxLines: compact ? 1 : 2, overflow: TextOverflow.ellipsis),
           ),
+          if (m.turns.isNotEmpty)
+            IconButton(tooltip: 'Find in transcript', icon: const Icon(Icons.search), onPressed: findInTranscript),
           if (!editingTitle)
             IconButton(
               tooltip: 'Rename meeting',
@@ -841,9 +843,9 @@ class _MeetingViewState extends State<MeetingView> {
       avatar: CircleAvatar(backgroundColor: speakerColor(context, m.speakerOrder.indexOf(s)), radius: 6),
       label: Text([
         '${m.nameOf(s)}${suggested ? '?' : ''}',
-        seconds < 60 ? '${seconds.round()} s' : '${(seconds / 60).round()} min',
         if (unnamed && !brief) 'Name this voice',
-      ].join(' · ')),
+        seconds < 60 ? '${seconds.round()} s' : '${(seconds / 60).round()} min',
+      ].join(' · '), overflow: TextOverflow.ellipsis),
       labelStyle: brief ? TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant) : null,
     );
   }
@@ -1097,8 +1099,8 @@ class _MeetingViewState extends State<MeetingView> {
                 },
               ),
               if (m.playable != null && !(finding && under(320)))
-                Material(
-                  elevation: 3,
+                DecoratedBox(
+                  decoration: BoxDecoration(border: Border(top: BorderSide(color: Theme.of(context).colorScheme.outlineVariant))),
                   child: SafeArea(
                     top: false,
                     child: Padding(

@@ -225,6 +225,26 @@ void main() {
     expect(MeetingView.findInOpenTranscript(), isFalse);
   });
 
+  testWidgets('another search in the library moves the open transcript to the new words', (t) async {
+    final folder = _meeting([...review, ...List.filled(60, 'Nothing new here.'), 'A zebra came by.']);
+    await show(t, folder, find: 'lunch');
+    await show(t, folder, find: 'zebra');
+    expect(t.takeException(), isNull);
+    expect(find.text('1 of 1'), findsOneWidget);
+    expect(highlights(t).map((h) => h.$1), ['zebra']);
+  });
+
+  testWidgets('voices say how long they talked, and scraps wait behind a button', (t) async {
+    final folder = _meeting([List.filled(200, 'word').join(' '), List.filled(120, 'word').join(' '), 'a', 'b', 'c', 'd'], voices: 6);
+    await show(t, folder, find: 'word');
+    expect(find.text('Riley Chen · 2 min'), findsOneWidget);
+    expect(find.text('Speaker 2 · Name this voice · 1 min'), findsOneWidget);
+    expect(find.text('Speaker 3 · 1 s'), findsNothing);
+    await t.tap(find.text('Show 4 brief voices'));
+    await t.pumpAndSettle();
+    expect(find.text('Speaker 3 · 1 s'), findsOneWidget);
+  });
+
   testWidgets('a passage is added to follow-ups with its owner and day, once, and Undo takes it off', (t) async {
     final folder = _meeting(review, names: {'1': 'Riley Chen'});
     await show(t, folder);
@@ -416,6 +436,15 @@ void main() {
     await t.tapAt(t.getCenter(find.textContaining('Passage 301 ')));
     await t.pump();
     expect(player.asked.single, greaterThan(301 * 19 * .5));
+
+    // A word is corrected while the recording plays: the same place is lit once the new words are read.
+    final file = File(p.join(folder.path, 'transcript.json'));
+    file.writeAsStringSync(file.readAsStringSync().replaceAll('Passage 299 word', 'Passage 299 corrected'));
+    await show(t, folder, find: 'Passage 300');
+    expect(t.takeException(), isNull);
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 500)));
+    await t.pumpAndSettle();
+    expect(highlights(t).map((h) => h.$1), ['Passage 300', isNotEmpty]);
 
     disk.files = 0;
     await t.drag(find.byType(Passage).first, const Offset(0, -2500));
