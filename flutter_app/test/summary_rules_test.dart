@@ -274,6 +274,15 @@ void main() {
     expect(generateMeetingNotes(meeting(said, step: 5)).topics, isEmpty);
   });
 
+  test('a side remark never names a part', () {
+    final notes = generateMeetingNotes(meeting([
+      ...long(),
+      for (var i = 0; i < 24; i++)
+        (i % 2, i == 5 ? 'I brought an energy drink.' : i == 9 ? 'Is that energy drink any good?' : 'Yeah, that is it.'),
+    ], step: 20));
+    expect([for (final topic in notes.topics) topic.title], ['Food trucks', 'Volunteer schedule', 'Parking permits']);
+  });
+
   test('a name is never a topic or a title', () {
     final notes = generateMeetingNotes(meeting([
       for (var i = 0; i < 40; i++) (i % 2, i.isEven ? 'Riley Chen knows Casey Morgan from the fair.' : 'The permit office opens at nine.'),

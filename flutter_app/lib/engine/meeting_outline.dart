@@ -244,10 +244,9 @@ List<(MeetingTopic, _Phrase)> _outline(List<_Source> sources, List<_Phrase> phra
   }
 
   final used = <String>{};
-  final named = <(int, int, _Phrase)>[];
+  final named = <(int, _Phrase, String?)>[];
   for (final (from, to) in parts) {
-    _Phrase? best;
-    var most = 0.0;
+    final ranked = <(_Phrase, double)>[];
     for (final phrase in phrases) {
       if (phrase.words.every(used.contains)) continue;
       final here = phrase.at.where((i) => i >= from && i < to);
@@ -256,32 +255,27 @@ List<(MeetingTopic, _Phrase)> _outline(List<_Source> sources, List<_Phrase> phra
       // Said over several minutes, not twice in one breath.
       final minutes = {for (final i in here) sources[i].start ~/ slice}.length;
       final score = math.sqrt(here.length * minutes) / math.sqrt2 * share * phrase.weight * (phrase.words.any(used.contains) ? .6 : 1);
-      if (score > most) (best, most) = (phrase, score);
+      if (score >= 1) ranked.add((phrase, score));
     }
-    if (best != null && most >= 1) {
-      used.addAll(best.words);
-      named.add((named.isEmpty ? 0 : from, to, best));
+    ranked.sort((a, b) => b.$2.compareTo(a.$2));
+    // A side remark is mentioned twice too. What names a part comes back, or has a sentence that says
+    // something about it.
+    for (final (phrase, score) in ranked.take(4)) {
+      final sentence = _keySentence(sources, from, to, frequency, phrase.words);
+      if (sentence == null && score < _comesBack) continue;
+      used.addAll(phrase.words);
+      named.add((named.isEmpty ? 0 : from, phrase, sentence));
+      break;
     }
   }
   if (named.length < 2) return const [];
   return [
-    for (final (i, (from, _, phrase)) in named.indexed)
-      (
-        MeetingTopic(
-          title: _displayTitle(phrase.label),
-          start: sources[from].start,
-          summary: _keySentence(
-            sources,
-            from,
-            i + 1 < named.length ? named[i + 1].$1 : sources.length,
-            frequency,
-            phrase.words,
-          ),
-        ),
-        phrase,
-      ),
+    for (final (from, phrase, sentence) in named)
+      (MeetingTopic(title: _displayTitle(phrase.label), start: sources[from].start, summary: sentence), phrase),
   ];
 }
+
+const _comesBack = 1.5;
 
 /// How alike the words are just before and just after slice [at] (0: nothing in common).
 double _likeness(List<Map<String, int>> slices, int at, int reach) {

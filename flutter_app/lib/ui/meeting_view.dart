@@ -778,7 +778,7 @@ class _MeetingViewState extends State<MeetingView> {
     ];
     final page = widget.onBack != null, big = page ? theme.textTheme.titleLarge : theme.textTheme.headlineSmall;
     final about = Text(
-      ['${longDate(m.started)}, ${hour12(m.started)}', clock(m.seconds), m.peopleText]
+      [page ? whenText(m.started) : '${longDate(m.started)}, ${hour12(m.started)}', lengthText(m.seconds), m.peopleText]
           .where((s) => s.isNotEmpty)
           .join(' · '),
       maxLines: compact ? 1 : null,

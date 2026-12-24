@@ -2,7 +2,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 import 'package:flutter_soloud/flutter_soloud.dart';
-import 'package:material_ui/material_ui.dart' show ChangeNotifier;
+import 'package:material_ui/material_ui.dart' show ChangeNotifier, debugPrint;
 
 class Player extends ChangeNotifier {
   AudioSource? _src;
@@ -27,7 +27,8 @@ class Player extends ChangeNotifier {
       await s.init();
       return true;
     } catch (e) {
-      error = 'Sound output is not available: $e';
+      debugPrint('Sound output: $e');
+      error = 'No sound output was found. Connect headphones or a speaker, then press Play.';
       if (!_disposed) notifyListeners();
       return false;
     }
@@ -53,7 +54,8 @@ class Player extends ChangeNotifier {
       _keepPitch();
       error = null;
     } catch (e) {
-      error = 'Could not open the recording: $e';
+      debugPrint('Recording: $e');
+      error = 'This recording could not be opened. It may still be copying from another device. Press Play to try again.';
     }
     if (!_disposed) notifyListeners();
   }
@@ -75,8 +77,19 @@ class Player extends ChangeNotifier {
 
   bool get _alive => _h != null && SoLoud.instance.getIsValidVoiceHandle(_h!);
 
+  /// Opens what is not open yet. A recording that failed is tried again: headphones may be plugged in by now.
+  Future<bool> _open() async {
+    await _loading; // Play was pressed while it was opening
+    final file = path;
+    if (_src == null && file != null && !_disposed) {
+      path = null;
+      await load(file);
+    }
+    return _src != null && !_disposed;
+  }
+
   Future<void> playFrom(double seconds) async {
-    if (_src == null || _disposed) return;
+    if (_disposed || _src == null && !await _open()) return;
     final s = SoLoud.instance;
     if (!_alive) {
       _h = s.play(_src!, paused: true);
@@ -91,7 +104,6 @@ class Player extends ChangeNotifier {
   }
 
   Future<void> toggle() async {
-    if (_src == null) return;
     if (playing && _alive) {
       SoLoud.instance.setPause(_h!, true);
       playing = false;
