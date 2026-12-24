@@ -494,20 +494,24 @@ class _MeetingViewState extends State<MeetingView> {
     final known = !meeting.guessed.containsKey(key) || meeting.automatic.contains(key);
     final name = known && (meeting.names[key]?.isNotEmpty ?? false) ? meeting.names[key] : null;
     final followUp = kind == MeetingNoteKind.action;
-    final id = noteId(start, text);
+    late String id;
     MeetingNoteExcerpt? before;
     _change(
       () {
-        before = readMeetingNotes(meeting)?.excerpts.where((line) => line.id == id).firstOrNull;
-        if (before case final line? when line.kind == kind && line.touched && !line.removed) return false;
-        addMeetingNote(meeting,
+        final lines = readMeetingNotes(meeting)?.excerpts ?? const <MeetingNoteExcerpt>[];
+        if (lines.any((line) =>
+            line.start == start && line.sourceText == text && line.kind == kind && line.touched && !line.removed)) {
+          return false;
+        }
+        id = addMeetingNote(meeting,
             kind: kind,
             text: text,
             start: start,
             sourceText: text,
             speaker: name,
             owner: followUp && _speakingForSelf.hasMatch(text) ? name : null,
-            due: followUp ? dueDayIn(text, meeting.started) : null);
+            due: followUp ? dueDayIn(text, meeting.started) : null).excerpts.last.id;
+        before = lines.where((line) => line.id == id).firstOrNull;
         return true;
       },
       done: 'Added to $where',

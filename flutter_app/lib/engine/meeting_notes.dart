@@ -535,7 +535,8 @@ MeetingNotes updateMeetingNote(
 })!;
 
 /// Put a line on the summary by hand: typed, or picked from the transcript, when [start] and
-/// [sourceText] say where it was said. A passage that is already listed is kept, not repeated.
+/// [sourceText] say where it was said. A passage the app listed moves; a line someone changed about it
+/// under another heading stays as well. The new line is the last one.
 MeetingNotes addMeetingNote(
   Meeting meeting, {
   required MeetingNoteKind kind,
@@ -552,7 +553,9 @@ MeetingNotes addMeetingNote(
   final said = sourceText?.trim() ?? '';
   final fromTranscript = start != null && said.isNotEmpty;
   final id = fromTranscript
-      ? noteId(start, said)
+      ? notes.shown.any((e) => e.id == noteId(start, said) && e.touched && e.kind != kind)
+            ? noteId(start, '${kind.name}: $said')
+            : noteId(start, said)
       : 'added-${_digest([DateTime.now().microsecondsSinceEpoch, notes.excerpts.length, line])}';
   final entry = MeetingNoteExcerpt(
     id: id,

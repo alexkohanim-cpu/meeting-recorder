@@ -118,6 +118,25 @@ void main() {
     expect(read.excerpts.last == mine || read.ofKind(MeetingNoteKind.action).last.id == mine.id, isTrue);
   });
 
+  test('picking a passage for another heading keeps the line someone wrote about it', () {
+    final meeting = write();
+    putMeetingNotes(meeting, notes(meeting, [
+      line(1, kind: MeetingNoteKind.decision),
+      line(2, kind: MeetingNoteKind.overview),
+    ].map((e) => MeetingNoteExcerpt(id: noteId(e.start, e.sourceText), kind: e.kind, sourceText: e.sourceText, start: e.start)).toList()));
+    updateMeetingNote(meeting, noteId(10, said[1]), (e) => e.copyWith(editedText: 'New form from Monday, Riley has copies'));
+    for (final i in [1, 2, 1]) {
+      addMeetingNote(meeting, kind: MeetingNoteKind.action, text: said[i], start: i * 10.0, sourceText: said[i]);
+    }
+    expect([for (final e in readMeetingNotes(meeting)!.shown) (e.kind, e.text)], unorderedEquals([
+      (MeetingNoteKind.decision, 'New form from Monday, Riley has copies'),
+      (MeetingNoteKind.action, said[1]),
+      (MeetingNoteKind.action, said[2]), // the app's own line moved
+    ]));
+    final again = generateMeetingNotes(meeting, previous: readMeetingNotes(meeting));
+    expect(again.shown.where((e) => e.sourceText == said[1]), hasLength(2));
+  });
+
   test('a typed or picked line survives a visit to version 0.4, which knows only edited and tracked lines', () {
     final meeting = write();
     addMeetingNote(meeting, kind: MeetingNoteKind.decision, text: 'Buy a second shed');
