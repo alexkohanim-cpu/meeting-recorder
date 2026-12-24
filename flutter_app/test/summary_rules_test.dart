@@ -296,6 +296,8 @@ void main() {
         for (var j = 0; j < 9; j++) (j % 2, 'The alpha$i$j went by.'),
       ],
     ], 12), [said[2], said[7]]);
+    // An example acted out.
+    expect(points([(0, 'A visitor walks in at the harbor with twelve ferry tickets.')], 10), isEmpty);
     // A one-minute recording where nothing was settled still says what it was.
     expect(points([for (var i = 0; i < 9; i++) (0, i == 4 ? said[6] : 'The alpha$i went by.')], 7), [said[6]]);
   });
@@ -307,6 +309,10 @@ void main() {
     ];
     expect(generateMeetingNotes(meeting(talk('That garlic bread is black.'))).suggestedTitle, isNull);
     expect(generateMeetingNotes(meeting(talk(''))).suggestedTitle, 'Garlic bread');
+    // Nor in a minute of a long meeting.
+    expect(generateMeetingNotes(meeting([
+      for (var i = 0; i < 160; i++) (i % 2, i == 90 ? 'The garlic bread is burning.' : i == 92 ? 'That garlic bread is black.' : 'The alpha$i went by.'),
+    ])).suggestedTitle, isNull);
   });
 
   test('a long meeting is split into parts named after what was said', () {

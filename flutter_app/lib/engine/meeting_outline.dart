@@ -185,6 +185,7 @@ String? _title(List<_Source> sources, List<_Phrase> phrases, List<(MeetingTopic,
     if (useCoverage && !parts.any((part) => part > 0)) return 0;
     // Said in one breath, or a broad word now and then: the day says more than such a title.
     if (long && turns(phrase) < (phrase.words.any(_broad.contains) ? 4 : 2)) return 0;
+    if (sources.length >= 150 && turns(phrase) < 3 && parts.length < 2 && !titles.contains(phrase)) return 0;
     return math.sqrt(phrase.at.length) * (1 + parts.length) * phrase.weight;
   }
 
@@ -330,7 +331,7 @@ final _trouble = _pattern(
 );
 // Talk that is over once it is said: a joke, a scene acted out, a greeting, what happens next on the screen.
 final _chatter = _pattern(
-  r"\b(?:or whatever|and whatnot|whatnot|kind of thing|and all that|or something|hey|wow|oh|haha|lol|sorry|i don't know|i'm not sure|joke|joking|kidding|funny|hilarious|damn|hell|crap|piss\w*|party|birthday|weekend|today's (?:agenda|topic|word)|yesterday's|good (?:morning|afternoon|evening)|welcome (?:back|to)|raise your hand|let's say|say like|i'm like|be like|was like|were like|sassy|blah|of them)\b|, say\b|\b(?:look|goes|like|no|yeah),",
+  r"\b(?:or whatever|and whatnot|whatnot|kind of thing|and all that|or something|hey|wow|oh|haha|lol|sorry|i don't know|i'm not sure|joke|joking|kidding|funny|hilarious|damn|hell|crap|piss\w*|party|birthday|weekend|today's (?:agenda|topic|word)|yesterday's|good (?:morning|afternoon|evening)|welcome (?:back|to)|raise your hand|let's say|say like|i'm like|be like|was like|were like|sassy|blah|of them)\b|, say\b|\b(?:because of|like|about|with|for) (?:that|this|it)[.!]?$|^(?:a|an|the|some) \w+ (?:walks|comes|brings|calls|shows|sits|goes) |\b(?:look|goes|like|no|yeah),",
 );
 final _walkthrough = _pattern(
   r"\b(?:we're|we are|you're|i'm) (?:just |not )?(?:going to|gonna) (?:do|look|see|talk|go|start|put|type|call|say|click|open|run|have|get|take|try|learn|cover|be|add|walk|show)\b|\bwe'll (?:do|look|see|talk|go|start|have|get|take|try)\b",
