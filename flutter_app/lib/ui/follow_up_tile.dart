@@ -63,7 +63,7 @@ class FollowUpTile extends StatelessWidget {
     final overdue = due != null && !done && daysUntil(due, today) < 0;
     final source = [?from, if (onOpen != null && line.hasSource) clock(line.start)].join(' · ');
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
+      padding: const EdgeInsets.symmetric(vertical: 2),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -122,7 +122,8 @@ class FollowUpTile extends StatelessWidget {
                                   // The theme pads the tap area on phones; the row itself stays low.
                                   style: TextButton.styleFrom(
                                     minimumSize: const Size(28, 28),
-                                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                                    padding: EdgeInsets.zero,
+                                    alignment: AlignmentDirectional.centerStart,
                                     textStyle: theme.textTheme.bodySmall,
                                   ),
                                   child: Text(source),
