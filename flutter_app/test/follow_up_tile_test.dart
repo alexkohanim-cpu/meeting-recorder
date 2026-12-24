@@ -125,7 +125,7 @@ void main() {
     expect(answer, (text: 'Send the plan', owner: 'Jordan Lee', due: DateTime(2026, 1, 9)));
 
     await tap('Ask');
-    await tap('Next week');
+    await tap('Next week (Mon, Jan 12)');
     await tap('No date');
     await tester.enterText(find.widgetWithText(TextField, 'What to do'), ' ');
     await tester.pump();

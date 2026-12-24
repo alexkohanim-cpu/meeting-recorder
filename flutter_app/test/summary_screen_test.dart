@@ -441,12 +441,12 @@ void main() {
     });
     tearDown(() => SummaryModel.instance = before);
 
-    testWidgets('one tap tries it here, the page says how far it is, and it can do every meeting', (tester) async {
+    testWidgets('one tap writes a fuller summary, the page says how far it is, and it can do every meeting', (tester) async {
       save(write());
       await show(tester);
       await tester.pump();
       expect(find.textContaining('made-up 20b on this computer can write a fuller summary'), findsOneWidget);
-      await tester.tap(find.text('Try it here'));
+      await tester.tap(find.text('Write a fuller summary'));
       await tester.pump();
       expect(settings, [('made-up:20b', false)]);
       expect(find.textContaining('can write a fuller summary'), findsNothing);
@@ -488,7 +488,7 @@ void main() {
         save(write());
         await show(tester, size: const Size(360, 1200), text: 2, dark: dark);
         await tester.pump();
-        expect(find.text('Try it here'), findsOneWidget);
+        expect(find.text('Write a fuller summary'), findsOneWidget);
         expect(tester.takeException(), isNull);
         await expectLater(tester, meetsGuideline(textContrastGuideline));
       });

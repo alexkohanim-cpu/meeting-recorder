@@ -590,7 +590,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
                       models.choose(model.name, automatic: false);
                       writeWithModel();
                     },
-                    child: const Text('Try it here'),
+                    child: const Text('Write a fuller summary'),
                   ),
                 ],
               ),
