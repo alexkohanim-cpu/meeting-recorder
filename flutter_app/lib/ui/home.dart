@@ -1026,7 +1026,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         meetingSync?.soon();
       },
       onDeleted: () {
-        setState(() => selected = null);
+        // Another one may have been opened while this one went to the Trash.
+        if (selected == m.id) setState(() => selected = null);
         if (_pageOpen == m.id) Navigator.of(context).pop(); // back to the list, not a deleted meeting
         refresh();
       },

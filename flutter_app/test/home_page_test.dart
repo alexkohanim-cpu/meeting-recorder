@@ -210,6 +210,19 @@ void main() {
     await close(t);
   }, skip: skip);
 
+  testWidgets('a meeting that reaches the Trash later leaves the one opened meanwhile alone', (t) async {
+    await open(t, const Size(1100, 800));
+    await t.tap(find.text('Meeting 0'));
+    await settle(t, () => find.byType(MeetingView).evaluate().isNotEmpty);
+    final deleted = t.widget<MeetingView>(find.byType(MeetingView)).onDeleted;
+    await t.tap(find.text('Meeting 1'));
+    await t.pump();
+    deleted();
+    await t.pump();
+    expect(t.widget<MeetingView>(find.byType(MeetingView)).meeting.title, 'Meeting 1');
+    await close(t);
+  }, skip: skip);
+
   testWidgets('no meetings: the start screen, wide and on a phone', (t) async {
     notes.deleteSync(recursive: true);
     notes.createSync();
