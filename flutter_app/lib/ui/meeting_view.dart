@@ -1310,6 +1310,10 @@ class _PassageState extends State<Passage> {
   }
 }
 
+/// [text] in single quotes for PowerShell, which also ends such a text at a curly quote ("Sam’s files").
+String powerShellText(String text) =>
+    "'${text.replaceAllMapped(RegExp("['\u2018\u2019\u201A\u201B]"), (quote) => quote[0]! * 2)}'";
+
 /// Move a folder to the system's Trash (desktop), or delete it (iPad, Android). Returns an error or null.
 Future<String?> trash(String path) async {
   try {
@@ -1324,11 +1328,10 @@ Future<String?> trash(String path) async {
       final escaped = path.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
       r = await Process.run('osascript', ['-e', 'tell application "Finder" to delete POSIX file "$escaped"']);
     } else {
-      final escaped = path.replaceAll("'", "''");
       r = await Process.run('powershell', [
         '-NoProfile',
         '-Command',
-        "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory('$escaped','OnlyErrorDialogs','SendToRecycleBin')"
+        "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory(${powerShellText(path)},'OnlyErrorDialogs','SendToRecycleBin')"
       ]);
     }
     return r.exitCode == 0 ? null : 'Could not move it to the Trash: ${r.stderr}'.trim();
