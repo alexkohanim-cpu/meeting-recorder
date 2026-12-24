@@ -350,11 +350,11 @@ String _tidyLine(String text) {
 const _weWill =
     r"^(?:let's|we're (?:all )?(?:going to|gonna)|we are (?:all )?going to|we'll|we will|i think we'll|i think we're going to|we're not (?:going to|gonna)|we are not going to|we won't) (?:just |probably |definitely |actually |still )*";
 final _goWith = _pattern(
-  '$_weWill(?:go with|go for|use|keep (?!\\w+ing\\b)|stick with|stop|switch|move (?:it|that|this|them|the|to|our|from)|drop|get rid of|replace|do away with|require|offer|adopt|leave (?:it|that|the)|allow|accept|hold off|combine|split|limit|skip|cancel|call (?:it|that|this|those|these|them)|change|have (?:a|an|one|two|three|four|no|only)|start (?!thinking|talking|looking|going|with|from|over|here|by|off|to\\b)\\w+ing)\\b\\s*',
+  '$_weWill(?:go with|go for|use|keep (?!\\w+ing\\b)|stick with|stop|switch|move (?:it|that|this|them|the|to|our|from)|drop|get rid of|replace|do away with|require|offer|adopt|leave (?:it|that|the)|allow|accept|hold off|combine|split|limit|skip|cancel|call (?:it|that|this|those|these|them)|change|have (?:a|an|one|two|three|four|no|only)|start (?!getting|thinking|talking|looking|going|with|from|over|here|by|off|to\\b)\\w+ing)\\b\\s*',
 );
 final _refuses = _pattern(r"^(?:we're not (?:going to|gonna)|we are not going to|we won't) (?!have|get|be|go|see|say|read|know|let|need|want|talk|worry|do (?:it|that|this))\w+\s+");
 final _settledPlan = _pattern(
-  r"^(?:the plan is(?: now)?(?: going)? (?:to|that|for)|our plan is to|the final (?:choice|answer) is|we(?:'ve| have)? (?:all )?(?:agreed|decided|settled|chose|opted) (?:to|on|that|against|not|for|this|the|it|we)|we(?:'re| are) (?:going with|sticking with|getting rid of|switching to|moving to)|(?:we've|it's been|it was) decided (?:to|on|that|against|not)|from now on|(?:going|moving) forward,? we(?:'re| are|'ll| will))\b\s*",
+  r"^(?:the plan is(?: now)?(?: going)? (?:to|that|for)|our plan is to|the final (?:choice|answer) is|we(?:'ve| have)? (?:all )?(?:agreed|decided|settled|chose|opted) (?:to|on|that|against|not|for|this|the|it|we)|we(?:'re| are) (?:going with|sticking with|getting rid of|switching to|moving to)|(?:we've|it's been|it was) decided (?:to|on|that|against|not)|from now on|(?:going|moving) forward,? we(?:'re| are|'ll| will)|we(?:'ve| have)? (?:changed|renamed|switched|moved) (?:the|our|some|all|to|from)|we(?:'re| are) no longer (?=\w+ing\b)|we(?:'re| are) (?:always )?(?:going to|gonna)? ?(?:start|starting) on (?=(?:mon|tues|wednes|thurs|fri|satur|sun)days?\b))\b\s*",
 );
 
 /// How sure it is that the sentence settles something; 0 when it does not.
@@ -382,7 +382,7 @@ double _settles(String line) {
 }
 
 // A plan for today is not a choice, and a sentence that stops halfway says none.
-final _passing = _pattern(r"\b(?:today|tonight|tomorrow|right now|this (?:morning|afternoon|evening)|in a (?:bit|minute|second)|(?:as|the|a|to|of|for|and|with)[.]?$)");
+final _passing = _pattern(r"\b(?:i guess|today|tonight|tomorrow|right now|this (?:morning|afternoon|evening)|in a (?:bit|minute|second)|(?:as|the|a|to|of|for|and|with)[.]?$)");
 final _clearChoice = _pattern(r"\b(?:go with|use|keep|stick with|stop|switch|get rid of|replace|do away with|leave|adopt|cancel|drop|skip)(?: (?:it|that|the))?\s*$");
 
 final _discussing = _pattern(

@@ -182,6 +182,9 @@ void main() {
         "We'll keep the paper badges.",
         "We'll stop the printed newsletter.",
         "We're not going to renew the parking contract.",
+        'So we moved the fair to the meadow.',
+        "We're no longer printing the newsletter.",
+        "We're going to start on Saturdays with the plant market.",
       ]) {
         expect(decisions([said]), hasLength(1), reason: said);
       }
@@ -197,6 +200,8 @@ void main() {
         "We're going to use the projector right now.",
         "Let's keep going.",
         'We have not decided on the garden room.',
+        "We'll keep the paper badges I guess.",
+        "We're going to start getting to the garden chapters.",
       ]) {
         expect(decisions([said]), isEmpty, reason: said);
       }
