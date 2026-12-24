@@ -408,12 +408,39 @@ void main() {
       return null;
     });
     await show(tester);
-    await tester.tap(find.text('Copy summary'));
-    await tester.pump();
-    expect(copied, contains('Follow-ups\n[ ] Send the budget to Riley - Jordan Lee (0:00)\n'));
-    expect(copied, contains('Possible follow-ups\n[ ] Print the posters for the reading day (4:00)\n'));
-    expect(copied, contains('Decisions\n- Use the new sign up form (1:00)\n'));
-    expect(copied, isNot(contains('#')));
+    Future<String> copy() async {
+      await tester.tap(find.text('Copy summary'));
+      await tester.pump();
+      return copied!;
+    }
+
+    await copy();
+    expect(find.textContaining('Summary copied. Paste it'), findsOneWidget);
+    // For someone without the app: the length in words, who was there, and no times in the recording.
+    expect(copied, startsWith('Garden planning\nMonday, January 5, 2026, 9:00 AM · 10 min\nPeople: Jordan Lee\n\nThe group planned'));
+    expect(copied!.split('\n').skip(2).join('\n'), isNot(contains(RegExp(r'\d:\d\d'))));
+    expect(copied, contains('\nFollow-ups\n- Send the budget to Riley (Jordan Lee)\n\nDecisions\n- Use the new sign up form\n'));
+    expect(copied, contains('\nOpen questions\n- Who has the key for the garden shed? (Jordan Lee)\n'));
+    expect(copied, contains('\nPossible follow-ups (not confirmed)\n- Print the posters for the reading day\n'));
+    expect(copied, contains('\nTopics\n- Budget and sign up\n- Seed order\n'));
+    expect(copied, endsWith('\n\nThis summary was made automatically, so a line can be wrong.\n'));
+
+    await tester.tap(find.byType(Checkbox));
+    await tester.enterText(find.byType(TextField), 'Bring gloves');
+    await tester.pump(const Duration(seconds: 1));
+    expect(await copy(), contains('\n- Send the budget to Riley (Jordan Lee, done)\n'));
+    expect(copied, contains('\nNotes\nBring gloves\n'));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.textContaining('with your notes at the end'), findsOneWidget);
+  });
+
+  testWidgets('a copied summary never shows what nobody confirmed as agreed', (tester) async {
+    final meeting = write();
+    save(meeting);
+    updateMeetingNote(meeting, noteId(0, said[0]), (line) => line.copyWith(approved: false, due: DateTime(2026, 1, 9)));
+    final text = exportMeetingNotes(meeting, saved());
+    expect(text, isNot(contains('\nFollow-ups\n')));
+    expect(text, contains('\nPossible follow-ups (not confirmed)\n- Send the budget to Riley (Jordan Lee, due Fri, Jan 9)\n'));
   });
 
   testWidgets('the menu of the summary does not look like the menu of the meeting', (tester) async {

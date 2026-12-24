@@ -372,7 +372,8 @@ class _MeetingSummaryState extends State<MeetingSummary> {
   Future<void> copy() async {
     keepMine();
     await Clipboard.setData(ClipboardData(text: asText));
-    say('Summary copied. Paste it into an e-mail or a document.');
+    final own = notes!.personalNotes.trim().isNotEmpty || marks.any((mark) => mark.note.isNotEmpty);
+    say('Summary copied${own ? ', with your notes at the end' : ''}. Paste it into an e-mail or a document.');
   }
 
   Future<void> share(BuildContext button) async {

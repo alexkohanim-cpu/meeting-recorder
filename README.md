@@ -61,9 +61,10 @@ recurring topics and keeps your own titles.
 The follow-ups it finds are suggestions, with who and by when if that was said. **Keep** the ones that
 matter and they get a checkbox; **Remove** the others. The pencil corrects one and keeps it. A kept
 line's ⋮ menu rewords or removes it, and **Add** adds your own. What you changed, ticked or removed
-stays that way when the summary is written again. **Copy summary** gives plain text for an e-mail.
-**Summary options**, the button with the sliders across from it, writes the summary again, also for a
-check-in, troubleshooting or training.
+stays that way when the summary is written again. **Copy summary** gives plain text for an e-mail, your
+notes included; follow-ups nobody kept stand apart there, as not confirmed. **Summary options**, the
+button with the sliders across from it, writes the summary again, also for a check-in, troubleshooting
+or training.
 
 **Follow-ups of all meetings.** **Follow-ups** under the search box lists what is still open (Overdue,
 This week, Later, No date), then Suggested and Done from the last 30 days. Choose a person to see only

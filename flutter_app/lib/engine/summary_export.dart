@@ -1,31 +1,33 @@
-// The summary as plain text, ready to paste into an e-mail, a chat or a document.
+// The summary as plain text, ready to paste into an e-mail, a chat or a document. Whoever gets it has
+// neither the app nor the recording: no times to jump to, and what nobody confirmed says so.
 import 'bookmarks.dart';
 import 'dates.dart';
 import 'library.dart';
 import 'meeting_notes.dart';
 
-/// What the summary screen shows, in the same order. [done] holds the ids of finished follow-ups and
-/// [marks] the notes typed while recording.
+/// What the summary screen shows. [done] holds the ids of finished follow-ups and [marks] the notes
+/// typed while recording.
 String exportMeetingNotes(
   Meeting meeting,
   MeetingNotes notes, {
   Set<String> done = const {},
   List<MeetingBookmark> marks = const [],
 }) {
+  final people = _who(meeting), length = lengthText(meeting.seconds);
   final lines = <String>[
     meeting.title,
     [
       '${longDate(meeting.started)}, ${hour12(meeting.started)}',
-      if (meeting.seconds != null) clock(meeting.seconds),
-      ?_who(meeting),
+      if (length.isNotEmpty) length,
     ].join(' · '),
+    if (people.isNotEmpty) 'People: ${people.join(', ')}',
   ];
   void section(String title, Iterable<String> entries) {
     if (entries.isNotEmpty) lines.addAll(['', title, ...entries]);
   }
 
-  String at(MeetingNoteExcerpt line) =>
-      line.hasSource ? ' (${clock(line.start)})' : '';
+  String entry(String text, [Iterable<String> facts = const []]) =>
+      '- ${text.replaceAll(RegExp(r'\s+'), ' ').trim()}${facts.isEmpty ? '' : ' (${facts.join(', ')})'}';
 
   final overview = notes.overview?.trim() ?? '';
   if (overview.isNotEmpty) lines.addAll(['', overview]);
@@ -33,35 +35,36 @@ String exportMeetingNotes(
   final (kept, suggested) = sortFollowUps(notes, done);
   String task(MeetingNoteExcerpt line) {
     final due = line.due;
-    final facts = [
+    return entry(line.text, [
       ?line.owner,
-      if (due != null) 'due ${shortDate(due, year: due.year != meeting.started.year)}',
-    ].join(', ');
-    return '[${done.contains(line.id) ? 'x' : ' '}] ${line.text}'
-        '${facts.isEmpty ? '' : ' - $facts'}${at(line)}';
+      if (done.contains(line.id))
+        'done'
+      else if (due != null)
+        'due ${longDate(due).substring(0, 3)}, ${shortDate(due, year: due.year != meeting.started.year)}',
+    ]);
+  }
+
+  // "I'll write that down" needs a name. Words typed by hand or written by a model are not a quote.
+  String said(MeetingNoteExcerpt line) {
+    final quote = line.editedText == null && (notes.model == null || line.summary == null);
+    return entry(line.text, [if (quote && people.contains(line.speaker)) line.speaker!]);
   }
 
   section('Follow-ups', kept.map(task));
-  section(
-    kept.isEmpty ? 'Follow-ups' : 'Possible follow-ups',
-    suggested.map(task),
-  );
   for (final kind in MeetingNoteKind.values) {
-    if (kind == MeetingNoteKind.action) continue;
-    section(kind.label, [
-      for (final line in notes.ofKind(kind)) '- ${line.text}${at(line)}',
-    ]);
+    if (kind != MeetingNoteKind.action) section(kind.label, notes.ofKind(kind).map(said));
   }
+  section('Possible follow-ups (not confirmed)', suggested.map(task));
   section('Topics', [
     for (final topic in notes.topics)
-      '${clock(topic.start)} ${topic.title}'
-          '${(topic.summary ?? '').isEmpty ? '' : ': ${topic.summary}'}',
+      entry('${topic.title}${(topic.summary ?? '').isEmpty ? '' : ': ${topic.summary}'}'),
   ]);
-  section('My notes', [
+  section('Notes', [
     if (notes.personalNotes.trim().isNotEmpty) notes.personalNotes.trim(),
     for (final mark in marks)
-      if (mark.note.isNotEmpty) '${clock(mark.seconds)} ${mark.note}',
+      if (mark.note.isNotEmpty) entry(mark.note),
   ]);
+  lines.addAll(['', 'This summary was made automatically, so a line can be wrong.']);
   return '${lines.join('\n')}\n';
 }
 
@@ -93,12 +96,9 @@ String exportMeetingNotes(
 }
 
 /// The people whose names are sure. "Speaker 3" would tell a reader nothing.
-String? _who(Meeting meeting) {
-  final names = {
-    for (final spk in meeting.speakerOrder)
-      if ((meeting.names['$spk'] ?? '').isNotEmpty &&
-          (!meeting.guessed.containsKey('$spk') || meeting.automatic.contains('$spk')))
-        meeting.names['$spk']!,
-  };
-  return names.isEmpty ? null : names.join(', ');
-}
+Set<String> _who(Meeting meeting) => {
+  for (final spk in meeting.speakerOrder)
+    if ((meeting.names['$spk'] ?? '').isNotEmpty &&
+        (!meeting.guessed.containsKey('$spk') || meeting.automatic.contains('$spk')))
+      meeting.names['$spk']!,
+};
