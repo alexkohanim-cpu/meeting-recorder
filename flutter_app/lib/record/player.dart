@@ -56,8 +56,9 @@ class Player extends ChangeNotifier {
       _keepPitch();
       error = null;
     } catch (e) {
-      debugPrint('Recording not opened: $e');
-      error = 'This recording could not be opened. The file may be damaged, or still copying from another device.';
+      debugPrint('Recording not opened: ${e.runtimeType}');
+      error = 'This recording could not be opened. The file may be damaged, or still copying from another device. '
+          'The transcript and notes are still here.';
     }
     if (!_disposed) notifyListeners();
   }

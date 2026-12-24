@@ -31,6 +31,7 @@ void main() {
     final player = Player();
     addTearDown(player.dispose);
     await player.load('/made-up/audio.flac');
-    expect(player.error, 'This recording could not be opened. The file may be damaged, or still copying from another device.');
+    expect(player.error, startsWith('This recording could not be opened. The file may be damaged,'));
+    expect(player.error, isNot(matches(RegExp(r'Exception|Error|C\+\+|/made-up'))));
   });
 }
