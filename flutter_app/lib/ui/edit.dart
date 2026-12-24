@@ -283,6 +283,7 @@ class _VoicesDialogState extends State<VoicesDialog> {
       content: SizedBox(
         width: 460,
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Flexible(child: SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(
             folks.isEmpty
                 ? 'No voices yet. Name a speaker in a meeting and the app learns that voice.'
@@ -290,7 +291,8 @@ class _VoicesDialogState extends State<VoicesDialog> {
             style: Theme.of(context).textTheme.bodySmall,
           ),
           const SizedBox(height: 8),
-          Flexible(
+          ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .4),
             child: ListView(shrinkWrap: true, children: [
               for (final p in folks)
                 ListTile(
@@ -327,6 +329,7 @@ class _VoicesDialogState extends State<VoicesDialog> {
           Text('Put it in OneDrive or a synced folder and point the app on your other devices at the same folder: '
               'each device writes its own files, so syncing never conflicts. Keep it private: these are colleagues\' voices.',
               style: Theme.of(context).textTheme.bodySmall),
+          ]))),
           if (message != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(message!)),
         ]),
       ),
@@ -382,19 +385,25 @@ class _DriveSync extends StatelessWidget {
         return Padding(
           padding: const EdgeInsets.only(bottom: 8),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              const Icon(Icons.cloud_sync_outlined, size: 18),
-              const SizedBox(width: 6),
-              Text(sync.signedIn ? where : 'Sync', style: Theme.of(context).textTheme.titleSmall),
-              const Spacer(),
-              if (!sync.signedIn)
-                for (final c in sync.offered)
-                  TextButton(onPressed: sync.busy ? null : () => sync.signIn(c), child: Text(c.label))
-              else ...[
-                TextButton(onPressed: sync.busy ? null : sync.syncNow, child: const Text('Sync now')),
-                TextButton(onPressed: sync.busy ? null : sync.signOut, child: const Text('Sign out')),
-              ],
-            ]),
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                Row(mainAxisSize: MainAxisSize.min, children: [
+                  const Icon(Icons.cloud_sync_outlined, size: 18),
+                  const SizedBox(width: 6),
+                  Text(sync.signedIn ? where : 'Sync', style: Theme.of(context).textTheme.titleSmall),
+                ]),
+                Wrap(children: [
+                  if (!sync.signedIn)
+                    for (final c in sync.offered)
+                      TextButton(onPressed: sync.busy ? null : () => sync.signIn(c), child: Text(c.label))
+                  else ...[
+                    TextButton(onPressed: sync.busy ? null : sync.syncNow, child: const Text('Sync now')),
+                    TextButton(onPressed: sync.busy ? null : sync.signOut, child: const Text('Sign out')),
+                  ],
+                ]),
+              ]),
+            ),
             Text(status, style: small),
             if (sync.error != null)
               Text(sync.error!, style: small?.copyWith(color: Theme.of(context).colorScheme.error)),

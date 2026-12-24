@@ -52,6 +52,7 @@ class _NamesDialogState extends State<NamesDialog> {
       content: SizedBox(
         width: 460,
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Flexible(child: ListView(shrinkWrap: true, children: [
           Text(
             'Full names of the people in your meetings. When someone says "I\'m Jordan", a speaker gets the '
             'one matching full name, spelled right; typing a name also offers these. Add a plain list (one name '
@@ -60,23 +61,19 @@ class _NamesDialogState extends State<NamesDialog> {
             style: small,
           ),
           const SizedBox(height: 8),
-          Flexible(
-            child: names.isEmpty
-                ? const Padding(padding: EdgeInsets.symmetric(vertical: 12), child: Text('No names yet.'))
-                : ListView(shrinkWrap: true, children: [
-                    for (final n in names)
-                      ListTile(
-                        dense: true,
-                        title: Text(n),
-                        trailing: IconButton(
-                          tooltip: 'Remove',
-                          icon: const Icon(Icons.close, size: 18),
-                          onPressed: () => setState(
-                              () => voices.saveStaffNames(names.where((x) => x != n), 'edited')),
-                        ),
-                      ),
-                  ]),
-          ),
+          if (names.isEmpty)
+            const Padding(padding: EdgeInsets.symmetric(vertical: 12), child: Text('No names yet.')),
+          for (final n in names)
+            ListTile(
+              dense: true,
+              title: Text(n),
+              trailing: IconButton(
+                tooltip: 'Remove',
+                icon: const Icon(Icons.close, size: 18),
+                onPressed: () => setState(() => voices.saveStaffNames(names.where((x) => x != n), 'edited')),
+              ),
+            ),
+          ])),
           if (message != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(message!, style: small)),
         ]),
       ),
