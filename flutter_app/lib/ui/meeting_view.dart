@@ -214,9 +214,9 @@ class _MeetingViewState extends State<MeetingView> {
       if (items.isAttached) items.scrollTo(index: i + _header, duration: const Duration(milliseconds: 300), alignment: 0.15);
       playFrom(start);
     });
-    if (name == null || !mounted) return;
+    if (name == null) return;
     final error = renameSpeaker(m.folder, spk, name);
-    if (error != null) return toast(error);
+    if (error != null) return mounted ? toast(error) : null;
     widget.onChanged();
     widget.onLearn();
   }
@@ -603,12 +603,11 @@ class _MeetingViewState extends State<MeetingView> {
         ],
       ),
     );
-    if (updated == null || !canEditMeeting) return;
+    if (updated == null || mounted && !canEditMeeting) return;
     try {
       await correctWords(folder, first, expected, updated);
-      if (!mounted) return;
       widget.onChanged();
-      toast('Transcript corrected');
+      if (mounted) toast('Transcript corrected');
     } on FormatException catch (error) {
       if (mounted) toast(error.message);
     } on FileSystemException {

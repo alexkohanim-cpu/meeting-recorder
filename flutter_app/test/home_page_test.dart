@@ -12,6 +12,7 @@ import 'package:meeting_recorder/record/recorder.dart';
 import 'package:meeting_recorder/sync/voice_sync.dart';
 import 'package:meeting_recorder/ui/home.dart';
 import 'package:meeting_recorder/ui/meeting_list.dart';
+import 'package:meeting_recorder/ui/meeting_notes.dart' show MeetingSummary;
 import 'package:meeting_recorder/ui/meeting_view.dart';
 import 'package:meeting_recorder/ui/record_bar.dart';
 
@@ -161,6 +162,23 @@ void main() {
     await t.tap(find.text('Meeting 0'));
     await t.pumpAndSettle();
     expect(t.widget<MeetingView>(find.byType(MeetingView)).find, isNull);
+    expect(t.takeException(), isNull);
+    await close(t);
+  }, skip: skip);
+
+  testWidgets('a follow-up being typed is saved though the phone was turned under the dialog', (t) async {
+    await open(t, const Size(1000, 800));
+    await t.tap(find.text('Meeting 0'));
+    await settle(t, () => find.byType(MeetingSummary).evaluate().isNotEmpty);
+    await t.tap(find.widgetWithText(TextButton, 'Add').first);
+    await t.pumpAndSettle();
+    await t.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)).first, 'Bring the ladder');
+    await t.binding.setSurfaceSize(const Size(400, 1000));
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(FilledButton, 'Save'));
+    await t.pumpAndSettle();
+    final meeting = readMeeting(Directory(([for (final d in notes.listSync()) d.path]..sort()).last))!;
+    expect([for (final line in readMeetingNotes(meeting)!.shown) line.text], contains('Bring the ladder'));
     expect(t.takeException(), isNull);
     await close(t);
   }, skip: skip);

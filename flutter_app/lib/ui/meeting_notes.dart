@@ -304,7 +304,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
       people: names,
       today: DateTime.now(),
     );
-    if (given == null || !mounted) return;
+    if (given == null) return; // saved also when this page went away under the dialog (a turned phone)
     change(
       line == null
           ? () => addMeetingNote(
@@ -335,7 +335,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
         said: line != null && line.hasSource && line.text != line.sourceText ? line.sourceText : null,
       ),
     );
-    if (text == null || !mounted || text == line?.text) return;
+    if (text == null || text == line?.text) return;
     change(
       line == null
           ? () => addMeetingNote(meeting, kind: kind, text: text)
