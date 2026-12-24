@@ -45,6 +45,7 @@ class MeetingView extends StatefulWidget {
     this.onOpenSeries,
     this.onClose,
     this.sourcePassage,
+    this.find,
     this.libraryBusy = false,
     this.job,
     this.error,
@@ -59,6 +60,9 @@ class MeetingView extends StatefulWidget {
   final bool libraryBusy;
   final VoidCallback onTranscribe, onChanged, onDeleted, onLearn, onRespeak, onAddSecond;
   final ({double seconds, int serial})? sourcePassage;
+
+  /// What the library search was looking for when this meeting was opened from its results.
+  final String? find;
 
   @override
   State<MeetingView> createState() => _MeetingViewState();

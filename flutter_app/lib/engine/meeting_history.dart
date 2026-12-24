@@ -270,6 +270,14 @@ Iterable<MeetingNoteExcerpt> _approvedActions(Meeting meeting) =>
 bool _isApprovedAction(MeetingNoteExcerpt excerpt) =>
     excerpt.kind == MeetingNoteKind.action && excerpt.approved && !excerpt.removed;
 
+/// Follow-ups still to do in one meeting: kept by someone, not checked off.
+int openFollowUpCount(Meeting meeting) {
+  final done = readMeetingHistory(meeting).completed;
+  return _approvedActions(meeting)
+      .where((action) => !done.contains(action.id))
+      .length;
+}
+
 List<MeetingFollowUp> meetingFollowUps(Iterable<Meeting> meetings) {
   final result = <MeetingFollowUp>[];
   for (final meeting in meetings) {
