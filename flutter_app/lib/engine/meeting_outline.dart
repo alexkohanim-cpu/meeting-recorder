@@ -309,7 +309,7 @@ final _outcome = _pattern(
 );
 // A sentence that points back at the one before it cannot be read on its own.
 final _pointsBack = _pattern(
-  r"^(?:it|its|it's|that|that's|thats|this|this's|these|those|they|they're|they've|they'll|them|he|he's|she|she's|his|her|him|their|there|there's|here|here's|because|which|who|whose|where|when|then|than|or|if|as|like|what|what's|same|one|some|another|either|neither|even|also|just|not|no|yes|yeah|okay|right|i|i'm|i've|i'll|i'd|you|you're|you'll|you've|you'd|let|let's|to|for|with|of|in case|sorry|thank|thanks|hey|hi|hello|good|great|nice|wow|oh|ah|well|sometimes|maybe|both|currently|definitely|hopefully|should|partially|keep|don't|do|does|did|on that|at that|after (?:all )?that|in the meantime|based off|ourselves|similar|whenever|in between|between these|cause|more|most of|a lot of|lots|my|your|old|based|mine|was|were|needs?|trying|sure|lastly|the first time|the question is|the best way|how|still|depending|instead|out of|did|track|yellow|kind of|sort of|so|still)\b",
+  r"^(?:it|its|it's|that|that's|thats|this|this's|these|those|they|they're|they've|they'll|them|he|he's|she|she's|his|her|him|their|there|there's|here|here's|because|which|who|whose|where|when|then|than|or|if|as|like|what|what's|same|one|some|another|either|neither|even|also|just|not|no|yes|yeah|okay|right|i|i'm|i've|i'll|i'd|you|you're|you'll|you've|you'd|let|let's|to|for|with|of|in case|sorry|thank|thanks|hey|hi|hello|good|great|nice|wow|oh|ah|well|sometimes|maybe|both|currently|definitely|hopefully|should|partially|keep|don't|do|does|did|on that|at that|after (?:all )?that|in the meantime|based off|ourselves|similar|whenever|in between|between these|cause|more|most of|a lot of|lots|my|your|old|based|mine|was|were|needs?|trying|sure|lastly|the first time|the question is|the best way|how|still|depending|instead|out of|did|track|kind of|sort of|so|is|are|could|would|has|have|had|at least|looks?|the reason (?:why )?i)\b",
 );
 // Starts with what it is about: "The van", "Our budget", "Riley needs".
 final _namesSubject = RegExp(
@@ -330,16 +330,16 @@ final _trouble = _pattern(
 );
 // Talk that is over once it is said: a joke, a scene acted out, a greeting, what happens next on the screen.
 final _chatter = _pattern(
-  r"\b(?:or whatever|and whatnot|whatnot|kind of thing|and all that|or something|hey|wow|oh|haha|lol|joke|joking|kidding|funny|hilarious|damn|hell|crap|piss\w*|party|birthday|weekend|today's (?:agenda|topic|word)|yesterday's|good (?:morning|afternoon|evening)|welcome (?:back|to)|raise your hand|let's say|say like|i'm like|be like|was like|were like|sassy|blah|of them)\b|, say\b|\b(?:look|goes|like|no|yeah),",
+  r"\b(?:or whatever|and whatnot|whatnot|kind of thing|and all that|or something|hey|wow|oh|haha|lol|sorry|i don't know|i'm not sure|joke|joking|kidding|funny|hilarious|damn|hell|crap|piss\w*|party|birthday|weekend|today's (?:agenda|topic|word)|yesterday's|good (?:morning|afternoon|evening)|welcome (?:back|to)|raise your hand|let's say|say like|i'm like|be like|was like|were like|sassy|blah|of them)\b|, say\b|\b(?:look|goes|like|no|yeah),",
 );
 final _walkthrough = _pattern(
   r"\b(?:we're|we are|you're|i'm) (?:just |not )?(?:going to|gonna) (?:do|look|see|talk|go|start|put|type|call|say|click|open|run|have|get|take|try|learn|cover|be|add|walk|show)\b|\bwe'll (?:do|look|see|talk|go|start|have|get|take|try)\b",
 );
 // Two sentences the speech model ran together.
-final _joined = RegExp(r"[a-z,] (?:It|It's|We|We're|Yeah|Yes|No|Okay|Alright|So|And|But|They|The|This|That|You|If|For|To|Do|He|She|There|Is|Are)\b");
+final _joined = RegExp(r"[a-z,] (?:It|It's|We|We're|Yeah|Yes|No|Okay|Alright|So|And|But|They|The|This|That|You|If|For|To|Do|He|She|There|Is|Are|Should|Technically)\b");
 final _startsLow = _pattern(r"^(?:\w+ing (?:the|a|an|it|this|that|these|those|our|your|my|their|all|some|by)\b|having\b|once\b|since\b|before\b|after\b|see\b|kinda\b|typically\b|in the mix\b|interesting\b|credit to\b|people\b|everybody\b|probably\b|automatically\b)");
 final _hedged = _pattern(
-  r"\b(?:sort of|kind of|some kind|(?<!(?:look|looks|looked|feel|feels|sound|sounds|seem|seems|is|are|something|act) )like (?:a|an|the|they|we|you|it|this|that|table|ten|\d+))\b|^(?:\w+ ){0,3}(?:these|those)\b",
+  r"\b(?:sort of|kind of|some kind|a little bit|i guess|pretty much|type of|whatever|super|you guys|(?<!(?:look|looks|looked|feel|feels|sound|sounds|seem|seems|is|are|something|act) )like (?:a|an|the|they|we|you|it|this|that|table|ten|\d+))\b|^(?:\w+ ){0,3}(?:these|those)\b",
 );
 final _somebody = _pattern(r"\b(?:he|she|him|her|he's|she's|i|i'm|i've|i'll|i'd|me)\b");
 final _story = _pattern(r"\b(?:used to|we had|we've had|they had|back then|back when|one time|the other day|last time|years ago|remember)\b");
@@ -399,16 +399,19 @@ String? _keySentence(List<_Source> sources, int from, int to, Map<String, int> f
 
 /// The sentences worth reading a week later, at most [most], from all over the meeting. A meeting that
 /// has only two gets two: a weak line hides the good ones.
-List<_Source> _keyPoints(List<_Source> pool, Map<String, int> frequency, int most) {
+List<_Source> _keyPoints(List<_Source> pool, Map<String, int> frequency, int most, {bool alone = false}) {
   if (pool.isEmpty) return const [];
   final start = pool.first.start;
   final span = pool.last.start - start;
   final int sections = span <= 0 ? most : (span / 480).ceil().clamp(math.min(3, most), most).toInt();
   final short = pool.length <= 6;
+  // Words come back less in a short talk, so its best sentences score lower.
+  final enough = short ? 0.0 : _worthReading * math.min(1, math.sqrt(pool.length / 80));
   final ranked = <(int, int, double)>[];
   for (final (i, source) in pool.indexed) {
     final (score, _) = _standing(source, frequency, short: short);
-    if (score <= (short ? 0 : _worthReading * .65)) continue;
+    // Two weaker ones are still better than an empty summary.
+    if (score <= enough * (alone ? .35 : .65)) continue;
     final offset = span > 0 ? (source.start - start) / span : i / pool.length;
     ranked.add((i, (offset * sections).floor().clamp(0, sections - 1), score));
   }
@@ -419,7 +422,7 @@ List<_Source> _keyPoints(List<_Source> pool, Map<String, int> frequency, int mos
   final picked = <int>[];
   final from = List.filled(sections, 0);
   for (final (i, section, score) in ranked) {
-    if (picked.length == sections || !short && score < _worthReading && picked.length >= 2) break;
+    if (picked.length == sections || score < enough && picked.length >= 2) break;
     final terms = pool[i].terms;
     if (from[section] == 2 || picked.any((other) => terms.intersection(pool[other].terms).length * 2 > terms.length)) continue;
     from[section]++;

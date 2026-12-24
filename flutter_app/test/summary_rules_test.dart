@@ -288,8 +288,16 @@ void main() {
       'Click the harbor tab and the ferry list opens on the left.',
       'The ferry hat sits by the harbor map It was the lighthouse.',
     ];
-    final notes = generateMeetingNotes(meeting([for (final (i, text) in said.indexed) (i % 2, text)], step: 90));
-    expect([for (final e in notes.ofKind(MeetingNoteKind.overview)) e.text], [said[2], said[7]]);
+    List<String> points(List<Said> talk, double step) =>
+        [for (final e in generateMeetingNotes(meeting(talk, step: step)).ofKind(MeetingNoteKind.overview)) e.text];
+    expect(points([
+      for (final (i, text) in said.indexed) ...[
+        (i % 2, text),
+        for (var j = 0; j < 9; j++) (j % 2, 'The alpha$i$j went by.'),
+      ],
+    ], 12), [said[2], said[7]]);
+    // A one-minute recording where nothing was settled still says what it was.
+    expect(points([for (var i = 0; i < 9; i++) (0, i == 4 ? said[6] : 'The alpha$i went by.')], 7), [said[6]]);
   });
 
   test('something said in one breath is no title', () {
