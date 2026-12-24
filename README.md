@@ -103,7 +103,8 @@ numbered by when they first speak, so tidying can renumber them.
 **Microphones.** The **Mic** list shows every microphone and updates by itself when you plug one in
 or connect headphones. **Auto** (it shows which mic it will use) takes a USB mic if there is one,
 else the computer's own; a Bluetooth headset only when you pick it, because a headset mic mostly
-hears whoever wears it. Press **Test** to record five seconds: a meter shows the level, the app says
+hears whoever wears it. Press **Test mic** (**Test** in the Python app) to record five seconds: a meter
+shows the level, the app says
 whether it is good, too quiet, too loud or silent, and plays it back. Bluetooth headphones play music
 without a microphone, so picking one turns its mic on just for the test or the recording (they sound
 like a phone call meanwhile) and gives music quality back when you stop. During a recording you can
@@ -129,8 +130,8 @@ the app shows any related passages for you to check. Summaries and answers are m
 
 **Files and links.** In **Files & links**, **My notes** has the notes and marked moments with their
 times. **Add a note** there saves one at the point you are listening to; each can have a link and
-files. **Attachments** adds PDFs, PNG or JPEG images, and plain-text files to the meeting. Attached
-files are copied into the meeting and included if you enable meeting sync.
+files. **Add or open files** takes PDFs, PNG or JPEG images, and plain-text files for the meeting. They
+are copied into the meeting and included if you enable meeting sync.
 
 **Matching a calendar event.** Open **Files & links**, choose **Match event**, and select an
 iCalendar (.ics) file. Choose the event that matches the recording time. You can use the event's

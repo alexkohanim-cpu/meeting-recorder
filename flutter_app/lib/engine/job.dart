@@ -8,6 +8,7 @@ import 'combine.dart';
 import 'memory.dart';
 import 'naming.dart';
 import 'pipeline.dart';
+import 'plain_error.dart';
 import 'recognizer.dart';
 import 'speakers.dart' as spk;
 import 'transcript.dart';
@@ -52,15 +53,25 @@ Future<String?> runJob(JobKind kind, String target, String models,
   stop?.then((_) {
     if (over) return;
     halt.value = 1;
-    done.sendPort.send(['error', 'iPadOS stopped the work before the end. Open the meeting and try again.']);
+    done.sendPort.send(['error', 'The system stopped the work before the end. Open the meeting and try again.']);
   });
   final result = await done.first;
   over = true;
   port.close();
   done.close();
   if (result is List && result.isNotEmpty && result.first == 'ok') return null;
-  return result is List && result.length > 1 ? '${result[1]}' : '$result';
+  if (result is List && result.length > 1 && result.first == 'error') return '${result[1]}';
+  return plainError(_unfinished(kind), StateError('the isolate ended')); // what it sent is a stack trace
 }
+
+String _unfinished(JobKind kind) => switch (kind) {
+      JobKind.transcribe => 'The transcript was not finished. The recording is safe.',
+      JobKind.combine => 'The second recording was not added.',
+      JobKind.respeak => 'The speakers were not sorted out again.',
+      JobKind.learn => 'The voices of this meeting were not learned.',
+      JobKind.suggestAll => 'Not every meeting was searched for known voices.',
+      JobKind.tidyAll => 'Not every meeting was tidied.',
+    };
 
 /// Kept for the first screens: transcribe one meeting folder.
 Future<String?> transcribe(String folder, String audioPath, String models, int threads, void Function(Progress) onProgress,
@@ -93,12 +104,12 @@ Future<void> _work(List args) async {
     switch (kind) {
       case JobKind.transcribe:
         final missing = missingModels(models);
-        if (missing.isNotEmpty) throw StateError('The speech model is missing: ${missing.join(', ')} in $models');
+        if (missing.isNotEmpty) throw PlainError('The speech models are not all on this device. Press Download models at the top of the list, then try again.');
         report('Loading the speech model', 0);
         process(target, models, people: people, threads: threads, report: report);
       case JobKind.combine:
         final missing = missingModels(models);
-        if (missing.isNotEmpty) throw StateError('The speech model is missing: ${missing.join(', ')} in $models');
+        if (missing.isNotEmpty) throw PlainError('The speech models are not all on this device. Press Download models at the top of the list, then try again.');
         final [raw, name] = second!.split('\t');
         combineMeeting(target, raw, name, models, people: people, threads: threads, report: report);
       case JobKind.respeak:
@@ -132,7 +143,7 @@ Future<void> _work(List args) async {
     }
     done.send(['ok']);
   } catch (e) {
-    done.send(['error', '$e']);
+    done.send(['error', plainError(_unfinished(kind), e)]);
   } finally {
     giveBackMemory();
   }

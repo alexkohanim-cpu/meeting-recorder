@@ -6,6 +6,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import '../engine/names_list.dart';
+import '../engine/plain_error.dart';
 import '../engine/voices.dart' as voices;
 import '../sync/voice_sync.dart';
 
@@ -37,7 +38,7 @@ class _NamesDialogState extends State<NamesDialog> {
         final fresh = addNames(names, p.basename(path));
         notes.add('${p.basename(path)}: ${names.length} name${names.length == 1 ? '' : 's'}, $fresh new');
       } catch (e) {
-        notes.add('${p.basename(path)}: could not read it ($e)');
+        notes.add(plainError('No names were added from ${p.basename(path)}.', e, next: 'Save the list as a .txt or .csv file, then add it again.'));
       }
     }
     setState(() => message = notes.join('\n'));
@@ -54,10 +55,8 @@ class _NamesDialogState extends State<NamesDialog> {
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           Flexible(child: ListView(shrinkWrap: true, children: [
           Text(
-            'Full names of the people in your meetings. When someone says "I\'m Jordan", a speaker gets the '
-            'one matching full name, spelled right; typing a name also offers these. Add a plain list (one name '
-            'per line), a roster, or a Teams or Zoom attendance report (.txt, .csv). Names stay on this device '
-            'and sync with the voice library.',
+            'The app uses these names to spell people right and to suggest them when you name a voice. '
+            'Add a file with one name per line, or an attendance report from Teams or Zoom.',
             style: small,
           ),
           const SizedBox(height: 8),

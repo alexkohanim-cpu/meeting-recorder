@@ -141,9 +141,11 @@ class RecordBar extends StatelessWidget {
               onChanged: (v) => onChooseMic(v == null || v.isEmpty ? null : v),
             )),
           ),
-          Tooltip(
-            message: 'Records 5 seconds and plays them back',
-            child: TextButton(onPressed: r.busy ? null : onTestMic, child: const Text('Test')),
+          MergeSemantics(
+            child: Tooltip(
+              message: 'Records 5 seconds and plays them back',
+              child: TextButton(onPressed: r.busy ? null : onTestMic, child: const Text('Test mic')),
+            ),
           ),
         ]),
         Row(children: [

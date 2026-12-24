@@ -14,6 +14,7 @@ import '../engine/job.dart';
 import '../engine/library.dart';
 import '../engine/meeting_notes.dart';
 import '../engine/naming.dart' show correctWords, render;
+import '../engine/plain_error.dart';
 import '../record/player.dart';
 import 'bookmarks.dart';
 import 'calendar_match.dart';
@@ -632,8 +633,9 @@ class _MeetingViewState extends State<MeetingView> {
       if (mounted) toast('Transcript corrected');
     } on FormatException catch (error) {
       if (mounted) toast(error.message);
-    } on FileSystemException {
-      if (mounted) toast('Could not save the correction.');
+    } on FileSystemException catch (error) {
+      final problem = plainError('The correction was not saved.', error);
+      if (mounted) toast(problem);
     }
   }
 
@@ -659,12 +661,12 @@ class _MeetingViewState extends State<MeetingView> {
       await SharePlus.instance.share(ShareParams(
           files: files, text: recording ? null : text, subject: m.title, sharePositionOrigin: origin));
     } catch (e) {
-      toast('Could not share: $e');
+      toast(plainError('Nothing was shared.', e));
     }
   }
 
   Future<void> openFolder() async {
-    if (!await launchUrl(Uri.file(m.folder))) toast('Could not open the folder: ${m.folder}');
+    if (!await launchUrl(Uri.file(m.folder))) toast('The folder did not open. You can find it here: ${m.folder}');
   }
 
   Future<void> moveToTrash() async {
@@ -702,8 +704,8 @@ class _MeetingViewState extends State<MeetingView> {
       setTitle(m, renamed);
       if (m.ready) render(m.folder);
       widget.onChanged();
-    } catch (_) {
-      toast('Could not save the title.');
+    } catch (e) {
+      toast(plainError('The title was not saved.', e));
     }
   }
 
@@ -922,7 +924,7 @@ class _MeetingViewState extends State<MeetingView> {
         ),
         const Divider(),
         section(
-          'Meeting files',
+          'Files',
           'Add an agenda, document, or image.',
           MeetingAttachmentsButton(folder: m.folder, canEdit: () => canEditMeeting, onChanged: widget.onChanged),
         ),
@@ -1024,7 +1026,7 @@ class _MeetingViewState extends State<MeetingView> {
     if (m.ready) return const SizedBox.shrink();
     final audio = m.audioToTranscribe;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(widget.error == null ? 'The transcript has not been written yet.' : 'The transcript failed: ${widget.error}',
+      Text(widget.error ?? 'The transcript has not been written yet.',
           style: widget.error == null ? null : TextStyle(color: theme.colorScheme.error)),
       const SizedBox(height: 12),
       if (audio == null)
@@ -1386,8 +1388,12 @@ Future<String?> trash(String path) async {
         "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory(${powerShellText(path)},'OnlyErrorDialogs','SendToRecycleBin')"
       ]);
     }
-    return r.exitCode == 0 ? null : 'Could not move it to the Trash: ${r.stderr}'.trim();
+    if (r.exitCode == 0) return null;
+    throw ProcessException('trash', const [], '', r.exitCode);
   } catch (e) {
-    return 'Could not move it to the Trash: $e';
+    return onMobile
+        ? plainError('The meeting was not deleted.', e)
+        : plainError('The meeting was not moved to the Trash.', e,
+            next: 'Close other programs that use its files, then try again. You can also press Open folder and delete it there.');
   }
 }

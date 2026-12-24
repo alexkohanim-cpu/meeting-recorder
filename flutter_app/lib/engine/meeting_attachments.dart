@@ -226,7 +226,7 @@ Future<bool> verifyMeetingAttachment(
 Future<int> _copyLimited(File source, File destination, int limit) async {
   if (FileSystemEntity.typeSync(source.path, followLinks: false) !=
       FileSystemEntityType.file) {
-    throw const FormatException('Choose an accessible regular file.');
+    throw const FormatException('This file cannot be opened. Choose another one.');
   }
   final size = await source.length();
   if (size <= 0 || size > limit) {
@@ -240,7 +240,7 @@ Future<int> _copyLimited(File source, File destination, int limit) async {
         bytes += chunk.length;
         if (bytes > limit) {
           throw const FormatException(
-            'The attachment exceeds its allowed size.',
+            'Choose a file between 1 byte and 10 MB.',
           );
         }
         return chunk;
@@ -252,7 +252,7 @@ Future<int> _copyLimited(File source, File destination, int limit) async {
   }
   if (bytes != size) {
     throw const FormatException(
-      'The attachment changed while it was being copied.',
+      'The file changed while it was being copied. Add it again.',
     );
   }
   return bytes;
@@ -299,7 +299,7 @@ Future<MeetingAttachment> addMeetingAttachment(
   try {
     final bytes = await _copyLimited(source, copy, _maxFileBytes);
     if (!await _hasFormat(copy, type)) {
-      throw const FormatException('This file does not match its extension.');
+      throw const FormatException('This file is not what its name says. Save it again as a PDF, PNG, JPEG or text file.');
     }
     final hash = (await sha256.bind(copy.openRead()).first).toString();
     final id = List.generate(
@@ -311,7 +311,7 @@ Future<MeetingAttachment> addMeetingAttachment(
     final keepCopy = await verifyMeetingAttachment(existingCopy, item);
     if (canCommit?.call() == false) {
       throw StateError(
-        'The meeting changed while the attachment was being copied.',
+        'The meeting changed while the file was being copied. Add it again.',
       );
     }
 
@@ -331,7 +331,7 @@ Future<MeetingAttachment> addMeetingAttachment(
               entries.fold(0, (sum, item) => sum + item.bytes) + bytes >
                   _maxMeetingBytes)) {
         throw StateError(
-          'A meeting can hold up to 10 attachments and 50 MB total.',
+          'A meeting can hold 10 files and 50 MB. Remove one, then add this one again.',
         );
       }
       final target = meetingAttachmentFile(folder, item);

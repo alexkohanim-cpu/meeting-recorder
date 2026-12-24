@@ -4,6 +4,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -93,6 +94,27 @@ void main() {
       if (i < 2) addMeetingNote(readMeeting(d)!, kind: MeetingNoteKind.action, text: 'Order the chairs');
     }
   });
+
+  testWidgets('a screen reader hears what Test mic does on its button, not on the whole window', (t) async {
+    final semantics = t.ensureSemantics();
+    await open(t, const Size(1100, 800));
+    final said = <String>[];
+    bool look(SemanticsNode node) {
+      final data = node.getSemanticsData();
+      if (data.tooltip == 'Records 5 seconds and plays them back') said.add(data.label);
+      node.visitChildren(look);
+      return true;
+    }
+
+    var top = t.getSemantics(find.byType(RecordBar));
+    while (top.parent != null) {
+      top = top.parent!;
+    }
+    look(top);
+    expect(said, ['Test mic']);
+    await close(t);
+    semantics.dispose();
+  }, skip: skip);
 
   testWidgets('wide: follow-ups, menu, search opens the meeting at what was looked for', (t) async {
     final recorder = await open(t, const Size(1100, 800));

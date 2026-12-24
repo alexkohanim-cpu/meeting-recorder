@@ -16,7 +16,7 @@ class _TransferRow extends StatelessWidget {
     final files = transfer.attachments;
     final items = [
       if (count > 0) '$count meeting${count == 1 ? '' : 's'}',
-      if (files > 0) '$files attachment${files == 1 ? '' : 's'}',
+      if (files > 0) '$files file${files == 1 ? '' : 's'}',
     ];
     return ListTile(
       contentPadding: EdgeInsets.zero,
@@ -51,7 +51,7 @@ class _MeetingSyncDialog extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 const Text(
-                  'Sync recordings, transcripts, titles, summaries and attachments with Google Drive. '
+                  'Sync recordings, transcripts, titles, summaries and files with Google Drive. '
                   'Turn on sync with the same account on every device.',
                 ),
                 if (account != null) ...[const SizedBox(height: 12), SelectableText(account)],
@@ -73,9 +73,9 @@ class _MeetingSyncDialog extends StatelessWidget {
                       [
                         if (progress.uploaded > 0) '${progress.uploaded} uploaded',
                         if (progress.downloaded > 0) '${progress.downloaded} downloaded',
-                        if (progress.attachmentsUploaded > 0) 'Attachments sent: ${progress.attachmentsUploaded}',
+                        if (progress.attachmentsUploaded > 0) 'Files sent: ${progress.attachmentsUploaded}',
                         if (progress.attachmentsDownloaded > 0)
-                          'Attachments received: ${progress.attachmentsDownloaded}',
+                          'Files received: ${progress.attachmentsDownloaded}',
                       ].join(' · '),
                     ),
                 ],
@@ -93,10 +93,10 @@ class _MeetingSyncDialog extends StatelessWidget {
                 if (last != null && !sync.busy && error == null) ...[
                   if (last.deferred > 0)
                     Text('In use: ${last.deferred}. Close the meeting or finish recording to receive changes.'),
-                  if (last.attachmentsPending > 0) Text('Attachments waiting to retry: ${last.attachmentsPending}.'),
+                  if (last.attachmentsPending > 0) Text('Files still to come or go: ${last.attachmentsPending}. The next sync tries again.'),
                   if (last.attachmentsUnverified > 0)
                     Text(
-                      'Attachments that failed verification: ${last.attachmentsUnverified}. Originals remain on the sending device.',
+                      'Files that arrived damaged: ${last.attachmentsUnverified}. The originals are still on the other device.',
                     ),
                 ],
                 if (error != null) ...[
