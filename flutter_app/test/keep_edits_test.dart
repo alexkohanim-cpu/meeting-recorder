@@ -45,7 +45,7 @@ void main() {
   );
 
   /// Save the summary the way versions 0.3 and 0.4 do: they read what they know and write only that.
-  void inVersion04({void Function(Map<String, dynamic> line)? line, String? mine, bool again = false}) =>
+  void inVersion04({void Function(Map<String, dynamic> line)? line, String? mine, bool again = false, bool v03 = false}) =>
       editMeetingMetadata(folder.path, (metadata, save) {
         final notes = metadata['recorderNotes'] as Map<String, dynamic>;
         final lines = [
@@ -53,7 +53,8 @@ void main() {
             {
               for (final key in const ['id', 'kind', 'outcome', 'summary', 'relatedStarts', 'sourceText', 'start',
                 'speaker', 'editedText', 'approved', 'hasSource'])
-                if (old.containsKey(key)) key: old[key],
+                if (old.containsKey(key) && !(v03 && const {'outcome', 'summary', 'relatedStarts'}.contains(key)))
+                  key: old[key],
             },
         ];
         if (line != null) lines.forEach(line);
@@ -331,6 +332,11 @@ void main() {
       expect(jsonEncode(readMeetingMetadata(folder.path)['recorderNotes']), isNot(contains('Riley Chen')));
       expect(now().toJson(), before);
       expect(needsQuickSummary(meeting, now()), isFalse);
+      // Version 0.3 also leaves out the short wording, "put off" and "recommended", and the related moments.
+      expect(jsonEncode(before), contains('"summary":"Send the budget on Friday"'));
+      inVersion04(v03: true);
+      expect(jsonEncode(readMeetingMetadata(folder.path)['recorderNotes']), isNot(contains('Send the budget')));
+      expect(now().toJson(), before);
 
       inVersion04(mine: 'Typed there.', line: (l) {
         if (l['sourceText'] == said[0]) l['editedText'] = 'Budget goes out Friday';
