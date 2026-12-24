@@ -68,6 +68,52 @@ T editMeetingMetadata<T>(
   return edit(metadata, save);
 });
 
+const _beforeSummary = '.before-summary-';
+
+/// [save] a summary the app wrote by itself. In a synced meeting the file as it was stays beside the new
+/// one, named after the new one's checksum, for [undoAutomaticSummary].
+void saveAutomaticSummary(String folder, void Function() save) {
+  final file = _metadataFile(folder);
+  final synced = File(p.join(folder, '.meeting-cloud.json')).existsSync() && file.existsSync();
+  final before = synced ? (_beforeAutomatic(folder) ?? file).readAsBytesSync() : null;
+  save();
+  if (before == null) return;
+  try {
+    forgetAutomaticSummary(folder);
+    File(p.join(folder, '$_beforeSummary${sha256.convert(file.readAsBytesSync())}'))
+        .writeAsBytesSync(before, flush: true);
+  } on FileSystemException {
+    // Sync keeps both versions then, as after any other change.
+  }
+}
+
+/// The meeting's file before the app alone changed it; null when someone changed anything in it since.
+File? _beforeAutomatic(String folder) {
+  final now = _metadataFile(folder);
+  if (!now.existsSync()) return null;
+  final before = File(p.join(folder, '$_beforeSummary${sha256.convert(now.readAsBytesSync())}'));
+  return before.existsSync() ? before : null;
+}
+
+/// Whether a summary the app wrote by itself is all that changed since the file had the checksum [hash].
+bool onlyAutomaticSummary(String folder, String hash) {
+  final before = _beforeAutomatic(folder);
+  return before != null && '${sha256.convert(before.readAsBytesSync())}' == hash;
+}
+
+/// Put the file with the checksum [hash] back. False, and nothing changes, when more changed since.
+bool undoAutomaticSummary(String folder, String hash) => withMeetingMetadataLock(folder, () {
+  if (!onlyAutomaticSummary(folder, hash)) return false;
+  _beforeAutomatic(folder)!.renameSync(_metadataFile(folder).path);
+  return true;
+});
+
+void forgetAutomaticSummary(String folder) {
+  for (final file in Directory(folder).listSync(followLinks: false).whereType<File>()) {
+    if (p.basename(file.path).startsWith(_beforeSummary)) file.deleteSync();
+  }
+}
+
 void writeMeetingMetadataValue(String folder, String key, Object? value) {
   editMeetingMetadata(folder, (metadata, save) {
     if (value == null) {

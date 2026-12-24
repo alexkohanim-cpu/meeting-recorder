@@ -41,6 +41,12 @@ enum MeetingNoteKind {
 
 const _notesKey = 'recorderNotes';
 
+/// What versions 0.3 and 0.4 leave out when they save a summary. They carry over a key of meeting.json
+/// they do not know, but nothing they do not know inside the summary, so it is kept beside it as well.
+const _besideKey = 'recorderNotesBeside';
+const _newInSummary = ['overview', 'topics', 'model', 'revision'];
+const _newInLine = ['owner', 'due', 'added', 'removed'];
+
 /// Raise this when the quick summary gets better: meetings written by an earlier one are written again
 /// when they are opened, keeping every hand edit.
 const quickSummaryRevision = 2;
@@ -98,6 +104,7 @@ class MeetingNoteExcerpt {
   MeetingNoteExcerpt copyWith({
     MeetingNoteKind? kind,
     String? sourceText,
+    double? start,
     String? editedText,
     String? summary,
     bool? approved,
@@ -109,7 +116,7 @@ class MeetingNoteExcerpt {
     id: id,
     kind: kind ?? this.kind,
     sourceText: sourceText ?? this.sourceText,
-    start: start,
+    start: start ?? this.start,
     speaker: speaker,
     editedText: editedText ?? this.editedText,
     summary: summary ?? this.summary,
@@ -226,6 +233,7 @@ class MeetingNotes {
     this.topics = const [],
     this.model,
     this.revision = 1,
+    this.known = const {},
   });
 
   final String sourceDigest;
@@ -245,6 +253,9 @@ class MeetingNotes {
 
   /// Which [quickSummaryRevision] wrote this.
   final int revision;
+
+  /// Lines whose owner and day this version saved before, also when there were none. Not saved itself.
+  final Set<String> known;
 
   /// What the summary shows: everything except lines someone removed.
   Iterable<MeetingNoteExcerpt> get shown =>
@@ -297,6 +308,7 @@ class MeetingNotes {
     topics: topics,
     model: model,
     revision: revision,
+    known: known,
   );
 
   Map<String, Object?> toJson() => {
@@ -313,7 +325,7 @@ class MeetingNotes {
     if (revision != 1) 'revision': revision,
   };
 
-  factory MeetingNotes.fromJson(Map<String, dynamic> json) {
+  factory MeetingNotes.fromJson(Map<String, dynamic> json, {Set<String> known = const {}}) {
     if (json['version'] != 1) {
       throw const FormatException('Unsupported notes format.');
     }
@@ -337,19 +349,89 @@ class MeetingNotes {
       ],
       model: json['model'] is String ? json['model'] as String : (byModel ? 'a language model' : null),
       revision: json['revision'] is int ? json['revision'] as int : 1,
+      known: known,
     );
   }
 }
 
 MeetingNotes? readMeetingNotes(Meeting meeting) {
   try {
-    final data = readMeetingMetadata(meeting.folder)[_notesKey];
-    return data == null
-        ? null
-        : MeetingNotes.fromJson(data as Map<String, dynamic>);
+    return notesIn(readMeetingMetadata(meeting.folder));
   } catch (_) {
     return null;
   }
+}
+
+/// The summary in a meeting's [metadata], with what an older version of the app left out of it put back.
+/// Throws when this version cannot read it.
+MeetingNotes? notesIn(Map<String, dynamic> metadata) {
+  final data = metadata[_notesKey] as Map<String, dynamic>?;
+  if (data == null) return null;
+  final beside = metadata[_besideKey];
+  if (data['version'] != 1 || beside is! Map || beside['version'] != 1 || beside['lines'] is! List) {
+    return MeetingNotes.fromJson(data);
+  }
+  final lines = {
+    for (final line in beside['lines'] as List)
+      if (line is Map<String, dynamic> && line['id'] is String) line['id'] as String: line,
+  };
+  final here = <Object?>{};
+  Map<String, dynamic> whole(Map<String, dynamic> line) {
+    here.add(line['id']);
+    final ours = lines[line['id']];
+    if (ours == null || _newInLine.any(line.containsKey)) return line;
+    // Someone who edits or keeps a line in the older version, which still shows it, wants it back.
+    final wanted = ours['removed'] == true &&
+        (line['editedText'] != ours['editedText'] || line['approved'] == true && ours['approved'] != true);
+    return {
+      ...line,
+      for (final key in _newInLine)
+        if (ours.containsKey(key) && !(wanted && key == 'removed')) key: ours[key],
+    };
+  }
+
+  final same = beside['summary'] == _summaryId(data);
+  return MeetingNotes.fromJson({
+    ...data,
+    if (same)
+      for (final key in _newInSummary)
+        if (beside.containsKey(key)) key: beside[key],
+    'excerpts': [
+      for (final line in data['excerpts'] as List) whole(line as Map<String, dynamic>),
+      // A removed line the older version did not list again: still removed when the summary is written here.
+      for (final line in lines.values)
+        if (line['removed'] == true && !here.contains(line['id'])) line,
+    ],
+  }, known: lines.keys.toSet());
+}
+
+/// Tells a summary an older version only edited from one it wrote again.
+String _summaryId(Map<String, dynamic> notes) => _digest([
+  notes['sourceDigest'],
+  notes['template'],
+  notes['suggestedTitle'],
+  for (final line in notes['excerpts'] as List)
+    [(line as Map)['id'], line['kind'], line['outcome'], line['summary']],
+]);
+
+/// The same summary always gives the same bytes: two devices that write it agree.
+void _write(Map<String, dynamic> metadata, MeetingNotes notes) {
+  final data = notes.toJson();
+  metadata[_notesKey] = data;
+  metadata[_besideKey] = {
+    'version': 1,
+    'summary': _summaryId(data),
+    for (final key in _newInSummary)
+      if (data.containsKey(key)) key: data[key],
+    'lines': [
+      for (final line in notes.excerpts)
+        if (line.touched || line.owner != null || line.due != null)
+          {
+            for (final MapEntry(:key, :value) in line.toJson().entries)
+              if (line.removed || key == 'id' || _newInLine.contains(key)) key: value,
+          },
+    ],
+  };
 }
 
 class RecapChanged implements Exception {}
@@ -361,11 +443,8 @@ void saveMeetingNotes(
   MeetingNotes? previous,
 }) {
   editMeetingMetadata(meeting.folder, (metadata, save) {
-    final existing = metadata[_notesKey];
     // Preserve notes from a newer client, or originals we could not decode.
-    final saved = existing == null
-        ? null
-        : MeetingNotes.fromJson(existing as Map<String, dynamic>);
+    final saved = notesIn(metadata);
     if (checkPrevious &&
         jsonEncode(saved?.toJson()) != jsonEncode(previous?.toJson())) {
       throw RecapChanged();
@@ -376,7 +455,7 @@ void saveMeetingNotes(
 }
 
 void _store(Map<String, dynamic> metadata, Meeting meeting, MeetingNotes notes) {
-  metadata[_notesKey] = notes.toJson();
+  _write(metadata, notes);
   if (notes.isStale(meeting)) return;
   final title = notes.suggestedTitle?.trim();
   if (title == null || title.isEmpty) {
@@ -394,19 +473,13 @@ bool needsQuickSummary(Meeting meeting, MeetingNotes? notes) =>
         notes.model == null && (notes.revision < quickSummaryRevision || notes.isStale(meeting)));
 
 /// Save a newly written summary over the old one in one locked step, so a hand edit is kept even
-/// when it was made while the new one was being written.
-MeetingNotes putMeetingNotes(Meeting meeting, MeetingNotes written) =>
+/// when it was made while the new one was being written. [automatic] when nobody asked for it: meeting
+/// sync then prefers what another device changed.
+MeetingNotes putMeetingNotes(Meeting meeting, MeetingNotes written, {bool automatic = false}) =>
     editMeetingMetadata(meeting.folder, (metadata, save) {
-      final existing = metadata[_notesKey];
-      final notes = keepEdits(
-        written,
-        existing == null
-            ? null
-            : MeetingNotes.fromJson(existing as Map<String, dynamic>),
-        meeting,
-      );
+      final notes = keepEdits(written, notesIn(metadata), meeting);
       _store(metadata, meeting, notes);
-      save();
+      automatic ? saveAutomaticSummary(meeting.folder, save) : save();
       return notes;
     });
 
@@ -423,14 +496,9 @@ MeetingNotes? editMeetingNotes(
   Meeting meeting,
   MeetingNotes? Function(MeetingNotes? current) change,
 ) => editMeetingMetadata(meeting.folder, (metadata, save) {
-  final existing = metadata[_notesKey];
-  final updated = change(
-    existing == null
-        ? null
-        : MeetingNotes.fromJson(existing as Map<String, dynamic>),
-  );
+  final updated = change(notesIn(metadata));
   if (updated == null) return null;
-  metadata[_notesKey] = updated.toJson();
+  _write(metadata, updated);
   save();
   return updated;
 });
@@ -444,21 +512,33 @@ MeetingNotes keepEdits(MeetingNotes fresh, MeetingNotes? before, Meeting meeting
   // Version 0.4 knew no owners or due days: a follow-up tracked there gets the ones found now.
   final older = before.model == null && before.revision == 1;
   MeetingNoteExcerpt known(MeetingNoteExcerpt line) {
-    if (!older || line.editedText != null || line.owner != null || line.due != null) return line;
+    if (!older || before.known.contains(line.id)) return line; // without one here: someone cleared it
+    if (line.editedText != null || line.owner != null || line.due != null) return line;
     final found = fresh.excerpts.where((e) => e.id == line.id).firstOrNull;
     return found == null ? line : line.copyWith(owner: found.owner, due: found.due);
   }
 
+  late final said = _everythingSaid(meeting);
+  MeetingNoteExcerpt found(MeetingNoteExcerpt line) {
+    if (!_stillSaid(meeting, line)) {
+      return _saidNow(said, line, before, fresh) ?? line.copyWith(hasSource: false);
+    }
+    // Its time can be a little off in a transcript made again: it is the line listed there now.
+    double away(MeetingNoteExcerpt e) => (e.start - line.start).abs();
+    final again = [
+      for (final e in fresh.excerpts)
+        if (e.sourceText == line.sourceText && away(e) <= _nearby) e,
+    ]..sort((a, b) => away(a).compareTo(away(b)));
+    return line.copyWith(hasSource: true, start: again.firstOrNull?.start);
+  }
+
   final edited = [
     for (final line in before.excerpts.map(known))
-      if (line.touched)
-        same || line.added && !line.hasSource
-            ? line
-            : _stillSaid(meeting, line)
-            ? line.copyWith(hasSource: true)
-            : _corrected(meeting, line, fresh) ?? line.copyWith(hasSource: false),
+      if (line.touched) same || line.added && !line.hasSource ? line : found(line),
   ];
-  bool covered(MeetingNoteExcerpt line) => edited.any(
+  // The sentences those lines are about, also when the summary now has one under another heading.
+  final sentences = {for (final e in edited) if (e.hasSource) noteId(e.start, e.sourceText)};
+  bool covered(MeetingNoteExcerpt line) => sentences.contains(line.id) || edited.any(
     (e) =>
         e.id == line.id ||
         line.hasSource &&
@@ -500,33 +580,98 @@ bool _stillSaid(Meeting meeting, MeetingNoteExcerpt line) {
   return false;
 }
 
-/// [line] with its sentence as it reads now that a word in it was corrected; null when something else
-/// was said there. A correction keeps the number of words and their times. The line keeps its id, so
+/// How many seconds apart the same sentence can be in two transcripts of one meeting.
+const _nearby = 5.0;
+
+typedef _Said = ({double start, String text, String? speaker});
+
+/// Every sentence, and every whole passage: a line picked from the transcript can be one.
+List<_Said> _everythingSaid(Meeting meeting) {
+  final sources = _sources(meeting).toList();
+  final who = {for (final source in sources) source.turn: source.speaker};
+  return [
+    for (final source in sources) (start: source.start, text: source.text, speaker: source.speaker),
+    for (final (i, turn) in meeting.turns.indexed)
+      if (turn['start'] case final num start)
+        (start: start.toDouble(), text: '${turn['text']}'.trim(), speaker: who[i]),
+  ];
+}
+
+/// [line] with its sentence as it reads now: a word corrected in its place, or, in a transcript made
+/// again or with a second recording, a word more or less and a slightly different time. Null when
+/// something else was said there, or when it could be more than one sentence. The line keeps its id, so
 /// a tick stays with it.
-MeetingNoteExcerpt? _corrected(Meeting meeting, MeetingNoteExcerpt line, MeetingNotes fresh) {
+MeetingNoteExcerpt? _saidNow(List<_Said> said, MeetingNoteExcerpt line, MeetingNotes before, MeetingNotes fresh) {
   final [first, ...more] = line.sourceText.split('\n'); // a language model can cite several sentences
-  final before = first.trim().split(_whiteSpace);
-  bool corrected(double start, String text) {
-    final words = text.split(_whiteSpace);
-    if ((start - line.start).abs() > .05 || words.length != before.length) return false;
-    return words.indexed.where((e) => e.$2 == before[e.$1]).length * 2 >= words.length;
+  final then = _plainWords(first);
+  if (then.isEmpty) return null;
+  double away(double start) => (start - line.start).abs();
+  int? changed(_Said now) {
+    if (away(now.start) > _nearby) return null;
+    final words = _plainWords(now.text);
+    if (away(now.start) <= .05 && words.length == then.length) {
+      final other = words.indexed.where((e) => e.$2 != then[e.$1]).length;
+      return other * 2 <= words.length ? other : null;
+    }
+    final other = _wordsApart(then, words);
+    if (other == null || other == 0) return other;
+    final someoneElse = line.speaker != null && now.speaker != null && line.speaker != now.speaker;
+    return someoneElse ? null : other;
   }
 
-  final now = {
-    for (final source in _sources(meeting))
-      if (corrected(source.start, source.text)) source.text,
-    for (final turn in meeting.turns)
-      if ('${turn['text']}'.trim() case final text when corrected((turn['start'] as num).toDouble(), text)) text,
-  };
-  if (now.length != 1) return null; // without word times several sentences share a start
-  final text = [now.single, ...more].join('\n');
-  final again = fresh.excerpts.where((e) => e.start == line.start && e.sourceText == text).firstOrNull;
+  var fewest = then.length;
+  var found = <_Said>[];
+  for (final now in said) {
+    final other = changed(now);
+    if (other == null || other > fewest) continue;
+    // Another line of the summary is about that sentence: it was there before, next to this one.
+    if (other > 0 &&
+        before.excerpts.any((e) => e.id != line.id && e.sourceText == now.text && (e.start - now.start).abs() <= _nearby)) {
+      continue;
+    }
+    if (other < fewest) found = [];
+    fewest = other;
+    found.add(now);
+  }
+  // Without word times several sentences share a start.
+  if (found.isEmpty || fewest > 0 && found.map((e) => e.text).toSet().length > 1) return null;
+  final now = found.reduce((a, b) => away(b.start) < away(a.start) ? b : a);
+  final text = [now.text, ...more].join('\n');
+  final again = fresh.excerpts.where((e) => e.start == now.start && e.sourceText == text).firstOrNull;
   return line.copyWith(
     hasSource: true,
+    start: now.start,
     sourceText: text,
     summary: again?.summary,
     editedText: line.editedText == line.sourceText ? text : null, // added as it was said
   );
+}
+
+final _notInWords = RegExp(r"[^\p{L}\p{N}']+", unicode: true);
+List<String> _plainWords(String text) => [
+  for (final word in text.toLowerCase().replaceAll('’', "'").split(_whiteSpace))
+    if (word.replaceAll(_notInWords, '') case final plain when plain.isNotEmpty) plain,
+];
+
+final _changesMeaning = RegExp(r"^(?:no|not|never|none|nor|neither|without|cannot|.*n't)$|\d");
+
+/// How many words the longer of two sentences has more, when it is the shorter one otherwise. Null for
+/// two different sentences: another word in place of one, several more, or one that turns it around.
+int? _wordsApart(List<String> a, List<String> b) {
+  final (short, long) = a.length <= b.length ? (a, b) : (b, a);
+  final more = <String>[];
+  var next = 0;
+  for (final word in long) {
+    if (next < short.length && short[next] == word) {
+      next++;
+    } else {
+      more.add(word);
+    }
+  }
+  if (next < short.length) return null;
+  if (more.isEmpty) return 0;
+  final few = short.length >= 3 && more.length <= 1 + long.length ~/ 8;
+  return few && !more.any((w) => _changesMeaning.hasMatch(w) || _conditional.hasMatch(w)) ? more.length : null;
 }
 
 /// Change one line of the summary. Throws a StateError when it is not there any more.

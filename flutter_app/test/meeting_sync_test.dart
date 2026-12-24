@@ -207,6 +207,64 @@ void main() {
     expect(sync.caughtUp, isTrue);
   });
 
+  test('a meeting opened before the first sync takes what another device changed, not a second copy', () async {
+    final source = Directory(p.join(a.path, '2026-02-27_090000'))..createSync();
+    _write(source, 'meeting.json', '{"started":"2026-02-27T09:00:00"}');
+    _write(source, 'transcript.json', jsonEncode({'names': {'0': 'Jordan Lee'}, 'turns': [
+      {'start': 0.0, 'end': 5.0, 'spk': 0, 'text': 'I will send the garden budget on Friday.'},
+    ]}));
+    await syncMeetings(a.path, cloud);
+    await syncMeetings(b.path, cloud);
+    // What MeetingSummary does when a meeting is opened.
+    void open(Directory library, {bool automatic = true}) {
+      final meeting = scanLibrary(library.path).single;
+      putMeetingNotes(meeting, generateMeetingNotes(meeting, previous: readMeetingNotes(meeting)), automatic: automatic);
+    }
+    void tick(Directory library, bool done) {
+      final here = scanLibrary(library.path).single;
+      setActionDone(here, readFollowUps(here).single.line.id, done);
+    }
+    open(a);
+    tick(a, true);
+    await syncMeetings(a.path, cloud);
+    open(b);
+    // Still on the screen: nothing moves, and nothing is sent.
+    var synced = await syncMeetings(b.path, cloud, protectReplacement: (_) => true);
+    expect((synced.uploaded, synced.conflicts, synced.deferred > 0), (0, 0, true));
+    expect(readMeetingNotes(scanLibrary(b.path).single)!.revision, quickSummaryRevision);
+    synced = await syncMeetings(b.path, cloud);
+    expect((synced.uploaded, synced.downloaded, synced.conflicts), (0, 1, 0));
+    expect(readFollowUps(scanLibrary(b.path).single).single.done, isTrue);
+    expect(_meetings(b).single.listSync().map((f) => p.basename(f.path)), isNot(contains(startsWith('.before-summary-'))));
+
+    // Nothing newer elsewhere: the summary written here is sent like any other change.
+    void older(Directory library) {
+      final folder = _meetings(library).single;
+      final metadata = readMeetingMetadata(folder.path)..remove('recorderNotes')..remove('recorderNotesBeside');
+      _write(folder, 'meeting.json', jsonEncode(metadata));
+    }
+    older(a);
+    await syncMeetings(a.path, cloud);
+    await syncMeetings(b.path, cloud);
+    open(b);
+    synced = await syncMeetings(b.path, cloud);
+    expect((synced.uploaded, synced.conflicts), (1, 0));
+    await syncMeetings(a.path, cloud);
+
+    // Something changed by hand here as well: both versions stay.
+    older(a);
+    await syncMeetings(a.path, cloud);
+    await syncMeetings(b.path, cloud);
+    open(a);
+    tick(a, false);
+    await syncMeetings(a.path, cloud);
+    open(b);
+    setTitle(scanLibrary(b.path).single, 'Named on the second device');
+    synced = await syncMeetings(b.path, cloud);
+    expect((synced.uploaded, synced.conflicts), (1, 1));
+    expect(scanLibrary(b.path).map((m) => m.title), contains('Named on the second device'));
+  });
+
   test('overlapping requests queue one follow-up and a failed manifest is not an upload', () async {
     final prefs = _Preferences();
     _meeting(a);

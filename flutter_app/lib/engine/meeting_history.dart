@@ -250,7 +250,7 @@ List<FollowUp> readFollowUps(Meeting meeting) {
 
 MeetingNotes? _notes(Map<String, dynamic> metadata) {
   try {
-    return MeetingNotes.fromJson(metadata['recorderNotes'] as Map<String, dynamic>);
+    return notesIn(metadata);
   } catch (_) {
     return null; // none yet, or a format this version cannot read
   }
