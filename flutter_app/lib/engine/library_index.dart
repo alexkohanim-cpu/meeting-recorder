@@ -6,6 +6,7 @@
 import 'dart:io';
 import 'dart:isolate';
 import 'package:path/path.dart' as p;
+import 'bookmarks.dart' show readMeetingBookmarks;
 import 'dates.dart';
 import 'library.dart';
 import 'meeting_history.dart' show openFollowUpCount;
@@ -20,7 +21,7 @@ class LibraryEntry {
   /// Reads the meeting's files: never on the UI thread for a whole library.
   factory LibraryEntry.of(Meeting m) {
     final notes = readMeetingNotes(m);
-    final summary = notes == null ? const <String>[] : _summaryLines(notes);
+    final summary = [if (notes != null) ..._summaryLines(notes), ..._typedNotes(m)];
     return LibraryEntry._(
       m,
       _peopleLine(m),
@@ -38,7 +39,7 @@ class LibraryEntry {
   final bool ready; // has a transcript
   final String? preview; // the recap line
   final int openFollowUps;
-  final List<String> summary; // every line of the summary, as written
+  final List<String> summary; // every line of the summary and every note typed while recording, as written
   final String searchText; // all a search looks through, in lower case
   final bool oldSummary; // the app can write a better one by itself
 
@@ -51,6 +52,14 @@ class LibraryEntry {
         for (final topic in notes.topics) topic.summary == null ? topic.title : '${topic.title}: ${topic.summary}',
         if (notes.personalNotes.trim().isNotEmpty) notes.personalNotes.trim(),
       ];
+
+  static List<String> _typedNotes(Meeting m) {
+    try {
+      return [for (final mark in readMeetingBookmarks(m.folder)) if (mark.note.isNotEmpty) mark.note];
+    } on FormatException {
+      return const []; // written by a newer version; the rest of the meeting is still found
+    }
+  }
 
   /// Names someone confirmed say more than a number; guesses are left out until confirmed.
   static String _peopleLine(Meeting m) {

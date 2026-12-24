@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:meeting_recorder/engine/bookmarks.dart';
 import 'package:meeting_recorder/engine/dates.dart';
 import 'package:meeting_recorder/engine/library.dart';
 import 'package:meeting_recorder/engine/library_index.dart';
@@ -129,6 +130,18 @@ void main() {
     addMeetingNote(entry.meeting, kind: MeetingNoteKind.action, text: 'Order the blue chairs');
     final line = findIn(read().single, ['blue', 'chairs'])!;
     expect((line.text, line.seconds), ('Order the blue chairs', null));
+  });
+
+  test('a note typed while recording is found, and shown as the line it is', () {
+    final d = write(now, 'Winter reading day');
+    addMeetingBookmark(d.path, 343, note: 'Opening times, for the poster');
+    addMeetingBookmark(d.path, 360); // a marked moment without words
+    final entry = read().single;
+    expect(entry.summary, ['Opening times, for the poster']);
+    expect(findIn(entry, searchWords('poster opening'))!.text, 'Opening times, for the poster');
+    // What cannot be read costs only itself.
+    File('${d.path}/meeting.json').writeAsStringSync('{"recorderBookmarks": {"later": "version"}}');
+    expect(findIn(read().single, ['morning'])!.text, 'Good morning.');
   });
 
   testWidgets('search: count, sentence with the word in bold, clear, Esc, and nothing found', (t) async {
