@@ -258,6 +258,13 @@ bool _sameStats(Map<String, FileStat> before, Directory dir) {
           after[entry.key]?.changed == entry.value.changed);
 }
 
+/// Whether all of [revision] is in [stage]. A second computer whose program keeps this library the same as its own
+/// does not see the lock, and may have cleared up there.
+bool _isWhole(Directory stage, _Revision revision) {
+  final files = _stats(stage);
+  return revision.files.entries.every((entry) => files[entry.key]?.size == entry.value.bytes);
+}
+
 bool _inProgress(Directory dir) {
   if (File(p.join(dir.path, workingFile)).existsSync()) {
     if (workingOn(dir.path) != null || File(p.join(dir.path, workingFile)).existsSync()) return true;
@@ -313,7 +320,9 @@ Future<void> _clearTransfers(Directory work) async {
     final name = p.basename(entry.path);
     if (!name.startsWith('transfer-') || _transfers.contains(name)) continue;
     try {
-      await entry.delete(recursive: true); // links in it go, what they lead to stays
+      // Under another name first: a second computer that does not see the lock finds its transfer whole or gone.
+      final gone = name.endsWith('-old') ? entry : await entry.rename('${entry.path}-old');
+      await gone.delete(recursive: true); // links in it go, what they lead to stays
     } on FileSystemException {
       // In use by another program: next time.
     }
@@ -328,8 +337,8 @@ Future<void> recoverMeetingSync(String notes) async {
   final lock = await File(p.join(work.path, 'lock')).open(mode: FileMode.append);
   try {
     await lock.lock(FileLock.exclusive);
+    await _clearTransfers(work); // first: the disk may be full
     _recoverSwap(work, notes);
-    await _clearTransfers(work);
   } finally {
     await lock.close();
   }
@@ -345,7 +354,8 @@ String? _recoverSwap(Directory work, String notes) {
   String? archived;
   final old = Directory(p.join(swap.path, 'previous'));
   if (old.existsSync()) {
-    final name = File(p.join(swap.path, 'target')).readAsStringSync();
+    final target = File(p.join(swap.path, 'target'));
+    final name = target.existsSync() ? target.readAsStringSync() : _Local.open(old).folder;
     if (!_folderName(name)) {
       throw const FormatException('Meeting recovery has an invalid local folder name.');
     }
@@ -360,7 +370,17 @@ String? _recoverSwap(Directory work, String notes) {
       archived = p.basename(slot.path);
     }
   }
-  swap.deleteSync(recursive: true);
+  try {
+    // Never with a folder in it: a second computer that does not see the lock may be moving a meeting through here.
+    final left = swap.listSync(followLinks: false);
+    if (left.any((entry) => entry is Directory)) return archived;
+    for (final entry in left) {
+      entry.deleteSync();
+    }
+    swap.deleteSync();
+  } on FileSystemException {
+    // In use by another program: next time.
+  }
   return archived;
 }
 
@@ -489,8 +509,8 @@ Future<MeetingSyncResult> syncMeetings(String notes, MeetingCloud cloud, {
   final lock = await File(p.join(work.path, 'lock')).open(mode: FileMode.append);
   try {
     await lock.lock(FileLock.exclusive);
+    await _clearTransfers(work); // first: the disk may be full
     _recoverSwap(work, notes);
-    await _clearTransfers(work);
     blocked ??= (_) => false;
     protectReplacement ??= (_) => false;
     final archive = _Archive(notes, work, (folder) => (hold?.call() ?? false) ||
@@ -709,7 +729,7 @@ Future<MeetingSyncResult> _sync(Directory root, Directory work, MeetingCloud clo
         await _reuseAttachments(candidate.dir, stage);
         final replaced = withMeetingMetadataLock(candidate.dir.path, () {
           if (blocked(candidate.dir.path) || protectReplacement(candidate.dir.path) ||
-              !_sameStats(stats, candidate.dir)) {
+              !_sameStats(stats, candidate.dir) || !_isWhole(stage, revision)) {
             return false;
           }
           final swap = Directory(p.join(work.path, 'swap'))..createSync();
@@ -727,6 +747,9 @@ Future<MeetingSyncResult> _sync(Directory root, Directory work, MeetingCloud clo
           continue;
         }
         candidate.base = revision.hash;
+      } else if (!_isWhole(stage, revision)) {
+        result.deferred++;
+        continue;
       } else {
         final conflict = matching.isNotEmpty || heads.where((head) => head.id == revision.id).length > 1;
         var destination = p.join(root.path, revision.folder);
