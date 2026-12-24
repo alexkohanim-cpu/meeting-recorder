@@ -397,64 +397,69 @@ class _MeetingSummaryState extends State<MeetingSummary> {
         final margin = size.maxWidth < 480 ? 8.0 : 16.0;
         final now = current == null ? const <Widget>[] : outcome(context, current);
         final about = [
-          if (current != null && current.topics.isNotEmpty) topics(current),
+          if (current != null && current.topics.isNotEmpty) ...topics(current),
           if (current != null) ...points(current),
-          if (people.isNotEmpty) talk(context),
-          myNotes(context),
+          if (people.isNotEmpty) ...talk(context),
+          ...myNotes(context),
         ];
+        Widget rows(List<Widget> children, {double top = 0, double bottom = 0}) => SliverPadding(
+          padding: EdgeInsets.fromLTRB(margin, top, margin, bottom),
+          sliver: SliverList.list(children: children),
+        );
         return SelectionArea(
-          child: ListView(
-            padding: EdgeInsets.fromLTRB(margin, 8, margin, 36),
-            children: [
-              Padding(padding: _inset, child: bar(context, current)),
-              if (problem != null)
-                Padding(
-                  padding: _inset.copyWith(top: 12),
-                  child: Semantics(
-                    liveRegion: true,
-                    child: Text(problem!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+          child: _ScreenFirst(
+            all: wide,
+            slivers: [
+              rows(top: 8, [
+                Padding(padding: _inset, child: bar(context, current)),
+                if (problem != null)
+                  Padding(
+                    padding: _inset.copyWith(top: 12),
+                    child: Semantics(
+                      liveRegion: true,
+                      child: Text(problem!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                    ),
                   ),
-                ),
-              if (current == null)
-                problem != null ? const SizedBox.shrink() : Padding(
-                  padding: _inset.copyWith(top: 16),
-                  child: Text(
-                    meeting.damaged
-                        ? 'The transcript of this meeting is damaged, so there is nothing to summarize.'
-                        : meeting.turns.isEmpty
-                        ? 'No speech was found in this recording, so there is nothing to summarize.'
-                        : writing
-                        ? 'Writing the summary…'
-                        : 'There is no summary yet.',
-                  ),
-                )
-              else if (stale && current.model != null && run == null)
-                notice(context)
-              else if (better != null && models.offer && models.writer() == null && widget.canEdit)
-                offer(context, better!),
+                if (current == null)
+                  problem != null ? const SizedBox.shrink() : Padding(
+                    padding: _inset.copyWith(top: 16),
+                    child: Text(
+                      meeting.damaged
+                          ? 'The transcript of this meeting is damaged, so there is nothing to summarize.'
+                          : meeting.turns.isEmpty
+                          ? 'No speech was found in this recording, so there is nothing to summarize.'
+                          : writing
+                          ? 'Writing the summary…'
+                          : 'There is no summary yet.',
+                    ),
+                  )
+                else if (stale && current.model != null && run == null)
+                  notice(context)
+                else if (better != null && models.offer && models.writer() == null && widget.canEdit)
+                  offer(context, better!),
+              ]),
               if (wide)
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(flex: 3, child: column(now)),
-                    const SizedBox(width: 28),
-                    Expanded(flex: 2, child: column(about)),
-                  ],
+                SliverPadding(
+                  padding: EdgeInsets.symmetric(horizontal: margin),
+                  sliver: SliverCrossAxisGroup(
+                    slivers: [
+                      SliverCrossAxisExpanded(flex: 3, sliver: SliverList.list(children: now)),
+                      const SliverConstrainedCrossAxis(maxExtent: 28, sliver: SliverToBoxAdapter()),
+                      SliverCrossAxisExpanded(flex: 2, sliver: SliverList.list(children: about)),
+                    ],
+                  ),
                 )
-              else ...[
-                ...now,
-                ...about,
-              ],
-              if (current != null) Padding(padding: _inset.copyWith(top: 24), child: credit(context, current)),
+              else
+                rows([...now, ...about]),
+              rows(bottom: 36, [
+                if (current != null) Padding(padding: _inset.copyWith(top: 24), child: credit(context, current)),
+              ]),
             ],
           ),
         );
       },
     );
   }
-
-  Widget column(List<Widget> children) =>
-      Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children);
 
   Widget bar(BuildContext context, MeetingNotes? current) {
     final writer = models.writer();
@@ -650,7 +655,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
           padding: _inset.copyWith(top: 12),
           child: Text(text, style: theme.textTheme.bodyLarge?.copyWith(height: 1.45)),
         ),
-      _Section(
+      ..._section(
         MeetingNoteKind.action.label,
         note: open > 0 ? '$open open' : null,
         onAdd: edit ? editFollowUp : null,
@@ -681,7 +686,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
           ],
         ],
       ),
-      _Section(
+      ..._section(
         MeetingNoteKind.decision.label,
         onAdd: edit ? () => editLine(MeetingNoteKind.decision) : null,
         children: [
@@ -694,13 +699,13 @@ class _MeetingSummaryState extends State<MeetingSummary> {
             kind != MeetingNoteKind.decision &&
             kind != MeetingNoteKind.overview &&
             current.ofKind(kind).isNotEmpty)
-          _Section(kind.label, children: [for (final line in current.ofKind(kind)) row(line)]),
+          ..._section(kind.label, children: [for (final line in current.ofKind(kind)) row(line)]),
     ];
   }
 
   List<Widget> points(MeetingNotes current) => [
     if (current.ofKind(MeetingNoteKind.overview).isNotEmpty)
-      _Section(
+      ..._section(
         MeetingNoteKind.overview.label,
         children: [for (final line in current.ofKind(MeetingNoteKind.overview)) row(line)],
       ),
@@ -721,7 +726,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
         : null,
   );
 
-  Widget topics(MeetingNotes current) => _Section(
+  List<Widget> topics(MeetingNotes current) => _section(
     'Topics',
     children: [
       for (final topic in current.topics)
@@ -735,9 +740,9 @@ class _MeetingSummaryState extends State<MeetingSummary> {
     ],
   );
 
-  Widget talk(BuildContext context) {
+  List<Widget> talk(BuildContext context) {
     final theme = Theme.of(context);
-    return _Section(
+    return _section(
       'People',
       children: [
         for (final person in people.take(12))
@@ -785,7 +790,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
     );
   }
 
-  Widget myNotes(BuildContext context) => _Section(
+  List<Widget> myNotes(BuildContext context) => _section(
     'My notes',
     children: [
       Padding(
@@ -862,51 +867,88 @@ class _Quiet extends StatelessWidget {
   }
 }
 
-class _Section extends StatelessWidget {
-  const _Section(this.title, {this.note, this.onAdd, required this.children});
+/// A title and what is under it, as rows of the page's list.
+List<Widget> _section(String title, {String? note, VoidCallback? onAdd, required List<Widget> children}) => [
+  _Title(title, note: note, onAdd: onAdd),
+  // Each read out by itself, under its own title.
+  for (final child in children)
+    Semantics(key: child.key == null ? null : ValueKey((title, child.key)), container: true, child: child),
+];
+
+/// Builds what is on the screen, and the rows below it over the next frames: a whole summary at once
+/// takes longer than a frame. With [all] every row ends up there, so Select all takes the whole page.
+class _ScreenFirst extends StatefulWidget {
+  const _ScreenFirst({required this.all, required this.slivers});
+  final bool all;
+  final List<Widget> slivers;
+
+  @override
+  State<_ScreenFirst> createState() => _ScreenFirstState();
+}
+
+class _ScreenFirstState extends State<_ScreenFirst> {
+  double below = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    more();
+  }
+
+  void more() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!mounted || below >= (widget.all ? 9000 : 250)) return;
+    setState(() => below = below * 1.5 + 250);
+    more();
+  });
+
+  @override
+  void didUpdateWidget(_ScreenFirst old) {
+    super.didUpdateWidget(old);
+    if (widget.all && !old.all) more(); // the window became wider
+  }
+
+  @override
+  Widget build(BuildContext context) => CustomScrollView(
+    scrollCacheExtent: ScrollCacheExtent.pixels(below),
+    slivers: widget.slivers,
+  );
+}
+
+class _Title extends StatelessWidget {
+  const _Title(this.title, {this.note, this.onAdd});
   final String title;
   final String? note;
   final VoidCallback? onAdd;
-  final List<Widget> children;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.only(top: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+    return Container(
+      constraints: const BoxConstraints(minHeight: 40),
+      margin: const EdgeInsets.only(top: 16),
+      padding: _inset,
+      child: Row(
         children: [
-          Container(
-            constraints: const BoxConstraints(minHeight: 40),
-            padding: _inset,
-            child: Row(
-              children: [
-                Expanded(
-                  child: Semantics(
-                    header: true,
-                    container: true,
-                    child: Wrap(
-                      spacing: 8,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Text(title, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
-                        if (note != null) _Quiet(note!),
-                      ],
-                    ),
-                  ),
-                ),
-                if (onAdd != null)
-                  TextButton.icon(
-                    icon: const Icon(Icons.add, size: 18),
-                    label: Text('Add', semanticsLabel: 'Add to ${title.toLowerCase()}'),
-                    onPressed: onAdd,
-                  ),
-              ],
+          Expanded(
+            child: Semantics(
+              header: true,
+              container: true,
+              child: Wrap(
+                spacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(title, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
+                  if (note != null) _Quiet(note!),
+                ],
+              ),
             ),
           ),
-          // Each read out by itself, under its own title.
-          for (final child in children) Semantics(key: child.key, container: true, child: child),
+          if (onAdd != null)
+            TextButton.icon(
+              icon: const Icon(Icons.add, size: 18),
+              label: Text('Add', semanticsLabel: 'Add to ${title.toLowerCase()}'),
+              onPressed: onAdd,
+            ),
         ],
       ),
     );

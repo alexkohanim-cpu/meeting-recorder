@@ -166,6 +166,33 @@ void main() {
     expect(opened, 180);
   });
 
+  testWidgets('a long summary shows the screen first and has every line a moment later', (tester) async {
+    save(write());
+    editMeetingNotes(readMeeting(folder)!, (notes) => notes!.copyWith(excerpts: [
+      for (var i = 0; i < 40; i++)
+        MeetingNoteExcerpt(id: 'd$i', kind: MeetingNoteKind.decision, sourceText: 'Decision number $i', start: i * 60),
+    ]));
+    await show(tester, size: const Size(1000, 400));
+    Finder line(int i) => find.text('Decision number $i', skipOffstage: false);
+    expect((line(0).evaluate().length, line(39).evaluate().length), (1, 0));
+    final top = tester.getTopLeft(line(0));
+    await tester.pumpAndSettle();
+    expect((line(39).evaluate().length, tester.getTopLeft(line(0))), (1, top));
+
+    // Select all takes the lines below the screen too.
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String;
+      return null;
+    });
+    final region = tester.state<SelectableRegionState>(find.byType(SelectableRegion));
+    region.selectAll();
+    await tester.pump();
+    Actions.invoke(tester.element(line(0)), CopySelectionTextIntent.copy);
+    await tester.pump();
+    expect(copied, allOf(contains('Decision number 0'), contains('Decision number 39')));
+  });
+
   testWidgets('a meeting without a summary gets one by itself, and one from an older version is written again', (tester) async {
     final meeting = write();
     await show(tester);
