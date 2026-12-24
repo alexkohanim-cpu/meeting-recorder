@@ -698,6 +698,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           meetingSync?.soon();
         },
         openMeeting: openMeetingReference,
+        person: settings?.get<String>('follow_ups_person'),
+        onPerson: (name) => settings?.set('follow_ups_person', name),
       );
 
   Widget menu(BuildContext context) => PopupMenuButton<String>(

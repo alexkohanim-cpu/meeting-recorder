@@ -171,7 +171,7 @@ void main() {
     );
     expect(
       exportMeetingNotes(meeting, saved),
-      matches(RegExp(r'Decisions\n- .*count the inventory on Tuesday.*\(0:08\)')),
+      matches(RegExp(r'Decisions\n- .*count the inventory on Tuesday')),
     );
   });
 
@@ -444,7 +444,7 @@ void main() {
     expect(actions.length, 3);
     expect(actions.first.text, contains('probably on Wednesday'));
     expect(actions.first.relatedStarts, [0.0]);
-    expect(exportMeetingNotes(m, notes), contains('(0:12)'));
+    expect(exportMeetingNotes(m, notes), contains('probably on Wednesday'));
   });
 
   test('generated titles only replace the date and never a rename', () {

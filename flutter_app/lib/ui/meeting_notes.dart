@@ -325,6 +325,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
       today: DateTime.now(),
     );
     if (given == null) return; // saved also when this page went away under the dialog (a turned phone)
+    final suggested = line != null && !line.approved;
     change(
       line == null
           ? () => addMeetingNote(
@@ -343,6 +344,9 @@ class _MeetingSummaryState extends State<MeetingSummary> {
                 approved: true,
               ),
             ),
+      // The line moves up to the kept ones: say so.
+      said: suggested ? 'Saved and kept' : null,
+      back: suggested ? () => put(line.id, (_) => line) : null,
     );
   }
 
@@ -368,7 +372,8 @@ class _MeetingSummaryState extends State<MeetingSummary> {
   Future<void> copy() async {
     keepMine();
     await Clipboard.setData(ClipboardData(text: asText));
-    say('Summary copied. Paste it into an e-mail or a document.');
+    final own = notes!.personalNotes.trim().isNotEmpty || marks.any((mark) => mark.note.isNotEmpty);
+    say('Summary copied${own ? ', with your notes at the end' : ''}. Paste it into an e-mail or a document.');
   }
 
   Future<void> share(BuildContext button) async {
@@ -383,7 +388,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
         ),
       );
     } catch (_) {
-      say('Sharing did not open. Use Copy instead.');
+      say('Sharing did not open. Use Copy summary instead.');
     }
   }
 
@@ -473,7 +478,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
                   if (current != null)
                     OutlinedButton.icon(
                       icon: const Icon(Icons.copy, size: 18),
-                      label: const Text('Copy'),
+                      label: const Text('Copy summary'),
                       onPressed: copy,
                     ),
                   if (current != null && onMobile)
@@ -502,6 +507,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
             ),
             PopupMenuButton<VoidCallback>(
               tooltip: 'Summary options',
+              icon: const Icon(Icons.tune), // the meeting's own ⋮ menu is right above it
               onSelected: (action) => action(),
               itemBuilder: (_) => [
                 PopupMenuItem(
@@ -586,7 +592,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
                       models.choose(model.name, automatic: false);
                       writeWithModel();
                     },
-                    child: const Text('Try it here'),
+                    child: const Text('Write a fuller summary'),
                   ),
                 ],
               ),
@@ -792,21 +798,28 @@ class _MeetingSummaryState extends State<MeetingSummary> {
         padding: _inset,
         child: Semantics(
           label: 'My notes',
-          child: TextField(
-            controller: mine,
-            focusNode: mineFocus,
-            enabled: widget.canEdit || mineFocus.hasFocus,
-            minLines: 2,
-            maxLines: null,
-            textCapitalization: TextCapitalization.sentences,
-            decoration: const InputDecoration(
-              hintText: 'Type your own notes. They save as you type.',
-              border: OutlineInputBorder(),
-            ),
-            onChanged: (_) {
-              saveMine?.cancel();
-              saveMine = Timer(const Duration(milliseconds: 900), keepMine);
+          // While typing, Ctrl+R must not start a recording and take this page away.
+          child: CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.keyR, control: true): () {},
+              const SingleActivator(LogicalKeyboardKey.keyR, meta: true): () {},
             },
+            child: TextField(
+              controller: mine,
+              focusNode: mineFocus,
+              enabled: widget.canEdit || mineFocus.hasFocus,
+              minLines: 2,
+              maxLines: null,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: const InputDecoration(
+                hintText: 'Type your own notes. They save as you type.',
+                border: OutlineInputBorder(),
+              ),
+              onChanged: (_) {
+                saveMine?.cancel();
+                saveMine = Timer(const Duration(milliseconds: 900), keepMine);
+              },
+            ),
           ),
         ),
       ),

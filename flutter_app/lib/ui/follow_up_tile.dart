@@ -99,7 +99,10 @@ class FollowUpTile extends StatelessWidget {
       ),
     );
     final keep = FilledButton.tonal(onPressed: onKeep, child: const Text('Keep'));
-    final remove = TextButton(onPressed: onRemove, child: const Text('Remove'));
+    final others = [
+      if (onRemove != null) TextButton(onPressed: onRemove, child: const Text('Remove')),
+      if (onEdit != null) IconButton(onPressed: onEdit, icon: const Icon(Icons.edit_outlined, size: 20), tooltip: 'Edit'),
+    ];
     // The whole text opens the moment it was said: a bigger target than the time alone.
     final words = onOpen == null
         ? text
@@ -136,17 +139,17 @@ class FollowUpTile extends StatelessWidget {
                           words,
                           Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 8),
-                            child: Wrap(spacing: 8, children: [keep, if (onRemove != null) remove]),
+                            child: Wrap(
+                              spacing: 8,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [keep, ...others],
+                            ),
                           ),
                         ],
                       )
                     : words,
               ),
-              if (suggested && beside) ...[
-                const SizedBox(width: 8),
-                keep,
-                if (onRemove != null) remove,
-              ],
+              if (suggested && beside) Row(children: [const SizedBox(width: 8), keep, ...others]),
               if (!suggested && (onEdit != null || onRemove != null))
                 PopupMenuButton<VoidCallback>(
                   tooltip: 'Edit or remove',
@@ -244,7 +247,7 @@ class _FollowUpDialogState extends State<_FollowUpDialog> {
       ('Tomorrow', _plus(1)),
       // On Thursday and Friday the two before it already say so.
       if (untilFriday > 1) ('Friday', _plus(untilFriday)),
-      ('Next week', _plus(8 - weekday)),
+      ('Next week (${_day(_plus(8 - weekday), widget.today)})', _plus(8 - weekday)),
     ];
     // On a Sunday next week starts tomorrow: only the first chip for a day lights up.
     final chosen = days.where((day) => day.$2 == _due).firstOrNull;
@@ -302,7 +305,7 @@ class _FollowUpDialogState extends State<_FollowUpDialog> {
               children: [
                 for (final day in days)
                   ChoiceChip(
-                    label: Text(day.$1),
+                    label: Text(day.$1, softWrap: true, maxLines: 2), // large text on a phone
                     tooltip: _day(day.$2, widget.today),
                     selected: day == chosen,
                     onSelected: (_) => setState(() => _due = day.$2),

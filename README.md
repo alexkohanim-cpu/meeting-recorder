@@ -59,16 +59,19 @@ miss one or pick a wrong one: listen before you rely on it. It also names untitl
 recurring topics and keeps your own titles.
 
 The follow-ups it finds are suggestions, with who and by when if that was said. **Keep** the ones that
-matter and they get a checkbox; **Remove** the others. A line's ⋮ menu rewords or removes it, and
-**Add** adds your own. What you changed, ticked or removed stays that way when the summary is written
-again. **Copy** gives plain text for an e-mail. The ⋮ menu across from it writes the summary again,
-also for a check-in, troubleshooting or training.
+matter and they get a checkbox; **Remove** the others. The pencil corrects one and keeps it. A kept
+line's ⋮ menu rewords or removes it, and **Add** adds your own. What you changed, ticked or removed
+stays that way when the summary is written again. **Copy summary** gives plain text for an e-mail, your
+notes included; follow-ups nobody kept stand apart there, as not confirmed. **Summary options**, the
+button with the sliders across from it, writes the summary again, also for a check-in, troubleshooting
+or training.
 
 **Follow-ups of all meetings.** **Follow-ups** under the search box lists what is still open (Overdue,
 This week, Later, No date), then Suggested and Done from the last 30 days. Choose a person to see only
-theirs, tick what is done, press **Copy list** for an e-mail, or **Add follow-up**. Click one to open
-its meeting at that moment. For meetings that repeat, open **Related meetings** in the meeting's ⋮
-menu and give them the same series name: it lists the earlier ones and what is still open from each.
+theirs; next time the list opens on that person, with **Everyone** beside it. Tick what is done, press
+**Copy list** for an e-mail, or **Add follow-up**. Click one to open its meeting at that moment. For
+meetings that repeat, open **Related meetings** in the meeting's ⋮ menu and give them the same series
+name: it lists the earlier ones and what is still open from each.
 
 **The … menu beside a passage** (also a right-click, or a long press) copies it, with or without the
 name and time, adds it to the follow-ups, the decisions or your notes, and gives it to someone else.
@@ -306,8 +309,8 @@ The summary needs no language model. If you have one in [Ollama](https://ollama.
 computer, it can write a fuller summary, starting with a few sentences on what the meeting was about.
 A summary offers this by itself when it finds a suitable model. Otherwise choose one under
 **Summary settings…** in the main menu, then press **Write with gpt-oss 20b** (or whichever you chose) on a
-summary, or turn on **Write one after every transcript**. **Use the quick summary** in the summary's
-⋮ menu goes back to the app's own, the only one on phones and tablets.
+summary, or turn on **Write one after every transcript**. **Use the quick summary** under **Summary
+options** goes back to the app's own, the only one on phones and tablets.
 
 It takes a few minutes, much longer without a graphics card. The app suggests a model of 8 to 30 GB,
 such as `gpt-oss:20b`, and that much memory has to be free. You can keep working meanwhile. A

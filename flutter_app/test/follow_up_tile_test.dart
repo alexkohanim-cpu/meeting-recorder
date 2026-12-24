@@ -66,7 +66,7 @@ void main() {
     expect(did, ['done true', 'open', 'remove']);
   });
 
-  testWidgets('a suggested line asks to keep or remove it', (tester) async {
+  testWidgets('a suggested line asks to keep, remove or correct it', (tester) async {
     final did = <String>[];
     await show(
       tester,
@@ -77,15 +77,18 @@ void main() {
         from: 'Budget review · Jan 5',
         onKeep: () => did.add('keep'),
         onRemove: () => did.add('remove'),
+        onEdit: () => did.add('edit'),
       ),
       text: 2,
     );
     expect(tester.takeException(), isNull);
     expect(find.byType(Checkbox), findsNothing);
     expect(find.text('Budget review · Jan 5'), findsOneWidget);
+    expect(tester.getSize(find.byType(IconButton)).shortestSide, greaterThanOrEqualTo(44));
     await tester.tap(find.text('Keep'));
     await tester.tap(find.text('Remove'));
-    expect(did, ['keep', 'remove']);
+    await tester.tap(find.byTooltip('Edit'));
+    expect(did, ['keep', 'remove', 'edit']);
   });
 
   testWidgets('the edit dialog offers people and days, and fits a narrow screen', (tester) async {
@@ -122,7 +125,7 @@ void main() {
     expect(answer, (text: 'Send the plan', owner: 'Jordan Lee', due: DateTime(2026, 1, 9)));
 
     await tap('Ask');
-    await tap('Next week');
+    await tap('Next week (Mon, Jan 12)');
     await tap('No date');
     await tester.enterText(find.widgetWithText(TextField, 'What to do'), ' ');
     await tester.pump();

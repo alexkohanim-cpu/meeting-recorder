@@ -138,6 +138,28 @@ void main() {
     await close(t);
   }, skip: skip);
 
+  testWidgets('the follow-ups open on the person chosen last, also after the app was closed', (t) async {
+    final newest = (notes.listSync()..sort((a, b) => a.path.compareTo(b.path))).last as Directory;
+    addMeetingNote(readMeeting(newest)!, kind: MeetingNoteKind.action, text: 'Call the office', owner: 'Sam Park');
+    Future<void> list() async {
+      await t.tap(find.textContaining('Follow-ups · '));
+      await t.pumpAndSettle();
+    }
+
+    await open(t, const Size(1100, 800));
+    await list();
+    await t.tap(find.widgetWithText(ChoiceChip, 'Sam Park'));
+    await t.pumpAndSettle();
+    await close(t);
+    await open(t, const Size(1100, 800));
+    await list();
+    expect(find.text('No date (1)'), findsOneWidget);
+    await t.tap(find.widgetWithText(ChoiceChip, 'Everyone'));
+    await t.pumpAndSettle();
+    expect(find.text('No date (3)'), findsOneWidget);
+    await close(t);
+  }, skip: skip);
+
   testWidgets('Enter right after the last letter opens the first result', (t) async {
     await open(t, const Size(1100, 800));
     await t.enterText(find.byType(TextField), 'projector');

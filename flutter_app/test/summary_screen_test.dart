@@ -210,6 +210,25 @@ void main() {
     expect(find.text('2 open'), findsOneWidget);
   });
 
+  testWidgets('a wrong suggestion is corrected in one step, and that keeps it, with Undo', (tester) async {
+    save(write());
+    final before = one(4).toJson();
+    await show(tester);
+    await tester.tap(find.byTooltip('Edit'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'What to do'), 'Print ten posters');
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Jordan Lee'));
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect((one(4).text, one(4).owner, one(4).approved), ('Print ten posters', 'Jordan Lee', true));
+    expect(find.text('Saved and kept'), findsOneWidget);
+    expect(find.text('2 open'), findsOneWidget);
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    expect(one(4).toJson(), before);
+    expect(find.text('1 open'), findsOneWidget);
+  });
+
   testWidgets('many suggestions are folded so the decisions stay in reach', (tester) async {
     final meeting = write();
     save(meeting);
@@ -298,6 +317,35 @@ void main() {
     expect((typed.text, typed.selection.baseOffset), ('Call Sam\nAsk Riley\n', 8));
   });
 
+  testWidgets('Ctrl+R while typing my notes does not reach the page, where it starts a recording', (tester) async {
+    save(write());
+    final keys = <String>[];
+    await show(tester);
+    final page = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    await tester.pumpWidget(
+      CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.keyR, control: true): () => keys.add('record'),
+          const SingleActivator(LogicalKeyboardKey.keyR, meta: true): () => keys.add('record'),
+          const SingleActivator(LogicalKeyboardKey.keyK, control: true): () => keys.add('search'),
+        },
+        child: page,
+      ),
+    );
+    await tester.showKeyboard(find.byType(TextField));
+    Future<void> press(LogicalKeyboardKey held, LogicalKeyboardKey key) async {
+      await tester.sendKeyDownEvent(held);
+      await tester.sendKeyEvent(key);
+      await tester.sendKeyUpEvent(held);
+    }
+
+    await press(LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.keyR);
+    await press(LogicalKeyboardKey.metaLeft, LogicalKeyboardKey.keyR);
+    expect(keys, isEmpty);
+    await press(LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.keyK);
+    expect(keys, ['search'], reason: 'the other keys still work');
+  });
+
   testWidgets('my notes that cannot be saved stay in the field, also after leaving, and are saved later', (tester) async {
     save(write());
     final file = File('${folder.path}/meeting.json'), before = file.readAsStringSync();
@@ -360,12 +408,50 @@ void main() {
       return null;
     });
     await show(tester);
-    await tester.tap(find.text('Copy'));
-    await tester.pump();
-    expect(copied, contains('Follow-ups\n[ ] Send the budget to Riley - Jordan Lee (0:00)\n'));
-    expect(copied, contains('Possible follow-ups\n[ ] Print the posters for the reading day (4:00)\n'));
-    expect(copied, contains('Decisions\n- Use the new sign up form (1:00)\n'));
-    expect(copied, isNot(contains('#')));
+    Future<String> copy() async {
+      await tester.tap(find.text('Copy summary'));
+      await tester.pump();
+      return copied!;
+    }
+
+    await copy();
+    expect(find.textContaining('Summary copied. Paste it'), findsOneWidget);
+    // For someone without the app: the length in words, who was there, and no times in the recording.
+    expect(copied, startsWith('Garden planning\nMonday, January 5, 2026, 9:00 AM · 10 min\nPeople: Jordan Lee\n\nThe group planned'));
+    expect(copied!.split('\n').skip(2).join('\n'), isNot(contains(RegExp(r'\d:\d\d'))));
+    expect(copied, contains('\nFollow-ups\n- Send the budget to Riley (Jordan Lee)\n\nDecisions\n- Use the new sign up form\n'));
+    expect(copied, contains('\nOpen questions\n- Who has the key for the garden shed? (Jordan Lee)\n'));
+    expect(copied, contains('\nPossible follow-ups (not confirmed)\n- Print the posters for the reading day\n'));
+    expect(copied, contains('\nTopics\n- Budget and sign up\n- Seed order\n'));
+    expect(copied, endsWith('\n\nThis summary was made automatically, so a line can be wrong.\n'));
+
+    await tester.tap(find.byType(Checkbox));
+    await tester.enterText(find.byType(TextField), 'Bring gloves');
+    await tester.pump(const Duration(seconds: 1));
+    expect(await copy(), contains('\n- Send the budget to Riley (Jordan Lee, done)\n'));
+    expect(copied, contains('\nNotes\nBring gloves\n'));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.textContaining('with your notes at the end'), findsOneWidget);
+  });
+
+  testWidgets('a copied summary never shows what nobody confirmed as agreed', (tester) async {
+    final meeting = write();
+    save(meeting);
+    updateMeetingNote(meeting, noteId(0, said[0]), (line) => line.copyWith(approved: false, due: DateTime(2026, 1, 9)));
+    final text = exportMeetingNotes(meeting, saved());
+    expect(text, isNot(contains('\nFollow-ups\n')));
+    expect(text, contains('\nPossible follow-ups (not confirmed)\n- Send the budget to Riley (Jordan Lee, due Fri, Jan 9)\n'));
+  });
+
+  testWidgets('the menu of the summary does not look like the menu of the meeting', (tester) async {
+    save(write());
+    await show(tester);
+    final menu = find.byTooltip('Summary options');
+    expect(find.descendant(of: menu, matching: find.byIcon(Icons.tune)), findsOneWidget);
+    expect(find.descendant(of: menu, matching: find.byIcon(Icons.more_vert)), findsNothing);
+    await tester.tap(menu);
+    await tester.pumpAndSettle();
+    expect(find.text('Write it again'), findsOneWidget);
   });
 
   testWidgets('a summary written by a model waits for a request after the transcript changed', (tester) async {
@@ -393,12 +479,12 @@ void main() {
     });
     tearDown(() => SummaryModel.instance = before);
 
-    testWidgets('one tap tries it here, the page says how far it is, and it can do every meeting', (tester) async {
+    testWidgets('one tap writes a fuller summary, the page says how far it is, and it can do every meeting', (tester) async {
       save(write());
       await show(tester);
       await tester.pump();
       expect(find.textContaining('made-up 20b on this computer can write a fuller summary'), findsOneWidget);
-      await tester.tap(find.text('Try it here'));
+      await tester.tap(find.text('Write a fuller summary'));
       await tester.pump();
       expect(settings, [('made-up:20b', false)]);
       expect(find.textContaining('can write a fuller summary'), findsNothing);
@@ -440,7 +526,7 @@ void main() {
         save(write());
         await show(tester, size: const Size(360, 1200), text: 2, dark: dark);
         await tester.pump();
-        expect(find.text('Try it here'), findsOneWidget);
+        expect(find.text('Write a fuller summary'), findsOneWidget);
         expect(tester.takeException(), isNull);
         await expectLater(tester, meetsGuideline(textContrastGuideline));
       });
@@ -475,7 +561,7 @@ void main() {
     expect(find.text('Keep'), findsNothing);
     expect(find.text('Add'), findsNothing);
     expect(tester.widgetList<Checkbox>(find.byType(Checkbox)).map((box) => box.onChanged), everyElement(isNull));
-    expect(find.text('Copy'), findsOneWidget);
+    expect(find.text('Copy summary'), findsOneWidget);
   });
 
   for (final (name, size, text, dark) in [
