@@ -50,7 +50,7 @@ final demoMeetings = [
     _keep('ask her on Tuesday', owner: 'Riley Chen', due: 6),
     _keep('paper numbers from January', owner: 'Sam Park'),
   ]),
-  DemoMeeting(2, 19, 0, 62, readingDayPlan, title: 'Winter reading day planning', asides: 95, kept: [
+  DemoMeeting(2, 19, 0, 62, readingDayPlan, title: 'Winter reading day planning', asides: 78, kept: [
     _keep('send the volunteer message', owner: 'Riley Chen', due: 2),
     _keep('call the library tomorrow', owner: 'Riley Chen', due: -1),
     _keep('two quotes for the insurance', owner: 'Sam Park', due: 3),
