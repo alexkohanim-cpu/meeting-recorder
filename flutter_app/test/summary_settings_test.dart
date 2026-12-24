@@ -11,6 +11,13 @@ class MadeUp extends Ollama {
   Future<List<OllamaModel>> models() async => found;
 }
 
+class _Phone extends SummaryModel {
+  @override
+  bool get possible => false;
+  @override
+  Future<List<LocalModel>> installed() async => const [];
+}
+
 OllamaModel model(String name, int gigabytes) => OllamaModel(name, gigabytes * 1000000000);
 
 void main() {
@@ -43,7 +50,7 @@ void main() {
 
   testWidgets('choosing saves at once, and quick summary is one tap back', (tester) async {
     await open(tester, many);
-    expect(find.text('Summaries'), findsOneWidget);
+    expect(find.text('Summary settings'), findsOneWidget);
     expect(find.text('14 GB · Suggested'), findsOneWidget);
     expect(find.text('Choose a model first.'), findsOneWidget);
     await tester.tap(find.text('made-up 20b'));
@@ -63,6 +70,21 @@ void main() {
     await tester.tap(find.text('Show 3 more'));
     await tester.pumpAndSettle();
     expect(find.text('huge 70b'), findsOneWidget);
+  });
+
+  testWidgets('a phone is not told to install a program it cannot run', (tester) async {
+    final before = SummaryModel.instance;
+    addTearDown(() => SummaryModel.instance = before);
+    SummaryModel.instance = _Phone();
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: Builder(builder: (context) => TextButton(onPressed: () => showSummarySettings(context), child: const Text('Open')))),
+    ));
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Ollama'), findsNothing);
+    expect(find.textContaining('this computer'), findsNothing);
+    expect(find.text('Look again'), findsNothing);
+    expect(find.textContaining('needs a computer'), findsOneWidget);
   });
 
   testWidgets('without models it says how to get one, and looks again', (tester) async {

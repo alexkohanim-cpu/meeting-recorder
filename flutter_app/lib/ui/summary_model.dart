@@ -68,6 +68,9 @@ class SummaryModel extends ChangeNotifier {
   /// processor time a recording needs, so no summary starts while it is true.
   bool Function() recording = () => false;
 
+  /// Whether a language model can run here: on a computer, not on a phone or a tablet.
+  bool get possible => Ollama.supported;
+
   String? _chosen;
   bool _automatic = false;
   void Function(String? model, bool automatic)? _save;

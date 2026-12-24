@@ -86,7 +86,7 @@ void main() {
 
     await t.tap(find.byTooltip('More'));
     await t.pumpAndSettle();
-    expect(find.text('Summaries…'), findsOneWidget);
+    expect(find.text('Summary settings…'), findsOneWidget);
     expect(find.text('Voices…'), findsOneWidget);
     await t.sendKeyEvent(LogicalKeyboardKey.escape);
     await t.pumpAndSettle();

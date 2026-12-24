@@ -45,7 +45,7 @@ class _SummarySettingsState extends State<_SummarySettings> {
       final hidden = (found?.length ?? 0) - short.length;
       final missing = chosen != null && found != null && !found.any((m) => m.name == chosen);
       return AlertDialog(
-        title: const Text('Summaries'),
+        title: const Text('Summary settings'),
         contentPadding: const EdgeInsets.fromLTRB(8, 12, 8, 0),
         insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
         content: SizedBox(
@@ -63,14 +63,19 @@ class _SummarySettingsState extends State<_SummarySettings> {
                     title: Text('Quick summary'),
                     subtitle: Text('Ready right away, on any device.'),
                   ),
-                  Padding(
+                  if (settings.possible) Padding(
                     padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
                     child: Semantics(
                       header: true,
                       child: Text('Written by a model on this computer', style: theme.textTheme.titleSmall),
                     ),
                   ),
-                  if (found == null)
+                  if (!settings.possible)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                      child: Text('Fuller summaries are written by a language model, and that needs a computer.', style: quiet),
+                    )
+                  else if (found == null)
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                       child: Row(

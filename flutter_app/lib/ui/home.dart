@@ -586,8 +586,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             Text('Set up transcripts', style: Theme.of(context).textTheme.titleSmall),
             const SizedBox(height: 4),
             Text(
-                'The app writes transcripts on this device. It needs its speech models once for that (1.1 GB). '
-                'You can record while they download: the transcript then follows by itself.',
+                'The app needs its speech models once (1.1 GB) to write transcripts on this device. '
+                'You can record meanwhile.',
                 style: Theme.of(context).textTheme.bodySmall),
             if (modelError != null)
               Padding(
@@ -723,7 +723,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           const PopupMenuItem(value: 'tidy', child: Text('Tidy short bits in all meetings')),
           const PopupMenuDivider(),
           const PopupMenuItem(value: 'voices', child: Text('Voices…')),
-          const PopupMenuItem(value: 'summaries', child: Text('Summaries…')),
+          const PopupMenuItem(value: 'summaries', child: Text('Summary settings…')),
           // Sync is a button above the list once there is a list
           if (meetings.isEmpty && GoogleAuth.available && meetingSync != null)
             const PopupMenuItem(value: 'meeting-sync', child: Text('Sync meetings…')),
