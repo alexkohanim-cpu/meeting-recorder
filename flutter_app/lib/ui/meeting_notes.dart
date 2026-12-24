@@ -368,7 +368,8 @@ class _MeetingSummaryState extends State<MeetingSummary> {
     return LayoutBuilder(
       builder: (context, size) {
         final wide = size.maxWidth >= 860;
-        final margin = size.maxWidth < 480 ? 16.0 : 24.0;
+        // Rows bring 8 px of their own for the highlight: together they line up with the meeting's title.
+        final margin = size.maxWidth < 480 ? 8.0 : 16.0;
         final now = current == null ? const <Widget>[] : outcome(context, current);
         final about = [
           if (current != null && current.topics.isNotEmpty) topics(current),
@@ -378,12 +379,12 @@ class _MeetingSummaryState extends State<MeetingSummary> {
         ];
         return SelectionArea(
           child: ListView(
-            padding: EdgeInsets.fromLTRB(margin, 12, margin, 36),
+            padding: EdgeInsets.fromLTRB(margin, 8, margin, 36),
             children: [
-              bar(context, current),
+              Padding(padding: _inset, child: bar(context, current)),
               if (problem != null)
                 Padding(
-                  padding: const EdgeInsets.only(top: 12),
+                  padding: _inset.copyWith(top: 12),
                   child: Semantics(
                     liveRegion: true,
                     child: Text(problem!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
@@ -391,7 +392,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
                 ),
               if (current == null)
                 Padding(
-                  padding: const EdgeInsets.only(top: 16),
+                  padding: _inset.copyWith(top: 16),
                   child: Text(
                     meeting.turns.isEmpty
                         ? 'No speech was found in this recording, so there is nothing to summarize.'
@@ -407,7 +408,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Expanded(flex: 3, child: column(now)),
-                    const SizedBox(width: 36),
+                    const SizedBox(width: 28),
                     Expanded(flex: 2, child: column(about)),
                   ],
                 )
@@ -415,7 +416,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
                 ...now,
                 ...about,
               ],
-              if (current != null) ...[const SizedBox(height: 24), credit(context, current)],
+              if (current != null) Padding(padding: _inset.copyWith(top: 24), child: credit(context, current)),
             ],
           ),
         );
@@ -527,7 +528,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
   Widget notice(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.only(top: 12),
+      padding: _inset.copyWith(top: 12),
       child: Material(
         color: scheme.secondaryContainer,
         borderRadius: BorderRadius.circular(12),
@@ -570,7 +571,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
     return [
       if (current.overview case final text? when text.trim().isNotEmpty)
         Padding(
-          padding: const EdgeInsets.only(top: 16),
+          padding: _inset.copyWith(top: 12),
           child: Text(text, style: theme.textTheme.bodyLarge?.copyWith(height: 1.45)),
         ),
       _Section(
@@ -578,11 +579,12 @@ class _MeetingSummaryState extends State<MeetingSummary> {
         note: open > 0 ? '$open open' : null,
         onAdd: edit ? editFollowUp : null,
         children: [
-          if (kept.isEmpty && suggested.isEmpty) const _Quiet('Nothing found. Add one if something is missing.'),
+          if (kept.isEmpty && suggested.isEmpty)
+            const Padding(padding: _inset, child: _Quiet('Nothing found. Add one if something is missing.')),
           for (final line in kept) tile(line, isKept: true),
           if (suggested.isNotEmpty) ...[
             Padding(
-              padding: EdgeInsets.only(top: kept.isEmpty ? 0 : 12),
+              padding: _inset.copyWith(top: kept.isEmpty ? 0 : 12),
               child: Row(
                 children: [
                   const Expanded(child: _Quiet('Suggested. Keep the ones that matter.')),
@@ -599,7 +601,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
         MeetingNoteKind.decision.label,
         onAdd: edit ? () => editLine(MeetingNoteKind.decision) : null,
         children: [
-          if (current.ofKind(MeetingNoteKind.decision).isEmpty) const _Quiet('None found.'),
+          if (current.ofKind(MeetingNoteKind.decision).isEmpty) const Padding(padding: _inset, child: _Quiet('None found.')),
           for (final line in current.ofKind(MeetingNoteKind.decision)) row(line),
         ],
       ),
@@ -641,6 +643,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
       for (final topic in current.topics)
         _Jump(
           seconds: topic.start,
+          hours: current.topics.last.start >= 3600,
           title: topic.title,
           detail: topic.summary,
           onOpen: () => widget.onOpenSource(topic.start),
@@ -655,7 +658,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
       children: [
         for (final person in people.take(12))
           Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
+            padding: _inset.copyWith(top: 4, bottom: 4),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -701,26 +704,30 @@ class _MeetingSummaryState extends State<MeetingSummary> {
   Widget myNotes(BuildContext context) => _Section(
     'My notes',
     children: [
-      TextField(
-        controller: mine,
-        focusNode: mineFocus,
-        enabled: widget.canEdit || mineFocus.hasFocus,
-        minLines: 2,
-        maxLines: null,
-        textCapitalization: TextCapitalization.sentences,
-        decoration: const InputDecoration(
-          hintText: 'Type your own notes. They save as you type.',
-          border: OutlineInputBorder(),
+      Padding(
+        padding: _inset,
+        child: TextField(
+          controller: mine,
+          focusNode: mineFocus,
+          enabled: widget.canEdit || mineFocus.hasFocus,
+          minLines: 2,
+          maxLines: null,
+          textCapitalization: TextCapitalization.sentences,
+          decoration: const InputDecoration(
+            hintText: 'Type your own notes. They save as you type.',
+            border: OutlineInputBorder(),
+          ),
+          onChanged: (_) {
+            saveMine?.cancel();
+            saveMine = Timer(const Duration(milliseconds: 900), keepMine);
+          },
         ),
-        onChanged: (_) {
-          saveMine?.cancel();
-          saveMine = Timer(const Duration(milliseconds: 900), keepMine);
-        },
       ),
       if (marks.isNotEmpty) const SizedBox(height: 8),
       for (final mark in marks)
         _Jump(
           seconds: mark.seconds,
+          hours: marks.last.seconds >= 3600,
           title: mark.note.isEmpty ? 'Marked moment' : mark.note,
           onOpen: () => widget.onOpenSource(mark.seconds),
         ),
@@ -741,6 +748,8 @@ class _MeetingSummaryState extends State<MeetingSummary> {
     ],
   );
 }
+
+const _inset = EdgeInsets.symmetric(horizontal: 8);
 
 String _talkTime(double seconds) => seconds < 90 ? '${seconds.round()} s' : '${(seconds / 60).round()} min';
 
@@ -766,12 +775,13 @@ class _Section extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsets.only(top: 20),
+      padding: const EdgeInsets.only(top: 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          ConstrainedBox(
+          Container(
             constraints: const BoxConstraints(minHeight: 40),
+            padding: _inset,
             child: Row(
               children: [
                 Expanded(
@@ -849,8 +859,11 @@ class _Line extends StatelessWidget {
 
 /// A moment in the recording: its time, what it is, and a tap to go there.
 class _Jump extends StatelessWidget {
-  const _Jump({required this.seconds, required this.title, this.detail, required this.onOpen});
+  const _Jump({required this.seconds, required this.hours, required this.title, this.detail, required this.onOpen});
   final double seconds;
+
+  /// The list has times over an hour: leave room, so all titles start at the same place.
+  final bool hours;
   final String title;
   final String? detail;
   final VoidCallback onOpen;
@@ -864,14 +877,17 @@ class _Jump extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.baseline,
         textBaseline: TextBaseline.alphabetic,
         children: [
-          Text(
-            clock(seconds),
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.primary,
-              fontFeatures: const [FontFeature.tabularFigures()],
+          ConstrainedBox(
+            constraints: BoxConstraints(minWidth: MediaQuery.textScalerOf(context).scale(hours ? 46 : 32)),
+            child: Text(
+              clock(seconds),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.primary,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
             ),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -898,7 +914,7 @@ class _Tap extends StatelessWidget {
     final row = Container(
       constraints: const BoxConstraints(minHeight: 44),
       alignment: AlignmentDirectional.centerStart,
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      padding: _inset.copyWith(top: 6, bottom: 6),
       child: child,
     );
     if (onTap == null) return row;
