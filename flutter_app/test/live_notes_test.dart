@@ -112,12 +112,14 @@ void main() {
     expect(saved(), [(5000, 'Ask about the budget'), (20000, 'Riley Chen has the slides')]);
   });
 
-  testWidgets('what is being typed is saved after a second, and once', (t) async {
+  testWidgets('what is being typed is saved every two seconds, and once', (t) async {
     await record(t);
     seconds(3);
     await show(t, app());
-    await t.enterText(field, 'Half a sen');
+    await t.enterText(field, 'Half a');
+    await t.pump(const Duration(seconds: 1));
     expect(saved(), isEmpty);
+    await t.enterText(field, 'Half a sen'); // typing on does not put it off
     await t.pump(const Duration(seconds: 1));
     expect(saved(), [(3000, 'Half a sen')], reason: 'a crash now keeps it');
     expect(LiveNotes.of(r).notes, isEmpty, reason: 'it is still being typed');
@@ -127,7 +129,8 @@ void main() {
     expect(saved(), [(3000, 'Half a sentence')]);
 
     await t.enterText(field, 'Never mind');
-    await t.pump(const Duration(seconds: 1));
+    await t.pump(const Duration(seconds: 2));
+    expect(saved(), hasLength(2));
     await t.enterText(field, '');
     await t.pump();
     expect(saved(), [(3000, 'Half a sentence')], reason: 'an emptied field leaves nothing behind');
@@ -392,8 +395,63 @@ void main() {
     await t.pumpAndSettle();
     expect(find.textContaining('USB desk'), findsOneWidget);
     expect(t.takeException(), isNull);
+    await t.tap(find.textContaining('USB desk'));
+    await t.pump(); // the menu closes first
+    expect(r.chosen, 'usb');
+    for (var i = 0; i < 5 && r.activeId != 'usb'; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await t.pump();
+    }
+    expect(r.activeId, 'usb');
+    expect(find.text('Change microphone'), findsNothing);
+    await t.pump(const Duration(seconds: 3)); // the recorder looks for headsets to give back
     await stop(t);
   });
+
+  testWidgets('paused by you is calm; paused by full storage is a warning', (t) async {
+    await record(t);
+    await show(t, app());
+    Color? box(String words) => (t.widget<Container>(find.ancestor(of: find.textContaining(words), matching: find.byType(Container)).first).decoration! as BoxDecoration).color;
+    final scheme = Theme.of(t.element(find.byType(RecordingPanel))).colorScheme;
+    await t.runAsync(r.pause);
+    await t.pump();
+    expect(box('Paused. Nothing is recorded'), scheme.surfaceContainerHighest);
+    r.note = 'This device is out of storage, so recording is paused. Free some space, then press Resume.';
+    await show(t, const SizedBox());
+    await show(t, app());
+    expect(box('out of storage'), scheme.errorContainer);
+    await stop(t);
+  });
+
+  testWidgets('after a crash the recovered meeting has the note that was being typed', (t) async {
+    await record(t);
+    seconds(9);
+    await show(t, app());
+    await t.enterText(field, 'Book the room');
+    await t.pump(const Duration(seconds: 2));
+    expect(recoverUnfinished(notes.path, quiet: Duration.zero), hasLength(1)); // what the next start does
+    expect(readMeetingMetadata(folder), containsPair('finished', true));
+    expect(saved(), [(9000, 'Book the room')]);
+    await stop(t);
+  });
+
+  for (final mode in Brightness.values) {
+    testWidgets('buttons are big enough, named and readable, ${mode.name}', (t) async {
+      final semantics = t.ensureSemantics();
+      await record(t);
+      seconds(3);
+      addMeetingBookmark(folder, 1, note: 'Made-up note');
+      LiveNotes.of(r).mark();
+      for (final size in [const Size(360, 800), const Size(919, 800)]) {
+        await show(t, app(), size: size, mode: mode);
+        await expectLater(t, meetsGuideline(androidTapTargetGuideline));
+        await expectLater(t, meetsGuideline(labeledTapTargetGuideline));
+        await expectLater(t, meetsGuideline(textContrastGuideline));
+      }
+      await stop(t);
+      semantics.dispose();
+    });
+  }
 
   testWidgets('a touch outside the field on a phone keeps the keyboard; a click gives the keys back', (t) async {
     await record(t);

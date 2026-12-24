@@ -37,7 +37,7 @@ class BookmarksButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => OutlinedButton.icon(
     icon: const Icon(Icons.bookmarks_outlined, size: 18),
-    label: const Text('Bookmarks'),
+    label: const Text('My notes'),
     onPressed: () => _open(context),
   );
 }
@@ -63,18 +63,19 @@ class _BookmarksDialog extends StatefulWidget {
 
 class _BookmarksDialogState extends State<_BookmarksDialog> {
   String? error;
+  Map<String, Object?>? removed; // the last one, for Undo
 
   void _save(VoidCallback write) {
     if (!widget.canEdit()) {
       setState(
-        () => error = 'Wait for the meeting to finish processing before editing bookmarks.',
+        () => error = 'This meeting is still being worked on. Change your notes when it is done.',
       );
       return;
     }
     try {
       write();
     } catch (_) {
-      setState(() => error = 'Could not save the bookmark change.');
+      setState(() => error = 'Could not save the change. Free some space on this device, then try again.');
       return;
     }
     widget.onChanged();
@@ -111,7 +112,7 @@ class _BookmarksDialogState extends State<_BookmarksDialog> {
     } catch (_) {
       // The recorder can be installed without a handler for web links.
     }
-    if (mounted) setState(() => error = 'Could not open the bookmark link.');
+    if (mounted) setState(() => error = 'Could not open the link. Copy it from Edit into your browser.');
   }
 
   @override
@@ -121,11 +122,11 @@ class _BookmarksDialogState extends State<_BookmarksDialog> {
     try {
       bookmarks = readMeetingBookmarks(widget.folder);
     } catch (_) {
-      readError = 'Could not read bookmarks for this meeting.';
+      readError = 'Could not read the notes of this meeting. Close this and try again.';
     }
     final canEdit = widget.canEdit() && readError == null;
     return AlertDialog(
-      title: const Text('Bookmarks'),
+      title: const Text('My notes'),
       content: SizedBox(
         width: 480,
         child: ConstrainedBox(
@@ -134,8 +135,21 @@ class _BookmarksDialogState extends State<_BookmarksDialog> {
             shrinkWrap: true,
             children: [
               if (error != null || readError != null) Text(error ?? readError!),
+              if (removed != null)
+                Row(
+                  children: [
+                    const Expanded(child: Text('Note removed')),
+                    TextButton(
+                      onPressed: () => _save(() {
+                        restoreMeetingBookmark(widget.folder, removed!);
+                        removed = null;
+                      }),
+                      child: const Text('Undo'),
+                    ),
+                  ],
+                ),
               if (bookmarks.isEmpty && readError == null)
-                const Text('No bookmarks yet.'),
+                const Text('No notes yet. Add one here, or type them while you record.'),
               for (final bookmark in bookmarks)
                 ListTile(
                   leading: widget.onJump == null
@@ -148,19 +162,19 @@ class _BookmarksDialogState extends State<_BookmarksDialog> {
                             widget.onJump!(bookmark.seconds);
                           },
                         ),
-                  title: Text(clock(bookmark.seconds)),
-                  subtitle: bookmark.note.isEmpty ? null : Text(bookmark.note),
+                  title: Text(bookmark.note.isEmpty ? 'Marked' : bookmark.note),
+                  subtitle: Text(clock(bookmark.seconds)),
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       if (bookmark.document case final uri?)
                         IconButton(
                           icon: const Icon(Icons.open_in_new),
-                          tooltip: 'Open document link',
+                          tooltip: 'Open the link',
                           onPressed: () => _openDocument(uri),
                         ),
                       PopupMenuButton<String>(
-                        tooltip: 'Bookmark options',
+                        tooltip: 'Options for the note at ${clock(bookmark.seconds)}',
                         onSelected: (action) {
                           if (action == 'attachments') {
                             showMeetingAttachments(
@@ -174,7 +188,7 @@ class _BookmarksDialogState extends State<_BookmarksDialog> {
                             _edit(bookmark: bookmark);
                           } else if (action == 'remove') {
                             _save(
-                              () => removeMeetingBookmark(
+                              () => removed = removeMeetingBookmark(
                                 widget.folder,
                                 bookmark.id,
                               ),
@@ -189,11 +203,11 @@ class _BookmarksDialogState extends State<_BookmarksDialog> {
                           if (canEdit) ...const [
                             PopupMenuItem(
                               value: 'edit',
-                              child: Text('Edit note and link'),
+                              child: Text('Edit'),
                             ),
                             PopupMenuItem(
                               value: 'remove',
-                              child: Text('Remove bookmark'),
+                              child: Text('Remove'),
                             ),
                           ],
                         ],
@@ -213,7 +227,7 @@ class _BookmarksDialogState extends State<_BookmarksDialog> {
         if (canEdit && widget.position() != null)
           FilledButton(
             onPressed: _edit,
-            child: const Text('Bookmark current time'),
+            child: const Text('Add a note'),
           ),
       ],
     );
@@ -231,7 +245,7 @@ Future<(String, String)?> _editDetails(
   return showDialog<(String, String)>(
     context: context,
     builder: (context) => AlertDialog(
-      title: Text('Bookmark at ${clock(time)}'),
+      title: Text('Note at ${clock(time)}'),
       content: SizedBox(
         width: 380,
         child: Form(
@@ -251,14 +265,14 @@ Future<(String, String)?> _editDetails(
               TextFormField(
                 initialValue: document,
                 decoration: const InputDecoration(
-                  labelText: 'Document link (optional)',
+                  labelText: 'Link (optional)',
                 ),
                 keyboardType: TextInputType.url,
                 validator: (value) =>
                     (value ?? '').trim().isEmpty ||
                         bookmarkDocumentUrl(value!) != null
                     ? null
-                    : 'Enter an HTTP or HTTPS link.',
+                    : 'Paste a link that starts with https://',
                 onSaved: (value) => document = value ?? '',
               ),
             ],
@@ -277,7 +291,7 @@ Future<(String, String)?> _editDetails(
             state.save();
             Navigator.of(context).pop((note, document));
           },
-          child: const Text('Save bookmark'),
+          child: const Text('Save'),
         ),
       ],
     ),
