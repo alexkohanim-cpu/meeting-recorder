@@ -216,6 +216,46 @@ void main() {
     expect(top(), was);
   });
 
+  testWidgets('a title entered while the app works on the meeting stays in its field, and is saved after that', (t) async {
+    final folder = _meeting(review);
+    await show(t, folder);
+    await t.tap(find.byTooltip('Rename meeting'));
+    await t.pump();
+    await t.enterText(find.widgetWithText(TextField, 'Synthetic review'), 'Garden day');
+    await show(t, folder, busy: true);
+    await t.testTextInput.receiveAction(TextInputAction.done);
+    await t.pumpAndSettle();
+    expect(find.widgetWithText(TextField, 'Garden day'), findsOneWidget);
+    expect(find.text('The app is working on this meeting. The title is saved when that is done.'), findsOneWidget);
+    expect(readMeeting(folder)!.title, 'Synthetic review');
+    await show(t, folder);
+    expect(readMeeting(folder)!.title, 'Garden day');
+    expect(find.widgetWithText(TextField, 'Garden day'), findsNothing);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('a meeting that could not go to the Trash can be played again', (t) async {
+    final folder = _meeting(review), audio = File(p.join(folder.path, 'audio.wav'))..createSync();
+    await show(t, folder);
+    expect(player.path, audio.path);
+    await t.tap(find.byTooltip('More meeting actions'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Delete meeting'));
+    await t.pumpAndSettle();
+    final elsewhere = folder.renameSync('${folder.path}-elsewhere'); // there is nothing to move
+    await t.tap(find.text('Move to Trash'));
+    await t.pump();
+    expect(player.path, isNull);
+    for (var i = 0; i < 100 && player.path == null; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await t.pump(const Duration(milliseconds: 20));
+    }
+    elsewhere.renameSync(folder.path);
+    expect(player.path, audio.path);
+    expect(find.textContaining('Could not move it to the Trash'), findsOneWidget);
+    await t.pumpAndSettle();
+  }, skip: !Platform.isLinux);
+
   testWidgets('a meeting the library found by its title opens on the summary', (t) async {
     await show(t, _meeting(review), find: 'Synthetic review');
     expect(find.byType(MeetingSummary), findsOneWidget);

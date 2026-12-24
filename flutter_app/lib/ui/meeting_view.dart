@@ -129,6 +129,7 @@ class _MeetingViewState extends State<MeetingView> {
   int? anchor; // the first of them
   bool _allVoices = false;
   bool editingTitle = false;
+  bool _titleWaits = false; // a new title, entered while the app works on the meeting
   late final title = TextEditingController(text: widget.meeting.title);
   late final place = widget.place ?? MeetingPlace();
   bool get follow => place._follow;
@@ -166,6 +167,11 @@ class _MeetingViewState extends State<MeetingView> {
     }
     _elsewhere = workingOn(m.folder) != null;
     if (!editingTitle) title.text = m.title;
+    if (_titleWaits && canEditMeeting) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _titleWaits) commitTitle();
+      });
+    }
     if (old.sourcePassage != widget.sourcePassage) _openSourcePassage();
     if (old.find != widget.find || old.findSerial != widget.findSerial) _findFromLibrary();
   }
@@ -709,19 +715,27 @@ class _MeetingViewState extends State<MeetingView> {
     await player.unload();
     final error = await trash(m.folder);
     if (error != null) {
+      if (!mounted) return;
       toast(error);
+      player.load(m.playable); // still here: it can play again
     } else {
       widget.onDeleted();
     }
   }
 
   void commitTitle() {
-    setState(() => editingTitle = false);
-    final renamed = title.text.trim();
-    if (!canEditMeeting || renamed.isEmpty || renamed == m.title) return;
+    final renamed = title.text.trim(), changed = renamed.isNotEmpty && renamed != m.title;
+    if (changed && !canEditMeeting) {
+      return setState(() { // the field stays and says why
+        _elsewhere = workingOn(m.folder) != null;
+        _titleWaits = true;
+      });
+    }
+    setState(() => editingTitle = _titleWaits = false);
+    if (!changed) return;
     try {
       setTitle(m, renamed);
-      if (m.ready) render(m.folder);
+      if (File(pth.join(m.folder, 'transcript.json')).existsSync()) render(m.folder); // written since [m] was read, perhaps
       widget.onChanged();
     } catch (e) {
       toast(plainError('The title was not saved.', e));
@@ -826,6 +840,11 @@ class _MeetingViewState extends State<MeetingView> {
                     controller: title,
                     autofocus: true,
                     style: big,
+                    decoration: InputDecoration(
+                      helperText: _canEdit ? null : 'The app is working on this meeting. The title is saved when that is done.',
+                      helperMaxLines: 3,
+                    ),
+                    onChanged: (_) => _titleWaits = false,
                     onSubmitted: (_) => commitTitle(),
                     onTapOutside: (_) => commitTitle(),
                   )
