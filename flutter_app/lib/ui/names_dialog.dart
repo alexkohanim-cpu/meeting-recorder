@@ -55,10 +55,8 @@ class _NamesDialogState extends State<NamesDialog> {
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           Flexible(child: ListView(shrinkWrap: true, children: [
           Text(
-            'Full names of the people in your meetings. When someone says "I\'m Jordan", a speaker gets the '
-            'one matching full name, spelled right; typing a name also offers these. Add a plain list (one name '
-            'per line), a roster, or a Teams or Zoom attendance report (.txt, .csv). Names stay on this device '
-            'and sync with the voice library.',
+            'The app uses these names to spell people right and to suggest them when you name a voice. '
+            'Add a file with one name per line, or an attendance report from Teams or Zoom.',
             style: small,
           ),
           const SizedBox(height: 8),

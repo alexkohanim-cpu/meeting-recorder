@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meeting_recorder/engine/meeting_attachments.dart';
 import 'package:meeting_recorder/engine/voices.dart';
+import 'package:meeting_recorder/ui/devices_help.dart';
 import 'package:meeting_recorder/ui/edit.dart';
 import 'package:meeting_recorder/ui/meeting_attachments.dart';
 import 'package:meeting_recorder/ui/names_dialog.dart';
@@ -23,8 +24,9 @@ void main() {
   });
 
   for (final (name, window, last) in [
-    ('Voices', const VoicesDialog(), 'Keep it private'),
+    ('Voices', const VoicesDialog(), 'Folder:'),
     ('Names list', const NamesDialog(), 'No names yet.'),
+    ('Using several devices', const DevicesHelp(), 'How this works'),
   ]) {
     testWidgets('$name fits', (t) async {
       t.view
@@ -70,5 +72,30 @@ void main() {
     expect(find.text('Add a file').hitTestable(), findsOneWidget);
     expect(find.textContaining(RegExp('ttach')), findsNothing);
     semantics.dispose();
+  });
+
+  testWidgets('Voices, Names list and Using several devices speak in short, plain sentences', (t) async {
+    for (final window in [const VoicesDialog(), const NamesDialog(), const DevicesHelp()]) {
+      await t.pumpWidget(MaterialApp(home: Scaffold(body: window)));
+      if (window is DevicesHelp) {
+        await t.ensureVisible(find.text('How this works'));
+        await t.tap(find.text('How this works'));
+        await t.pumpAndSettle();
+      }
+      for (final text in t.widgetList<Text>(find.byType(Text))) {
+        expect(text.data ?? '', isNot(matches(RegExp('voice print|librar', caseSensitive: false))));
+        for (final sentence in (text.data ?? '').split(RegExp(r'[.?!:] '))) {
+          expect(sentence.split(' ').length, lessThanOrEqualTo(20), reason: sentence);
+        }
+      }
+    }
+  });
+
+  testWidgets('a phone has no folder to choose for the voices', (t) async {
+    await t.pumpWidget(const MaterialApp(home: Scaffold(body: VoicesDialog(mobile: true))));
+    expect(find.textContaining('older'), findsNothing); // folder, Folder
+    expect(find.text('Import…'), findsOneWidget);
+    await t.pumpWidget(const MaterialApp(home: Scaffold(body: VoicesDialog(key: ValueKey('computer'), mobile: false))));
+    expect(find.text('Use another folder…'), findsOneWidget);
   });
 }

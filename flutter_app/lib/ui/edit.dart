@@ -223,7 +223,8 @@ Future<(int?, String?)?> pickSpeaker(BuildContext context, Meeting m, List words
 
 /// app.show_voices: everyone the library knows, how much taught it, Forget, Use another folder.
 class VoicesDialog extends StatefulWidget {
-  const VoicesDialog({super.key});
+  const VoicesDialog({super.key, this.mobile});
+  final bool? mobile; // null: ask the system
   @override
   State<VoicesDialog> createState() => _VoicesDialogState();
 }
@@ -244,7 +245,7 @@ class _VoicesDialogState extends State<VoicesDialog> {
         setState(() => message = 'Shared $people voice${people == 1 ? '' : 's'}. Import the file on the other device.');
       } else {
         final where = await FilePicker.saveFile(
-            dialogTitle: 'Save the voice library', fileName: name, bytes: zip, mimeType: 'application/zip');
+            dialogTitle: 'Save the voices', fileName: name, bytes: zip, mimeType: 'application/zip');
         if (where == null) return;
         setState(() => message = 'Saved $people voice${people == 1 ? '' : 's'} as $name. Import it on the other device.');
       }
@@ -257,7 +258,7 @@ class _VoicesDialogState extends State<VoicesDialog> {
   /// replaced, and the Names list gets the names it lacked.
   Future<void> import() async {
     final picked = await FilePicker.pickFiles(
-        dialogTitle: 'Choose an exported voice library', type: FileType.custom, allowedExtensions: ['zip']);
+        dialogTitle: 'Choose the voices file from the other device', type: FileType.custom, allowedExtensions: ['zip']);
     final path = picked.where((f) => f.path != null).firstOrNull?.path;
     if (path == null) return;
     try {
@@ -278,7 +279,7 @@ class _VoicesDialogState extends State<VoicesDialog> {
   @override
   Widget build(BuildContext context) {
     final folks = voices.people().values.toList()..sort((a, b) => b.seconds.compareTo(a.seconds));
-    final where = voices.libraryDir();
+    final where = voices.libraryDir(), mobile = widget.mobile ?? onMobile;
     return AlertDialog(
       title: const Text('Voices'),
       content: SizedBox(
@@ -288,7 +289,7 @@ class _VoicesDialogState extends State<VoicesDialog> {
           Text(
             folks.isEmpty
                 ? 'No voices yet. Name a speaker in a meeting and the app learns that voice.'
-                : 'Names you typed or confirmed, learned as voice prints (never audio).',
+                : 'The app recognizes these voices in new meetings and fills in the names.',
             style: Theme.of(context).textTheme.bodySmall,
           ),
           const SizedBox(height: 8),
@@ -307,7 +308,7 @@ class _VoicesDialogState extends State<VoicesDialog> {
                         context: context,
                         builder: (c) => AlertDialog(
                           title: Text('Forget ${p.name}?'),
-                          content: const Text('Their voice prints are deleted. Names already in meetings stay.'),
+                          content: const Text('The app will not recognize this voice any more. Names already in meetings stay.'),
                           actions: [
                             TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
                             FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Forget')),
@@ -325,11 +326,7 @@ class _VoicesDialogState extends State<VoicesDialog> {
           ),
           const Divider(),
           if (VoiceSync.instance.available) const _DriveSync(),
-          SelectableText('Folder: $where', style: Theme.of(context).textTheme.bodySmall),
-          const SizedBox(height: 4),
-          Text('Put it in OneDrive or a synced folder and point the app on your other devices at the same folder: '
-              'each device writes its own files, so syncing never conflicts. Keep it private: these are colleagues\' voices.',
-              style: Theme.of(context).textTheme.bodySmall),
+          if (!mobile) SelectableText('Folder: $where', style: Theme.of(context).textTheme.bodySmall),
           ]))),
           if (message != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(message!)),
         ]),
@@ -338,15 +335,15 @@ class _VoicesDialogState extends State<VoicesDialog> {
         TextButton(onPressed: () => DevicesHelp.show(context), child: const Text('Several devices?')),
         TextButton(onPressed: import, child: const Text('Import…')),
         TextButton(onPressed: folks.isEmpty ? null : export, child: const Text('Export…')),
-        TextButton(
+        if (!mobile) TextButton(
           child: const Text('Use another folder…'),
           onPressed: () async {
-            final uri = await FilePicker.pickDirectory(dialogTitle: 'Folder for the voice library');
+            final uri = await FilePicker.pickDirectory(dialogTitle: 'Folder for the voices');
             if (uri == null) return;
             final dir = uri.isScheme('file') ? uri.toFilePath() : uri.path;
             try {
               final now = voices.setLibraryDir(dir);
-              setState(() => message = 'The voice library is now in $now.');
+              setState(() => message = 'The voices are now in $now.');
             } catch (e) {
               setState(() => message = plainError('The voices stay where they were.', e, next: 'Choose another folder.'));
             }
@@ -373,8 +370,7 @@ class _DriveSync extends StatelessWidget {
         String status;
         final where = sync.provider?.label ?? 'cloud storage';
         if (!sync.signedIn) {
-          status = 'Keep these voices in step on all your devices through your own Google Drive or OneDrive. '
-              'The app sees only its own folder there.';
+          status = 'To have the same voices on all your devices, sign in to your Google Drive or OneDrive on each.';
         } else if (sync.busy) {
           status = 'Syncing with $where (${sync.email ?? '?'})…';
         } else if (sync.last != null) {

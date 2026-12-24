@@ -491,7 +491,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final learned = <String>[];
     await runJob(JobKind.learn, m.folder, p.models, threads: 2, onFound: learned.add);
     VoiceSync.instance.soon();
-    if (mounted && learned.isNotEmpty) toast('The voice library learned ${learned.join(', ')}.');
+    if (mounted && learned.isNotEmpty) toast('The app now knows the voice of ${learned.join(', ')}.');
   }
 
   LivePreview? preview;
@@ -519,7 +519,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     refresh();
     meetingSync?.soon();
     final named = found.where((f) => !f.split('\t').last.startsWith('!')).length;
-    toast(error ?? (named == 0 ? 'No new suggestions: every voice the library knows is already named.' : 'Suggested $named name${named == 1 ? '' : 's'}, marked "?". Confirm them in each meeting.'));
+    toast(error ?? (named == 0 ? 'No new suggestions: every voice the app knows is already named.' : 'Suggested $named name${named == 1 ? '' : 's'}, marked "?". Confirm them in each meeting.'));
   }
 
   /// "Transcribe a file…" (app.pick_file): recordings from a phone (a Pixel Recorder .m4a or its .zip
