@@ -135,7 +135,7 @@ class _SummarySettingsState extends State<_SummarySettings> {
                     ],
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                      child: Text('Nothing leaves this computer when a model writes a summary.', style: quiet),
+                      child: Text('The model runs on this computer. Your meeting is not sent anywhere for it.', style: quiet),
                     ),
                   ],
                 ],

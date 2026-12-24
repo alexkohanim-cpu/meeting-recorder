@@ -164,6 +164,8 @@ void main() {
       expect(at(null), 'http://127.0.0.1:11434');
       expect(at('localhost:5000'), 'http://127.0.0.1:5000');
       expect(at('http://[::1]:5000'), 'http://[::1]:5000');
+      // Ollama listens on every address of this computer: this one is among them, on the same port.
+      expect([at('0.0.0.0:5000'), at(':5000'), at('[::]:5000')], ['http://127.0.0.1:5000', 'http://127.0.0.1:5000', 'http://[::1]:5000']);
       for (final other in ['0.0.0.0', '192.0.2.10:11434', 'https://ollama.example.com', '127.0.0.1.example.com', 'localhost@192.0.2.10', '???']) {
         expect(at(other), 'http://127.0.0.1:11434', reason: other);
       }
@@ -312,6 +314,31 @@ void main() {
     await server.close(force: true);
     await expectLater(summarize(write()), problem('not running'));
     expect(asked, isEmpty);
+  });
+
+  test('no proxy is used and no redirect is followed', () async {
+    final elsewhere = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final away = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => elsewhere.close(force: true));
+    addTearDown(() => away.close(force: true));
+    final reached = <String>[];
+    elsewhere.listen((request) {
+      reached.add('${request.uri}');
+      request.response.close();
+    });
+    away.listen((request) => request.response.redirect(Uri.parse('http://127.0.0.1:${elsewhere.port}${request.uri.path}')));
+
+    answer = (response, _) => say(response, notes(keypoints: [line('The library holds sixty people.', [2])]));
+    await HttpOverrides.runZoned(
+      () => summarize(write()),
+      findProxyFromEnvironment: (_, _) => 'PROXY 127.0.0.1:${elsewhere.port}',
+    );
+    expect(asked, hasLength(1));
+
+    ollama = Ollama(base: Uri.parse('http://127.0.0.1:${away.port}'));
+    expect(await ollama.models(), isEmpty);
+    await expectLater(summarize(write()), throwsA(isA<SummaryProblem>()));
+    expect(reached, isEmpty);
   });
 
   test('gives up when the model goes quiet', () async {

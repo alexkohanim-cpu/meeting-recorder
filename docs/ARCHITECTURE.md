@@ -42,7 +42,7 @@ words from whichever device heard it louder, and groups speakers with both devic
 | `flutter_app/<platform>/runner`, `flutter_app/android/app/src/main/kotlin` | Native code per platform (decoders through `meeting_recorder/decode`, the iPad's background task) |
 | `flutter_app/test/` | Unit tests; `fixtures/` hold golden files written by the Python side |
 | `flutter_app/integration_test/` | Tests inside the running app (importing, recording, online call) |
-| `flutter_app/tool/` | Checks against real meetings with the models (run on copies) |
+| `flutter_app/tool/` | Checks against real meetings with the models (run on copies); `demo_library.dart` writes a library of made-up meetings for trying the app |
 | `*.py` (root) | The Python app: `app.py` (Qt window), `engine.py`, `speakers.py`, `voices.py`, `intros.py`, `tidy.py`, `combine.py`, `capture.py`, `library.py`, `portable.py` |
 | `tests/` | Python tests and the golden-file writers the Dart tests read |
 | `ios/` | The earlier native Swift iPad recorder (record and share; superseded by the Flutter iPad app) |

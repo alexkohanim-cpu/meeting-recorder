@@ -95,7 +95,12 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           echo /opt/flutter/bin >> "$GITHUB_PATH"
       - run: flutter --version && flutter pub get
-      - run: flutter test test/
+      - name: Unit tests, with scratch folders so that the whole window is tested too (home_page_test.dart)
+        env:
+          MEETING_NOTES_DIR: /tmp/meeting-recorder/notes
+          XDG_CONFIG_HOME: /tmp/meeting-recorder/config
+          XDG_DATA_HOME: /tmp/meeting-recorder/data
+        run: flutter test test/
       - run: flutter build linux --release
       - name: Import recordings with ffmpeg-free, inside the app
         env:

@@ -467,7 +467,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
                   if (writer != null && going == null && (current?.model == null || stale))
                     Tooltip(
                       message: models.run == null
-                          ? 'Takes a few minutes. Nothing leaves this computer.'
+                          ? 'Takes a few minutes. The model runs on this computer.'
                           : 'Another summary is being written. Try again when it is done.',
                       child: FilledButton.tonalIcon(
                         icon: const Icon(Icons.auto_awesome, size: 18),
@@ -502,11 +502,13 @@ class _MeetingSummaryState extends State<MeetingSummary> {
                     value: () => writeQuick(option),
                     child: Text(option.label),
                   ),
-                const PopupMenuDivider(),
-                PopupMenuItem(
-                  value: () => showSummarySettings(context),
-                  child: const Text('Summary settings'),
-                ),
+                if (!onMobile) ...[
+                  const PopupMenuDivider(),
+                  PopupMenuItem(
+                    value: () => showSummarySettings(context),
+                    child: const Text('Summary settings'),
+                  ),
+                ],
               ],
             ),
           ],
@@ -549,7 +551,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
               Padding(
                 padding: const EdgeInsets.only(right: 8),
                 child: Text(
-                  '${model.label} on this computer can write a fuller summary. It takes a few minutes, and nothing leaves this computer.',
+                  '${model.label} on this computer can write a fuller summary. It takes a few minutes, and your meeting is not sent anywhere for it.',
                   style: TextStyle(color: scheme.onSecondaryContainer),
                 ),
               ),
@@ -804,7 +806,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
       _Quiet(
         current.model == null
             ? 'Quick summary, made on this device. Tap a line to check the exact words.'
-            : 'Written by ${modelLabel(current.model!)} on this computer. Tap a line to check the exact words.',
+            : 'Written by ${modelLabel(current.model!)} on your computer. Tap a line to check the exact words.',
       ),
       if (modelsHere && models.writer() == null)
         TextButton(onPressed: () => showSummarySettings(context), child: const Text('Get better summaries'))
