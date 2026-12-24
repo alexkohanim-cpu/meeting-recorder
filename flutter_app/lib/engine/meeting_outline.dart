@@ -40,8 +40,8 @@ rid charge per itself themselves ourselves yourselves yourself himself herself a
 against onto upon near old cheap cheaper faster slower tiny similar bye goodbye correctly hearing speaking comfortable exciting excited impossible technical simple simply single slash dot
 dash com www http minus equals plus percent dollars bucks monday tuesday wednesday thursday friday saturday sunday
 january february march april june july august september october november december folks dude bro ladies gentlemen
-hmm mhm uhh umm ooh aha haha lol god side red green blue yellow orange purple black white light dark achieving pieces
-turns gig girl girls boy boys guy lady eat offering
+hmm mhm uhh umm ooh aha haha lol god side red green blue yellow orange purple black white light dark pieces
+turns girl girls boy boys guy lady eat offering
 '''
         .split(_whiteSpace)
         .toSet();
@@ -331,16 +331,16 @@ final _trouble = _pattern(
 );
 // Talk that is over once it is said: a joke, a scene acted out, a greeting, what happens next on the screen.
 final _chatter = _pattern(
-  r"\b(?:or whatever|and whatnot|whatnot|kind of thing|and all that|or something|hey|wow|oh|haha|lol|sorry|i don't know|i'm not sure|joke|joking|kidding|funny|hilarious|damn|hell|crap|piss\w*|party|birthday|weekend|today's (?:agenda|topic|word)|yesterday's|good (?:morning|afternoon|evening)|welcome (?:back|to)|raise your hand|let's say|say like|i'm like|be like|was like|were like|sassy|blah|of them)\b|, say\b|\b(?:because of|like|about|with|for) (?:that|this|it)[.!]?$|^(?:a|an|the|some) \w+ (?:walks|comes|brings|calls|shows|sits|goes) |\b(?:look|goes|like|no|yeah),",
+  r"\b(?:or whatever|and whatnot|whatnot|kind of thing|and all that|or something|hey|wow|oh|haha|lol|sorry|i don't know|i'm not sure|joke|joking|kidding|funny|hilarious|damn|hell|crap|piss\w*|today's (?:agenda|topic|word)|yesterday's|good (?:morning|afternoon|evening)|welcome (?:back|to)|raise your hand|let's say|say like|i'm like|be like|was like|were like|blah|of them)\b|, say\b|\b(?:because of|like|about|with|for) (?:that|this|it)[.!]?$|^(?:a|an|the|some) \w+ (?:walks|comes|brings|calls|shows|sits|goes) |\b(?:look|goes|like|no|yeah),",
 );
 final _walkthrough = _pattern(
   r"\b(?:we're|we are|you're|i'm) (?:just |not )?(?:going to|gonna) (?:do|look|see|talk|go|start|put|type|call|say|click|open|run|have|get|take|try|learn|cover|be|add|walk|show)\b|\bwe'll (?:do|look|see|talk|go|start|have|get|take|try)\b",
 );
 // Two sentences the speech model ran together.
 final _joined = RegExp(r"[a-z,] (?:It|It's|We|We're|Yeah|Yes|No|Okay|Alright|So|And|But|They|The|This|That|You|If|For|To|Do|He|She|There|Is|Are|Should|Technically)\b");
-final _startsLow = _pattern(r"^(?:\w+ing (?:the|a|an|it|this|that|these|those|our|your|my|their|all|some|by)\b|having\b|once\b|since\b|before\b|after\b|see\b|kinda\b|typically\b|in the mix\b|interesting\b|credit to\b|people\b|everybody\b|probably\b|automatically\b)");
+final _startsLow = _pattern(r"^(?:\w+ing (?:the|a|an|it|this|that|these|those|our|your|my|their|all|some|by)\b|having\b|once\b|since\b|before\b|after\b|see\b|kinda\b|typically\b|interesting\b|people\b|everybody\b|probably\b|automatically\b)");
 final _hedged = _pattern(
-  r"\b(?:sort of|kind of|some kind|a little bit|i guess|pretty much|type of|whatever|super|you guys|(?<!(?:look|looks|looked|feel|feels|sound|sounds|seem|seems|is|are|something|act) )like (?:a|an|the|they|we|you|it|this|that|table|ten|\d+))\b|^(?:\w+ ){0,3}(?:these|those)\b",
+  r"\b(?:sort of|kind of|some kind|a little bit|i guess|pretty much|type of|whatever|super|you guys|(?<!(?:look|looks|looked|feel|feels|sound|sounds|seem|seems|is|are|something|act) )like (?:a|an|the|they|we|you|it|this|that|\d+))\b|^(?:\w+ ){0,3}(?:these|those)\b",
 );
 final _somebody = _pattern(r"\b(?:he|she|him|her|he's|she's|i|i'm|i've|i'll|i'd|me)\b");
 final _story = _pattern(r"\b(?:used to|we had|we've had|they had|back then|back when|one time|the other day|last time|years ago|remember)\b");
