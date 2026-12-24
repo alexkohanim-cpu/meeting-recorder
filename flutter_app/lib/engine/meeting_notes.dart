@@ -441,8 +441,16 @@ MeetingNotes? editMeetingNotes(
 MeetingNotes keepEdits(MeetingNotes fresh, MeetingNotes? before, Meeting meeting) {
   if (before == null) return fresh;
   final same = before.sourceDigest == fresh.sourceDigest;
+  // Version 0.4 knew no owners or due days: a follow-up tracked there gets the ones found now.
+  final older = before.model == null && before.revision == 1;
+  MeetingNoteExcerpt known(MeetingNoteExcerpt line) {
+    if (!older || line.editedText != null || line.owner != null || line.due != null) return line;
+    final found = fresh.excerpts.where((e) => e.id == line.id).firstOrNull;
+    return found == null ? line : line.copyWith(owner: found.owner, due: found.due);
+  }
+
   final edited = [
-    for (final line in before.excerpts)
+    for (final line in before.excerpts.map(known))
       if (line.touched)
         same || line.added && !line.hasSource
             ? line

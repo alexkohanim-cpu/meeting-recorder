@@ -144,6 +144,24 @@ void main() {
     expect(needsQuickSummary(meeting, readMeetingNotes(meeting)), isTrue);
   });
 
+  test('a follow-up tracked in version 0.4 gets its owner and due day; one cleared here stays clear', () {
+    final meeting = write();
+    MeetingNoteExcerpt first() => readFollowUps(meeting).firstWhere((e) => e.line.sourceText == said[0]).line;
+    writeMeetingMetadataValue(folder.path, 'recorderNotes', {
+      'version': 1,
+      'sourceDigest': meetingNotesSourceDigest(meeting),
+      'template': 'general',
+      'excerpts': [
+        {'id': noteId(0, said[0]), 'kind': 'action', 'sourceText': said[0], 'start': 0.0, 'approved': true},
+      ],
+    });
+    putMeetingNotes(meeting, generateMeetingNotes(meeting, previous: readMeetingNotes(meeting)));
+    expect((first().approved, first().owner, first().due?.weekday), (true, 'Jordan Lee', DateTime.friday));
+    updateMeetingNote(meeting, first().id, (e) => e.copyWith(owner: null, due: null));
+    putMeetingNotes(meeting, generateMeetingNotes(meeting, previous: readMeetingNotes(meeting)));
+    expect((first().owner, first().due), (null, null));
+  });
+
   test('picking a passage for another heading keeps the line someone wrote about it', () {
     final meeting = write();
     putMeetingNotes(meeting, notes(meeting, [
