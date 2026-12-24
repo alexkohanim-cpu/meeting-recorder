@@ -423,6 +423,36 @@ void main() {
     await stop(t);
   });
 
+  testWidgets('after a crash the recovered meeting has the note that was being typed', (t) async {
+    await record(t);
+    seconds(9);
+    await show(t, app());
+    await t.enterText(field, 'Book the room');
+    await t.pump(const Duration(seconds: 2));
+    expect(recoverUnfinished(notes.path, quiet: Duration.zero), hasLength(1)); // what the next start does
+    expect(readMeetingMetadata(folder), containsPair('finished', true));
+    expect(saved(), [(9000, 'Book the room')]);
+    await stop(t);
+  });
+
+  for (final mode in Brightness.values) {
+    testWidgets('buttons are big enough, named and readable, ${mode.name}', (t) async {
+      final semantics = t.ensureSemantics();
+      await record(t);
+      seconds(3);
+      addMeetingBookmark(folder, 1, note: 'Made-up note');
+      LiveNotes.of(r).mark();
+      for (final size in [const Size(360, 800), const Size(919, 800)]) {
+        await show(t, app(), size: size, mode: mode);
+        await expectLater(t, meetsGuideline(androidTapTargetGuideline));
+        await expectLater(t, meetsGuideline(labeledTapTargetGuideline));
+        await expectLater(t, meetsGuideline(textContrastGuideline));
+      }
+      await stop(t);
+      semantics.dispose();
+    });
+  }
+
   testWidgets('a touch outside the field on a phone keeps the keyboard; a click gives the keys back', (t) async {
     await record(t);
     await show(t, app());
