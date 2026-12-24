@@ -61,8 +61,8 @@ class Meeting {
   late final Map<int, double> talk = () {
     final out = <int, double>{};
     for (final t in turns) {
-      final s = (t['spk'] as num).toInt();
-      out[s] = (out[s] ?? 0) + (t['end'] as num).toDouble() - (t['start'] as num).toDouble();
+      final s = (t['spk'] as num).toInt(), start = t['start'] as num;
+      out[s] = (out[s] ?? 0) + ((t['end'] as num? ?? start) - start).toDouble();
     }
     return Map<int, double>.unmodifiable(out);
   }();

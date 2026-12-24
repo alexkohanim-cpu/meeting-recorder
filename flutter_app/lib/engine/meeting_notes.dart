@@ -277,6 +277,10 @@ class MeetingNotes {
   Iterable<MeetingNoteExcerpt> ofKind(MeetingNoteKind kind) =>
       shown.where((entry) => entry.kind == kind);
 
+  /// What a language model lists as takeaways are mistakes that somebody corrected.
+  String heading(MeetingNoteKind kind) =>
+      kind == MeetingNoteKind.takeaway && model != null ? 'Mistakes caught' : kind.label;
+
   /// Show a single outcome, its context and the next commitment first.
   /// Keep the actual excerpts so playback and edits always target the original.
   List<MeetingNoteExcerpt> get highlights {
@@ -336,7 +340,7 @@ class MeetingNotes {
     for (final MapEntry(key: number, value: voice) in voices.entries) {
       final (:spk, :at) = voice;
       // That moment is somebody else's now, or the voices are new: then nobody knows who was meant.
-      if (!meeting.turns.any((t) => t['spk'] == spk && (t['start'] as num) <= at && at <= (t['end'] as num))) continue;
+      if (!meeting.turns.any((t) => t['spk'] == spk && (t['start'] as num) <= at && at <= (t['end'] as num? ?? at))) continue;
       final name = meeting.sureName(spk), now = meeting.speakerOrder.indexOf(spk) + 1;
       if (name == null) unnamed[now] = voice;
       called['Speaker $number'] = name ?? 'Speaker $now';
@@ -346,7 +350,7 @@ class MeetingNotes {
       sourceDigest: sourceDigest,
       template: template,
       suggestedTitle: suggestedTitle,
-      excerpts: [for (final e in excerpts) e.summary == null ? e : e.copyWith(summary: fill(e.summary))],
+      excerpts: [for (final e in excerpts) e.summary == null ? e : e.copyWith(summary: fill(e.summary), owner: fill(e.owner))],
       personalNotes: personalNotes,
       overview: fill(overview),
       short: fill(short),

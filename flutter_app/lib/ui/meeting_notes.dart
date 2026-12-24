@@ -379,7 +379,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
     final text = await showDialog<String>(
       context: context,
       builder: (_) => _LineDialog(
-        title: line == null ? 'Add to ${kind.label.toLowerCase()}' : 'Edit',
+        title: line == null ? 'Add to ${(notes?.heading(kind) ?? kind.label).toLowerCase()}' : 'Edit',
         text: line?.text ?? '',
         said: line != null && line.hasSource && line.text != line.sourceText ? line.sourceText : null,
       ),
@@ -774,7 +774,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
             kind != MeetingNoteKind.decision &&
             kind != MeetingNoteKind.overview &&
             current.ofKind(kind).isNotEmpty)
-          ..._section(kind.label, children: [for (final line in current.ofKind(kind)) row(line)]),
+          ..._section(current.heading(kind), children: [for (final line in current.ofKind(kind)) row(line)]),
     ];
   }
 

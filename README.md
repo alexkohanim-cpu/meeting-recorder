@@ -52,19 +52,21 @@ them then or later. Both are in the finished meeting, under **My notes** on its 
 
 **Summary.** A finished meeting opens on **Summary**, which is written by itself after the transcript.
 Older meetings are brought up to date too: the last two months while the app has nothing else to do,
-the others when you open them. It has follow-ups, decisions, open questions, key points, topics (click
-one to jump to its place), how long each person spoke, and **My notes**, a box that saves while you
-type. Click a line to hear the moment it was said. The app picks the lines by fixed rules, so it can
-miss one or pick a wrong one: listen before you rely on it. It also names untitled recordings from
-recurring topics and keeps your own titles.
+the others when you open them. It starts with who met, for how long and what about. Below are
+follow-ups, decisions, open questions, key points, topics (click one to jump to its place), how long
+each person spoke, and **My notes**, a box that saves while you type. Click a line to hear the moment
+it was said. The app picks the lines by fixed rules, so it can miss one or pick a wrong one: listen
+before you rely on it. It also names untitled recordings from recurring topics and keeps your own
+titles. On a computer with [Ollama](https://ollama.com), a language model can tell in a few paragraphs
+what happened: see [Real summaries](#real-summaries-by-a-language-model-optional).
 
 The follow-ups it finds are suggestions, with who and by when if that was said. **Keep** the ones that
 matter and they get a checkbox; **Remove** the others. The pencil corrects one and keeps it. A kept
 line's ⋮ menu rewords or removes it, and **Add** adds your own. What you changed, ticked or removed
-stays that way when the summary is written again. **Copy summary** gives plain text for an e-mail, your
-notes included; follow-ups nobody kept stand apart there, as not confirmed. **Summary options**, the
-button with the sliders across from it, writes the summary again, also for a check-in, troubleshooting
-or training.
+stays that way when the summary is written again. **Copy summary** gives plain text for an e-mail: what
+happened, who does what, and your notes. Follow-ups nobody kept stand apart there, as not confirmed.
+**Summary options**, the button with the sliders across from it, copies every list of the page, or
+writes the summary again, also for a check-in, troubleshooting or training.
 
 **Follow-ups of all meetings.** **Follow-ups** under the search box lists what is still open (Overdue,
 This week, Later, No date), then Suggested and Done from the last 30 days. Choose a person to see only
@@ -304,24 +306,32 @@ Meeting sync has its own opt-in. It includes existing recordings, meeting detail
 labels and transcripts. A meeting removed locally is kept in Drive, and conflicting edits are
 shown in separate copies. See [Privacy](PRIVACY.md).
 
-### Fuller summaries by a language model (optional)
+### Real summaries by a language model (optional)
 
-The summary needs no language model. If you have one in [Ollama](https://ollama.com) on the same
-computer, it can write a fuller summary, starting with a few sentences on what the meeting was about.
-A summary offers this by itself when it finds a suitable model. Otherwise choose one under
-**Summary settings…** in the main menu, then press **Write with gpt-oss 20b** (or whichever you chose) on a
-summary, or turn on **Write one after every transcript**. **Use the quick summary** under **Summary
-options** goes back to the app's own, the only one on phones and tablets.
+By itself the app can only pick sentences out of a meeting. A language model in
+[Ollama](https://ollama.com) on the same computer can tell what happened, the way a colleague would:
+who met and what for, what was decided, which mistakes were caught, who does what, what is stuck and
+which questions nobody could answer. A summary offers this by itself when it finds a suitable model:
+press **Turn on**, and every new meeting gets one. The app then asks whether to write the meetings of
+the last two months too, and does it in the background. **Summary settings…** in the main menu has the
+same choices. **Use the quick summary** under **Summary options** goes back to the app's own. Phones
+and tablets cannot run a model. A meeting recorded there gets its summary when you open it on the
+computer, and meeting sync brings it back.
 
-It takes a few minutes, much longer without a graphics card. The app suggests a model of 8 to 30 GB,
-such as `gpt-oss:20b`, and that much memory has to be free. You can keep working meanwhile. A
-recording comes first: the model stops for it and starts again afterwards.
+A voice nobody has named yet is called "Speaker 2" in the text. Name it, and the summary says the name
+at once. When you correct names or words, the summary is written again after you leave the meeting.
+
+It takes one to six minutes for an hour of talk on a computer with a graphics card, much longer without
+one. The app suggests a model of 8 to 30 GB, such as `gpt-oss:20b`, and that much memory has to be
+free. You can keep working meanwhile. A recording comes first: the model stops for it and starts again
+afterwards.
 
 The transcript goes to Ollama on this computer and nowhere else, and the app refuses a model that
 Ollama would run in its cloud. Every line is checked against the transcript, and left out when too few
-of its words were said there, or a name, number or day in it was not. A model can still misunderstand
-what was said, so check the audio before relying on a promise or a date. Your edits, follow-ups, notes
-and titles are kept.
+of its words were said there, or a name, number or day in it was not. The text at the top is written
+from those checked lines and each of its sentences is checked against them. A model can still
+misunderstand what was said, so check the audio before relying on a promise or a date. Your edits,
+follow-ups, notes and titles are kept.
 
 **With llama.cpp instead.** On Linux or macOS, set `MEETING_LLAMA_COMPLETION` to the absolute path of
 a trusted llama.cpp `llama-completion` executable and `MEETING_RECAP_MODEL` to a local

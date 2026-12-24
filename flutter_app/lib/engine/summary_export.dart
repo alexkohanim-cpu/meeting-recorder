@@ -60,7 +60,7 @@ String exportMeetingNotes(
     if (kind == MeetingNoteKind.action) continue;
     final own = notes.ofKind(kind).where((line) => line.touched);
     final all = everything || account.isEmpty && kind != MeetingNoteKind.overview;
-    section(kind.label, (all ? notes.ofKind(kind) : own).map(said));
+    section(notes.heading(kind), (all ? notes.ofKind(kind) : own).map(said));
   }
   section(
     kept.isEmpty ? 'Follow-ups (not confirmed)' : 'Possible follow-ups (not confirmed)',
