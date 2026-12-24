@@ -683,7 +683,12 @@ MeetingNoteExcerpt? _saidNow(List<_Said> said, MeetingNoteExcerpt line, MeetingN
     }
     final other = _wordsApart(then, words);
     if (other == null || other == 0) return other;
-    final someoneElse = line.speaker != null && now.speaker != null && line.speaker != now.speaker;
+    // A name nobody has any more was corrected since: the same voice, by its right name.
+    final someoneElse =
+        line.speaker != null &&
+        now.speaker != null &&
+        line.speaker != now.speaker &&
+        said.any((e) => e.speaker == line.speaker);
     return someoneElse ? null : other;
   }
 
@@ -747,22 +752,29 @@ MeetingNotes updateMeetingNote(
   Meeting meeting,
   String id,
   MeetingNoteExcerpt Function(MeetingNoteExcerpt line) update,
+) => updateMeetingNotes(meeting, {id}, update);
+
+/// Change the lines with these [ids], or none: throws a StateError when one is not there any more.
+/// [update] gets them with the names the voices have now. "Speaker 3" stays "Speaker 3" in the file.
+MeetingNotes updateMeetingNotes(
+  Meeting meeting,
+  Set<String> ids,
+  MeetingNoteExcerpt Function(MeetingNoteExcerpt line) update,
 ) => editMeetingNotes(meeting, (current) {
-  final shown = current?.named(meeting).excerpts.where((entry) => entry.id == id).firstOrNull;
-  if (current == null || shown == null) {
+  final shown = {for (final line in current?.named(meeting).excerpts ?? const <MeetingNoteExcerpt>[]) line.id: line};
+  if (current == null || !ids.every(shown.containsKey)) {
     throw StateError('This line changed. Open the meeting again to see the current summary.');
   }
-  final next = update(shown);
+  MeetingNoteExcerpt changed(MeetingNoteExcerpt entry) {
+    final before = shown[entry.id]!, next = update(before);
+    return next.copyWith(
+      summary: next.summary == before.summary ? entry.summary : null,
+      owner: next.owner == before.owner ? entry.owner : next.owner,
+    );
+  }
+
   return current.copyWith(
-    excerpts: [
-      for (final entry in current.excerpts)
-        entry.id != id
-            ? entry
-            : next.copyWith(
-                summary: next.summary == shown.summary ? entry.summary : null,
-                owner: next.owner == shown.owner ? entry.owner : next.owner,
-              ),
-    ],
+    excerpts: [for (final entry in current.excerpts) ids.contains(entry.id) ? changed(entry) : entry],
   );
 })!;
 
@@ -1072,10 +1084,8 @@ MeetingNotes generateMeetingNotes(
             ? null
             : task.mine
             ? source.speaker
-            // A name the app only suggests can still turn out to be someone else.
-            : people._called(task.owner)?.guess == false
-            ? task.owner
-            : null,
+            // "Riley Chen?" when the app only suggests that name: it can still turn out to be someone else.
+            : people._called(task.owner)?.label,
         due: task?.due,
       ),
     );

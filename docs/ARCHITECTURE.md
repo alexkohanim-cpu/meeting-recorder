@@ -133,10 +133,16 @@ no name yet:
 - no `owner`: it is worked out from the words the line came from. "I'll send it" belongs to the voice
   that says it, "Riley, can you send it?" to Riley, "we need to send it" to nobody. Of several
   sentences the one with the words of the line decides: a promise about something else names nobody.
-- an `owner` equal to the line's `speaker` is the app's own finding, so it follows that voice as well.
+  Neither does one the speaker only quotes ("Pat said, I'll send it") or leaves to someone else ("I'll
+  ask the office to send it").
+- an `owner` equal to the line's `speaker` is the app's own finding, so it follows that voice by the
+  same rules, also on a line someone kept.
 - "Speaker 3" is the voice with that number: a language model writes it for a voice without a name.
   Changing such a line saves "Speaker 3" again, not the name on the screen, which can still be corrected.
-- any other `owner` was typed or picked, and counts as it is. An empty one: someone took the name off.
+- any other `owner` on a line nobody has touched is a language model's pick. A clear promise in the
+  words comes before it. "Riley Chen?" is a name the app only suggested that day.
+- any other `owner` on a line someone kept, changed or added was typed or picked, and counts as it is.
+  So **Keep** leaves out a name that the words give anyway. An empty one: someone took the name off.
 
 `ui/you.dart` holds the name of the person using the device. It is one line in the app's settings file,
 which no sync sends anywhere.

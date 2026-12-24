@@ -756,6 +756,55 @@ void main() {
       expect(copied, isNot(contains('You:')));
     });
 
+    testWidgets('keeping a line or changing its words leaves it with whoever promised it', (tester) async {
+      const short = ['Order the paint', 'Measure the windows', 'Book the van', 'Call the painter'];
+      write(talk);
+      final meeting = name({'0': 'Jordan Lee', '1': 'Sam Park'});
+      // A language model named the wrong one in every line.
+      final found = MeetingNotes(
+        sourceDigest: meetingNotesSourceDigest(meeting),
+        template: MeetingNotesTemplate.general,
+        model: 'made-up:20b',
+        excerpts: [
+          for (final (i, text) in talk.indexed)
+            MeetingNoteExcerpt(
+              id: noteId(i * 60.0, text),
+              kind: MeetingNoteKind.action,
+              sourceText: text,
+              start: i * 60.0,
+              summary: short[i],
+              speaker: i.isEven ? 'Jordan Lee' : 'Sam Park',
+              owner: i.isEven ? 'Sam Park' : 'Jordan Lee',
+            ),
+        ],
+      );
+      saveMeetingNotes(meeting, found);
+      const right = ['Jordan Lee: 0', 'Sam Park: 1', 'Jordan Lee: 2', 'Sam Park: 3'];
+      await show(tester);
+      expect(shown(tester), right);
+      Future<void> tap(Finder button) async {
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+      }
+
+      for (final keep in [find.text('Keep').first, find.text('Keep all')]) {
+        await tap(keep);
+        expect(shown(tester), right);
+        await tap(find.text('Undo'));
+        expect(saved().toJson(), found.toJson(), reason: 'as it was before');
+      }
+
+      await tap(find.byTooltip('Edit').first);
+      expect(find.widgetWithText(TextField, 'Jordan Lee'), findsOneWidget);
+      await tester.enterText(find.widgetWithText(TextField, 'What to do'), 'Get two tins of white');
+      await tap(find.text('Save'));
+      expect(find.text('Jordan Lee: Get two tins of white'), findsOneWidget);
+      await tap(find.text('Keep all'));
+      expect(shown(tester), right);
+      await show(tester, meeting: name({'0': 'Riley Chen', '1': 'Sam Park'}));
+      expect(shown(tester), ['Riley Chen: 0', 'Sam Park: 1', 'Riley Chen: 2', 'Sam Park: 3'], reason: 'a wrong name corrected');
+    });
+
     testWidgets('the edit window has the name, and leaving it alone leaves the line to the voice', (tester) async {
       promises(write(talk));
       You.instance.set('Jordan Lee');

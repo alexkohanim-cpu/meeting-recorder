@@ -261,11 +261,7 @@ class _FollowUpsPageState extends State<_FollowUpsPage> {
     if (answer == null || !mounted) return;
     _replace(
       item,
-      FollowUpPeople(item.meeting).give(line, answer.owner).copyWith(
-        editedText: answer.text == line.text ? null : answer.text,
-        due: answer.due,
-        approved: true,
-      ),
+      FollowUpPeople(item.meeting).edited(line, answer),
       item.suggested ? 'Saved and kept' : 'Saved',
     );
   }
@@ -509,7 +505,7 @@ class _FollowUpsPageState extends State<_FollowUpsPage> {
       you: _you,
       from: meetingLabel(item.meeting),
       onDone: item.suggested ? null : (done) => _tick(item, done),
-      onKeep: item.suggested ? () => _replace(item, line.copyWith(approved: true), 'Kept') : null,
+      onKeep: item.suggested ? () => _replace(item, FollowUpPeople(item.meeting).kept(line), 'Kept') : null,
       onEdit: () => _edit(item),
       onRemove: () => _replace(item, line.copyWith(removed: true), 'Removed'),
       onOpen: () => Navigator.pop(context, (item.meeting, line.hasSource ? line.start : null)),

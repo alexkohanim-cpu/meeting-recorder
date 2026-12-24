@@ -90,6 +90,14 @@ void main() {
     expect(groupFollowUps([item], DateTime(2026, 1, 7), owner: 'Sam Park').values.expand((e) => e), [item]);
   });
 
+  test('a corrected name does not come back when a missing word is added as well', () {
+    kept(const [(0, "I'll print map of the flower beds for the parents.")], names: {'0': 'Riley Chen'});
+    final corrected = write(const [(0, "I'll print the map of the flower beds for the parents.")], names: {'0': 'Sam Park'});
+    putMeetingNotes(corrected, generateMeetingNotes(corrected), automatic: true); // the app does this by itself
+    final [item] = readFollowUps(corrected);
+    expect((item.who!.label, item.open, item.line.hasSource), ('Sam Park', true, true));
+  });
+
   test('a passage given to someone else, or cut in two, takes its follow-up along', () {
     const names = {'0': 'Jordan Lee', '1': 'Riley Chen'};
     kept(talk, names: names);
@@ -167,6 +175,13 @@ void main() {
       expect(readFollowUps(corrected).single.who!.label, 'Jordan Lee');
     });
 
+    test('stays also when an earlier version saved it, next to the same speaker', () {
+      const ask = [(0, 'Can you send me the map of the flower beds?'), (1, 'The bakery sent bread.')];
+      final meeting = kept(ask, names: {'0': 'Jordan Lee'});
+      updateMeetingNote(meeting, readFollowUps(meeting).single.line.id, (line) => line.copyWith(owner: 'Jordan Lee', speaker: 'Jordan Lee'));
+      expect(readFollowUps(meeting).single.who!.label, 'Jordan Lee');
+    });
+
     test('can be taken off, and nobody has it then', () {
       final item = given(kept(talk, names: {'1': 'Sam Park'}), null);
       expect(item.who, isNull);
@@ -178,6 +193,10 @@ void main() {
       final item = given(kept(talk, names: {'0': 'Sam Park'}), 'sam  park');
       expect(item.who!.label, 'Sam Park');
       expect(item.who!.isYou('Sam Park'), isTrue);
+      // A phone types ’ in a name that has ' in the transcript.
+      final phone = given(kept(talk, names: {'0': "Sam O'Park"}), 'Sam O’Park');
+      expect(phone.who!.label, "Sam O'Park");
+      expect(phone.who!.isYou('Sam O’Park'), isTrue);
     });
 
     test('Speaker 2 is the voice with that number', () {
@@ -313,6 +332,312 @@ void main() {
       }
     }
     expect(lines, greaterThan(30));
+  });
+
+  /// Who has "Print the map of the beds", as a summary puts it, when Jordan Lee says [said].
+  String? printing(String said, {String? owner, String? speaker}) {
+    final meeting = write([(0, said), (1, 'The bakery sent bread.')], names: {'0': 'Jordan Lee', '1': 'Riley Chen'});
+    final line = MeetingNoteExcerpt(
+      id: 'x',
+      kind: MeetingNoteKind.action,
+      sourceText: said,
+      start: 0,
+      summary: 'Print the map of the beds',
+      owner: owner,
+      speaker: speaker,
+    );
+    return FollowUp(meeting, line).who?.label;
+  }
+
+  test('a promise the speaker only quotes is not the speaker\'s', () {
+    for (final (said, person) in [
+      ('Pat wrote back, "I will print the map of the beds."', null),
+      ('He said, "The beds are done and I\'ll print the map of the beds."', null),
+      ("And she goes, 'I'll print the map of the beds.'", null),
+      ('Pat told me I will print the map of the beds.', null),
+      ("Riley told Pat I'll print the map of the beds.", null),
+      ('Pat said sure, I will print the map of the beds.', null),
+      ("Pat replied, I'll print the map of the beds.", null),
+      ("He's like, okay, sure, I'll print the map of the beds.", null),
+      ("I'll print the map of the beds, she said.", null),
+      ("I don't think I'll print the map of the beds.", null),
+      // The speaker's own words.
+      ("I told Pat I'll print the map of the beds.", 'Jordan Lee'),
+      ("Like I said, I'll print the map of the beds.", 'Jordan Lee'),
+      ("As Riley said, I'll print the map of the beds.", 'Jordan Lee'),
+      ("That said, I'll print the map of the beds.", 'Jordan Lee'),
+      ("Pat replied. I'll print the map of the beds.", 'Jordan Lee'),
+      ("The \"old\" one is gone, 'cause it rained, so I'll print the map of the beds.", 'Jordan Lee'),
+      ('I’ll print the map of the beds.', 'Jordan Lee'),
+    ]) {
+      expect(printing(said), person, reason: said);
+      // Also when the summary has the speaker's name on it.
+      expect(printing(said, owner: 'Jordan Lee', speaker: 'Jordan Lee'), person, reason: 'saved: $said');
+    }
+  });
+
+  test('what the speaker leaves to someone else is not the speaker\'s', () {
+    for (final (said, person) in [
+      ("I'll need you to print the map of the beds.", null),
+      ("I'll need Riley to print the map of the beds.", 'Riley Chen'),
+      ('Riley, I will need you to print the map of the beds.', 'Riley Chen'),
+      ("I'll need the map of the beds from Riley by Friday.", null),
+      ("I'll ask Pat to print the map of the beds.", null),
+      ("I'll have Riley print the map of the beds.", null),
+      ("I'll make sure the office prints the map of the beds.", null),
+      ("I'll see if Riley can print the map of the beds.", null),
+      ("I'll be out on Friday, so someone else has to print the map of the beds.", null),
+      ("I'll water the beds and Riley prints the map of the beds.", null),
+      ("I'll send the file to Riley to print the map of the beds.", null),
+      // The speaker does it, whoever else is in the sentence.
+      ("I'll call Riley and print the map of the beds.", 'Jordan Lee'),
+      ("I'll get with Riley to print the map of the beds.", 'Jordan Lee'),
+      ("I'll make sure Riley gets the map of the beds in print.", 'Jordan Lee'),
+      ("I'll print the map of the beds so Riley can print more.", 'Jordan Lee'),
+      ("I'll give the map of the beds a quick print.", 'Jordan Lee'),
+      ("I'll help you print the map of the beds.", 'Jordan Lee'),
+    ]) {
+      expect(printing(said), person, reason: said);
+      expect(printing(said, owner: 'Jordan Lee', speaker: 'Jordan Lee'), person, reason: 'saved: $said');
+    }
+  });
+
+  group('a line a language model wrote', () {
+    const names = {'0': 'Jordan Lee', '1': 'Sam Park'};
+    const agreed = <Said>[
+      (0, 'Can you print the map of the flower beds?'),
+      (1, "Sure, I'll print the map of the flower beds tonight."),
+    ];
+
+    /// The follow-up "Print the map of the flower beds" about all of [said], saved with the [owner] the
+    /// model named, and read again.
+    FollowUp model(List<Said> said, String? owner, {Map<String, String> names = names, Map<String, double> guessed = const {}}) {
+      final meeting = write(said, names: names, guessed: guessed);
+      saveMeetingNotes(
+        meeting,
+        MeetingNotes(
+          sourceDigest: meetingNotesSourceDigest(meeting),
+          template: MeetingNotesTemplate.general,
+          model: 'made-up:20b',
+          excerpts: [
+            MeetingNoteExcerpt(
+              id: 'map',
+              kind: MeetingNoteKind.action,
+              sourceText: [for (final (_, text) in said) text].join('\n'),
+              start: 0,
+              relatedStarts: [for (var i = 1; i < said.length; i++) i * 10.0],
+              speaker: guessed.containsKey('0') ? null : names['0'],
+              summary: 'Print the map of the flower beds',
+              owner: owner,
+            ),
+          ],
+        ),
+      );
+      return readFollowUps(meeting).single;
+    }
+
+    /// The same line after a tap on Keep.
+    FollowUp keep(FollowUp item) {
+      updateMeetingNote(item.meeting, item.line.id, FollowUpPeople(item.meeting).kept);
+      return readFollowUps(item.meeting).single;
+    }
+
+    test('is for whoever promised it, not for whom the model named by mistake', () {
+      const said = [(0, "I'll print the map of the flower beds for Sam.")];
+      expect(model(said, 'Sam Park').who!.label, 'Jordan Lee');
+      expect(keep(model(said, 'Sam Park')).who!.label, 'Jordan Lee', reason: 'a tap on Keep changes nobody');
+      expect(keep(model(agreed, 'Jordan Lee')).who!.label, 'Sam Park', reason: 'Jordan only asked');
+      // The model knows better when the promise is about something else, or says little.
+      for (final said in const <List<Said>>[
+        [(0, "I'll bring the paper, and the map of the flower beds is still not in print.")],
+        [(0, "I'll print the posters and you print the map of the flower beds.")],
+        [(0, 'Can you print the map of the flower beds?'), (2, "I'll look into that."), (1, 'No, that is mine.')],
+        [(0, 'Can you print the map of the flower beds?'), (2, "I'll print the posters for the library.")],
+        [(0, 'Can you print the map of the flower beds?'), (2, "I'll print the map of the upper floor.")],
+      ]) {
+        expect(keep(model(said, 'Sam Park')).who!.label, 'Sam Park', reason: said.first.$2);
+      }
+    });
+
+    test('follows the voice when its name is corrected, also once it is kept', () {
+      expect(keep(model(agreed, 'Sam Park')).who!.label, 'Sam Park');
+      expect(readFollowUps(write(agreed, names: {'0': 'Jordan Lee', '1': 'Riley Chen'})).single.who!.label, 'Riley Chen');
+      // Also when the question has more of the words of the line than the answer.
+      const short = [(0, 'Can you print the map of the flower beds?'), (1, "Sure, I'll print the map tonight.")];
+      expect(keep(model(short, 'Sam Park')).who!.label, 'Sam Park');
+      expect(readFollowUps(write(short, names: {'0': 'Jordan Lee', '1': 'Riley Chen'})).single.who!.label, 'Riley Chen');
+      // Also when the one who asked has no name yet.
+      expect(keep(model(agreed, 'Sam Park', names: {'1': 'Sam Park'})).who!.label, 'Sam Park');
+      expect(readFollowUps(write(agreed, names: {'1': 'Riley Chen'})).single.who!.label, 'Riley Chen');
+    });
+
+    test('keeps the question mark of a name the app only suggests', () {
+      const said = [(0, 'The map of the flower beds is something for Sam.')];
+      final kept = keep(model(said, 'Sam Park', guessed: {'1': .6}));
+      expect((kept.who!.label, kept.who!.isYou('Sam Park')), ('Sam Park?', false));
+      expect(readFollowUps(write(said, names: names)).single.who!.label, 'Sam Park', reason: 'confirmed since');
+    });
+
+    test('does not get a name back that was wrong, when it is kept', () {
+      const said = [(0, 'The map of the flower beds is still not in print.')];
+      model(said, 'Sam Park');
+      final corrected = write(said, names: {'0': 'Jordan Lee', '1': 'Riley Chen'});
+      expect(readFollowUps(corrected).single.who, isNull);
+      expect(keep(readFollowUps(corrected).single).who, isNull);
+      // The one who said it, by the right name.
+      model(said, 'Jordan Lee');
+      final speaker = write(said, names: {'0': 'Riley Chen', '1': 'Sam Park'});
+      expect(readFollowUps(speaker).single.who!.label, 'Riley Chen');
+      expect(keep(readFollowUps(speaker).single).who!.label, 'Riley Chen');
+      // The passage is gone as well.
+      model(said, 'Jordan Lee');
+      final redone = write(const [(0, 'The bakery sent bread.')], names: {'0': 'Riley Chen'});
+      expect(readFollowUps(redone).single.who, isNull);
+      expect(keep(readFollowUps(redone).single).who, isNull);
+    });
+
+    test('shows the same person after Keep and after new words, whatever was said and whoever is on it', () {
+      const names = {'0': 'Jordan Lee', '1': 'Sam Park', '2': 'Sam Park'}, people = ['Jordan Lee', 'Sam Park', 'Riley Chen'];
+      for (final said in const [
+        "I'll print the map of the beds.",
+        'Pat said I will print the map of the beds.',
+        "I'll ask Sam to print the map of the beds.",
+        'Jordan, can you print the map of the beds?',
+        "I'll call the office. Can you print the map of the beds?",
+        'We need to print the map of the beds.',
+        'The map of the beds is still not in print.',
+      ]) {
+        for (final voice in const [0, 1, 2]) {
+          final all = FollowUpPeople(write([(voice, said), (0, 'Good.'), (1, 'Yes.'), (2, 'Fine.')], names: names, guessed: {'2': .6}));
+          for (final owner in [null, for (final name in people) ...[name, '$name?']]) {
+            for (final speaker in [null, ...people]) {
+              final line = MeetingNoteExcerpt(
+                id: 'map',
+                kind: MeetingNoteKind.action,
+                sourceText: said,
+                start: 0,
+                summary: 'Print the map of the beds',
+                owner: owner,
+                speaker: speaker,
+              );
+              final before = all.whoHas(line)?.label, now = '"$said" by $voice, $owner on it, said by $speaker';
+              expect(all.whoHas(all.kept(line))?.label, before, reason: now);
+              for (final words in [line.text, 'Sweep the yard']) {
+                expect(all.whoHas(all.edited(line, (text: words, owner: before, due: null)))?.label, before, reason: '$words: $now');
+              }
+            }
+          }
+        }
+      }
+    });
+
+    test('that someone gave to another person stays with that person', () {
+      final item = keep(model(agreed, 'Sam Park'));
+      updateMeetingNote(item.meeting, 'map', (line) => FollowUpPeople(item.meeting).give(line, 'Jordan Lee'));
+      expect(readFollowUps(item.meeting).single.who!.label, 'Jordan Lee');
+      final corrected = write(agreed, names: {'0': 'Riley Chen', '1': 'Sam Park'});
+      expect(readFollowUps(corrected).single.who!.label, 'Jordan Lee');
+    });
+  });
+
+  test('a corrected surname reaches the request someone already kept', () {
+    const ask = [
+      (0, 'Riley, can you print the map of the flower beds?'),
+      (2, 'The beds are all on one page.'),
+    ];
+    expect(who(ask, names: {'0': 'Jordan Lee', '2': 'Riley Chan'}), ['Riley Chan']);
+    final corrected = write(ask, names: {'0': 'Jordan Lee', '2': 'Riley Chen'});
+    expect(readFollowUps(corrected).single.who!.label, 'Riley Chen');
+  });
+
+  test('a request to someone whose name is only suggested still counts as one with a person', () {
+    // A summary by a language model takes over the app's own follow-ups that have a person or a day.
+    final meeting = write([
+      (0, 'Riley, can you print the map of the flower beds?'),
+      (2, 'The beds are all on one page.'),
+    ], names: {'0': 'Jordan Lee', '2': 'Riley Chen'}, guessed: {'2': .6});
+    final line = generateMeetingNotes(meeting).ofKind(MeetingNoteKind.action).single;
+    expect((line.owner, FollowUpPeople(meeting).whoHas(line)!.label), ('Riley Chen?', 'Riley Chen?'));
+  });
+
+  test('getting something is up to whoever was asked for it, and to the speaker who sees to it', () {
+    for (final (said, person) in [
+      ("I'll ask Riley to get the keys to the shed.", null),
+      ("I'll make sure Riley gets the keys to the shed.", 'Jordan Lee'),
+    ]) {
+      final meeting = write([(0, said), (1, 'The bakery sent bread.')], names: {'0': 'Jordan Lee', '1': 'Riley Chen'});
+      final line = MeetingNoteExcerpt(id: 'x', kind: MeetingNoteKind.action, sourceText: said, start: 0, summary: 'Get the keys to the shed');
+      expect(FollowUp(meeting, line).who?.label, person, reason: said);
+    }
+  });
+
+  test('new words for a follow-up leave the person the window showed', () {
+    // Added from the transcript: all of the passage, with somebody else's part in it.
+    const said = [(0, "Can you call the office? I'll send out the letters."), (1, 'The parents were worried.')];
+    for (final (names, guessed, shown) in [
+      (const {'1': 'Sam Park'}, const <String, double>{}, 'Speaker 1'),
+      (const {'0': 'Jordan Lee'}, const {'0': .6}, 'Jordan Lee?'),
+      (const {'0': 'Jordan Lee'}, const <String, double>{}, 'Jordan Lee'),
+    ]) {
+      final meeting = write(said, names: names, guessed: guessed), people = FollowUpPeople(meeting);
+      final text = said.first.$2;
+      final line = addMeetingNote(meeting, kind: MeetingNoteKind.action, text: text, start: 0, sourceText: text).excerpts.last;
+      expect(people.whoHas(line)!.label, shown);
+      for (final words in ['Mail the parents', 'Call the parents about the office hours']) {
+        final changed = people.give(line.copyWith(editedText: words), shown);
+        expect(people.whoHas(changed)!.label, shown, reason: words);
+        final named = FollowUpPeople(write(said, names: {'0': 'Riley Chen'}));
+        if (words == 'Mail the parents') expect(named.whoHas(changed)!.label, 'Riley Chen', reason: 'the voice, by its right name');
+      }
+    }
+  });
+
+  test('a passage cut in two: the half with the promise says who has it', () {
+    /// Who has "Print the map of the flower beds" from [quote], said at 100 seconds, after a change.
+    String? cut(String quote, List<(double, int, String)> turns) {
+      File('${folder.path}/transcript.json').writeAsStringSync(
+        jsonEncode({
+          'title': 'Reading room',
+          'seconds': 200.0,
+          'turns': [
+            for (final (start, voice, text) in turns) {'start': start, 'end': start + 6, 'spk': voice, 'text': text},
+          ],
+          'names': {'0': 'Jordan Lee', '1': 'Sam Park'},
+          'guessed': {},
+        }),
+      );
+      final line = MeetingNoteExcerpt(
+        id: 'x',
+        kind: MeetingNoteKind.action,
+        sourceText: quote,
+        start: 100,
+        summary: 'Print the map of the flower beds',
+      );
+      return FollowUpPeople(readMeeting(folder)!).whoHas(line)?.label;
+    }
+
+    const ask = 'Can you print the map of the flower beds for all of the new volunteers?';
+    expect(cut("$ask I'll do that.", [(100, 0, "$ask I'll do that.")]), isNull, reason: 'one voice: the question counts');
+    expect(cut("$ask I'll do that.", [(100, 0, ask), (106, 1, "I'll do that.")]), 'Sam Park');
+    expect(
+      cut("I'll print the map of the flower beds by Friday.", [(100, 0, "I'll print the map"), (103, 1, 'of the flower beds by Friday.')]),
+      'Jordan Lee',
+    );
+    // A word was corrected; the same words from someone else, long before, are not this line.
+    expect(cut("I'll print that.", [(80, 1, "I'll print that."), (100, 0, "I'll print this.")]), 'Jordan Lee');
+  });
+
+  test('listing a meeting writes nothing to it, also when the names on its lines are old', () {
+    kept(talk, names: {'0': 'Jordan Lee', '1': 'Riley Chen'});
+    final meeting = write(talk, names: {'0': 'Jordan Lee', '1': 'Sam Park'});
+    final earlier = DateTime(2026, 1, 5, 12);
+    for (final file in folder.listSync().whereType<File>()) {
+      file.setLastModifiedSync(earlier);
+    }
+    expect(LibraryEntry.of(meeting).open.single!.label, 'Sam Park');
+    expect(copied(meeting), contains('Sam Park'));
+    expect(exportMeetingNotes(meeting, readMeetingNotes(meeting)!), contains('Sam Park: '));
+    expect([for (final file in folder.listSync()) file.statSync().modified], everyElement(earlier));
   });
 
   test('words that are not in the transcript any more name nobody', () {
@@ -461,6 +786,30 @@ void main() {
       expect(readFollowUps(right), isEmpty);
       replaceFollowUp(right, shown.copyWith(removed: true), shown);
       expect(only(right).who!.label, 'Sam Park');
+    });
+
+    test('a kept line follows the voice too, also when its name was only suggested then', () {
+      for (final all in [false, true]) {
+        for (final (names, guessed, shown) in const [
+          ({'1': 'Riley Chen'}, <String, double>{}, 'Riley Chen'),
+          ({'1': 'Riley Chen'}, {'1': .6}, 'Riley Chen?'),
+          (<String, String>{}, <String, double>{}, 'Speaker 2'),
+        ]) {
+          written();
+          final then = write(said, names: names, guessed: guessed);
+          expect(only(then).who!.label, shown);
+          final keep = FollowUpPeople(then).kept;
+          all ? updateMeetingNotes(then, {'measure'}, keep) : updateMeetingNote(then, 'measure', keep);
+          expect((only(then).who!.label, only(then).line.approved), (shown, true));
+          expect(only(write(said, names: {'1': 'Sam Park'})).who!.label, 'Sam Park', reason: '$shown, all: $all');
+        }
+      }
+    });
+
+    test('of several lines to change, one that is gone changes none', () {
+      final meeting = written();
+      expect(() => updateMeetingNotes(meeting, {'measure', 'gone'}, (l) => l.copyWith(approved: true)), throwsStateError);
+      expect(only(meeting).line.approved, isFalse);
     });
 
     test('somebody else picked by hand stays, whoever the voice is', () {

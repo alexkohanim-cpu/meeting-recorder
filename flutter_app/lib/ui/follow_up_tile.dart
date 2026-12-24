@@ -321,10 +321,16 @@ class _FollowUpDialogState extends State<_FollowUpDialog> {
 
   DateTime _plus(int days) => DateTime(widget.today.year, widget.today.month, widget.today.day + days);
 
-  void _save() {
-    final text = _text.text.trim();
+  Future<void> _save() async {
+    final text = _text.text.trim(), typed = _owner.text.trim(), you = You.instance;
     if (text.isEmpty) return;
-    final owner = You.instance.owner(_owner.text.trim());
+    // "Me", before the app knows who that is: the line would be listed as somebody else's.
+    if (you.ask && You.isSelf(typed)) {
+      final name = await askYourName(context, widget.people);
+      if (name?.isNotEmpty ?? false) you.set(name);
+      if (!mounted) return;
+    }
+    final owner = you.owner(typed);
     Navigator.pop(context, (text: text, owner: owner.isEmpty ? null : owner, due: _due));
   }
 
