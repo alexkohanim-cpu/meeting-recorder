@@ -93,7 +93,7 @@ void main() {
       expect(find.text('Correct words'), findsNothing);
       await tester.tap(find.text('Files & links'));
       await tester.pumpAndSettle();
-      expect(find.text('Attachments'), findsOneWidget);
+      expect(find.text('Add or open files'), findsOneWidget);
       expect(find.text('Match event'), findsOneWidget);
 
       (Meeting, double)? selected;

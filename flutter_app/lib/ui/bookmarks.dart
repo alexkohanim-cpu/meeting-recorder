@@ -202,7 +202,7 @@ class _BookmarksDialogState extends State<_BookmarksDialog> {
                         itemBuilder: (_) => [
                           const PopupMenuItem(
                             value: 'attachments',
-                            child: Text('Attachments'),
+                            child: Text('Files'),
                           ),
                           if (canEdit) ...const [
                             PopupMenuItem(

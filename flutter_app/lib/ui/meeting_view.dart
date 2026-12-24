@@ -919,7 +919,7 @@ class _MeetingViewState extends State<MeetingView> {
         ),
         const Divider(),
         section(
-          'Meeting files',
+          'Files',
           'Add an agenda, document, or image.',
           MeetingAttachmentsButton(folder: m.folder, canEdit: () => canEditMeeting, onChanged: widget.onChanged),
         ),
