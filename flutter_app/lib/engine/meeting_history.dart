@@ -190,40 +190,48 @@ void _editHistory(Meeting meeting, void Function(Map<String, dynamic> data) chan
 String _seriesKey(String value) =>
     value.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
 
-String? _seriesIdentity(Meeting meeting) {
-  final manual = _seriesKey(readMeetingHistory(meeting).series);
-  if (manual.isNotEmpty) return 'manual:$manual';
-  final calendar = readCalendarLink(meeting)?.seriesKey;
-  return calendar == null ? null : 'calendar:$calendar';
+/// Two meetings belong together when they have the same [key]. [label] is the name to show.
+typedef MeetingSeries = ({String? key, String? label});
+
+/// The name someone gave the series comes before the one from the calendar.
+MeetingSeries readMeetingSeries(Meeting meeting) {
+  final metadata = readMeetingMetadata(meeting.folder);
+  final manual = _history(metadata).series;
+  if (manual.isNotEmpty) return (key: 'manual:${_seriesKey(manual)}', label: manual);
+  final calendar = calendarLinkIn(metadata);
+  final key = calendar?.seriesKey;
+  return (key: key == null ? null : 'calendar:$key', label: calendar?.seriesLabel);
 }
 
-String? meetingSeriesLabel(Meeting meeting) {
-  final manual = readMeetingHistory(meeting).series;
-  return manual.isNotEmpty ? manual : readCalendarLink(meeting)?.seriesLabel;
-}
+String? meetingSeriesLabel(Meeting meeting) => readMeetingSeries(meeting).label;
 
+/// [known] by folder, as the list read it off the UI thread; the file of any other meeting is read here.
 List<Meeting> previousSeriesMeetings(
   Meeting current,
-  Iterable<Meeting> meetings,
-) {
-  final target = _seriesIdentity(current);
+  Iterable<Meeting> meetings, {
+  Map<String, MeetingSeries> known = const {},
+}) {
+  final target = readMeetingSeries(current).key;
   if (target == null) return [];
   return meetings
       .where(
         (meeting) =>
             meeting.folder != current.folder &&
             meeting.started.isBefore(current.started) &&
-            _seriesIdentity(meeting) == target,
+            (known[meeting.folder] ?? readMeetingSeries(meeting)).key == target,
       )
       .toList()
     ..sort((left, right) => right.started.compareTo(left.started));
 }
 
 /// The series names in use, for picking one instead of typing it again.
-List<String> meetingSeriesNames(Iterable<Meeting> meetings) {
+List<String> meetingSeriesNames(
+  Iterable<Meeting> meetings, {
+  Map<String, MeetingSeries> known = const {},
+}) {
   final names = <String, String>{};
   for (final meeting in meetings) {
-    final label = meetingSeriesLabel(meeting)?.trim() ?? '';
+    final label = (known[meeting.folder] ?? readMeetingSeries(meeting)).label?.trim() ?? '';
     if (label.isNotEmpty) names.putIfAbsent(_seriesKey(label), () => label);
   }
   return names.values.toList()

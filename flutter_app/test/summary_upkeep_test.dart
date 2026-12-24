@@ -67,10 +67,10 @@ void main() {
       age(each);
     }
     var asked = 0;
-    // Asked before each meeting and again when its summary is ready to be saved.
+    // Asked before each of the two is read, and again before each of the two summaries is saved.
     await refreshQuickSummaries([typed, chosen], now: now, idle: () {
       asked++;
-      if (asked == 2) {
+      if (asked == 3) {
         editMeetingNotes(typed, (notes) => notes!.copyWith(personalNotes: 'Bring gloves'));
         addMeetingNote(typed, kind: MeetingNoteKind.decision, text: 'Buy a shed');
         setActionDone(typed, readFollowUps(typed).single.line.id, true);
@@ -87,10 +87,29 @@ void main() {
     expect(readMeetingNotes(chosen)!.template, MeetingNotesTemplate.training);
   });
 
-  test('stops as soon as something else needs the computer', () async {
-    final all = [for (var day = 20; day > 15; day--) meeting(DateTime(2026, 2, day))];
-    var asked = 0;
-    expect(await refreshQuickSummaries(all, idle: () => ++asked < 4, now: now), 1);
+  test('writes a few at a time, and stops as soon as something else needs the computer', () async {
+    final all = [for (var day = 20; day > 8; day--) meeting(DateTime(2026, 2, day))];
+    int written() => all.where((m) => readMeetingNotes(m) != null).length;
+    // Before a group is read, while it is being written, and before the next one.
+    for (final (stopAt, expected) in [(4, 0), (6, 0), (8, 2), (11, 5)]) {
+      for (final m in all) {
+        writeMeetingMetadataValue(m.folder, 'recorderNotes', null);
+      }
+      var asked = 0;
+      expect(await refreshQuickSummaries(all, idle: () => ++asked < stopAt, now: now), expected);
+      expect((asked, written()), (stopAt, expected));
+    }
+    expect(await refreshQuickSummaries(all, idle: () => true, now: now), 7);
+    expect(written(), 12);
+  });
+
+  test('one that cannot be written does not keep the others from theirs', () async {
+    final all = [for (var day = 20; day > 17; day--) meeting(DateTime(2026, 2, day))];
+    writeMeetingMetadataValue(all[1].folder, 'recorderNotes', {'version': 2, 'future': true});
+    final done = <Meeting>[];
+    expect(await refreshQuickSummaries(all, idle: () => true, now: now, onDone: done.add), 2);
+    expect(done, all);
+    expect(readMeetingMetadata(all[1].folder)['recorderNotes'], {'version': 2, 'future': true});
   });
 
   test('two devices write the same bytes, so sync finds no conflict', () async {
