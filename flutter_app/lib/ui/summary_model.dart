@@ -146,7 +146,8 @@ class SummaryModel extends ChangeNotifier {
       });
       if (_run != run) return null;
       final now = readMeeting(Directory(meeting.folder));
-      if (now == null || now.working != null || workingOn(now.folder) != null || written.isStale(now)) {
+      if (now == null) return null; // deleted meanwhile
+      if (now.working != null || workingOn(now.folder) != null || written.isStale(now)) {
         return 'The transcript changed while the summary was being written. Write it again.';
       }
       putMeetingNotes(now, written);
@@ -170,6 +171,11 @@ class SummaryModel extends ChangeNotifier {
     _run = null;
     run.writer.cancel();
     notifyListeners();
+  }
+
+  /// [folder] was deleted: a summary of it is no use to anyone, and others may be waiting.
+  void forget(String folder) {
+    if (_run?.folder == folder) stop();
   }
 
   /// The writer to use now, or null when only the quick summary is available.

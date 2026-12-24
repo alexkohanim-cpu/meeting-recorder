@@ -12,6 +12,7 @@ import 'package:meeting_recorder/record/recorder.dart';
 import 'package:meeting_recorder/sync/voice_sync.dart';
 import 'package:meeting_recorder/ui/home.dart';
 import 'package:meeting_recorder/ui/meeting_list.dart';
+import 'package:meeting_recorder/ui/meeting_notes.dart' show MeetingSummary;
 import 'package:meeting_recorder/ui/meeting_view.dart';
 import 'package:meeting_recorder/ui/record_bar.dart';
 
@@ -111,6 +112,31 @@ void main() {
     await close(t);
   }, skip: skip);
 
+  testWidgets('Enter right after the last letter opens the first result', (t) async {
+    await open(t, const Size(1100, 800));
+    await t.enterText(find.byType(TextField), 'projector');
+    await t.testTextInput.receiveAction(TextInputAction.search);
+    await settle(t, () => find.byType(MeetingView).evaluate().isNotEmpty);
+    expect(t.widget<MeetingView>(find.byType(MeetingView)).meeting.title, 'Meeting 7');
+    await close(t);
+  }, skip: skip);
+
+  testWidgets('the same result opened again goes back to the words, also from the summary', (t) async {
+    await open(t, const Size(1100, 800));
+    await t.enterText(find.byType(TextField), 'projector');
+    await settle(t, () => find.text('1 meeting').evaluate().isNotEmpty);
+    await t.tap(find.byType(MeetingRow));
+    await settle(t, () => find.byType(Passage).evaluate().isNotEmpty);
+    await t.tap(find.widgetWithText(ChoiceChip, 'Summary'));
+    await t.pump();
+    expect(find.byType(Passage), findsNothing);
+    await t.tap(find.byType(MeetingRow));
+    await settle(t, () => find.byType(Passage).evaluate().isNotEmpty);
+    expect(find.text('1 of 1'), findsOneWidget);
+    expect(t.takeException(), isNull);
+    await close(t);
+  }, skip: skip);
+
   testWidgets('meetings without a summary, or with one from an earlier version, get one without being opened', (t) async {
     await open(t, const Size(1100, 800));
     MeetingNotes? of(int day) {
@@ -154,6 +180,63 @@ void main() {
     expect(find.byType(MeetingView), findsNothing);
     expect(find.byType(MeetingList), findsOneWidget);
     expect(t.takeException(), isNull);
+    await close(t);
+  }, skip: skip);
+
+  testWidgets('a follow-up being typed is saved though the phone was turned under the dialog', (t) async {
+    await open(t, const Size(1000, 800));
+    await t.tap(find.text('Meeting 0'));
+    await settle(t, () => find.byType(MeetingSummary).evaluate().isNotEmpty);
+    await t.tap(find.widgetWithText(TextButton, 'Add').first);
+    await t.pumpAndSettle();
+    await t.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)).first, 'Bring the ladder');
+    await t.binding.setSurfaceSize(const Size(400, 1000));
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(FilledButton, 'Save'));
+    await t.pumpAndSettle();
+    final meeting = readMeeting(Directory(([for (final d in notes.listSync()) d.path]..sort()).last))!;
+    expect([for (final line in readMeetingNotes(meeting)!.shown) line.text], contains('Bring the ladder'));
+    expect(t.takeException(), isNull);
+    await close(t);
+  }, skip: skip);
+
+  testWidgets('the sound of a meeting ends with its page on a phone, and plays again after a recording could not start', (t) async {
+    for (final d in notes.listSync()) {
+      File('${d.path}/audio.wav').writeAsBytesSync(wavBytes(List.filled(16000, .1)));
+    }
+    bool loaded() => (t.state(find.byType(HomePage, skipOffstage: false)) as dynamic).player.path != null;
+    bool canPlay() =>
+        loaded() && t.widget<IconButton>(find.ancestor(of: find.byTooltip('Play'), matching: find.byType(IconButton))).onPressed != null;
+
+    await open(t, const Size(360, 640));
+    await t.tap(find.text('Meeting 0'));
+    await t.pumpAndSettle();
+    await settle(t, canPlay);
+    await t.pageBack();
+    await settle(t, () => !loaded()); // the list has no button to stop it
+    await t.pumpAndSettle();
+
+    await t.binding.setSurfaceSize(const Size(1100, 800));
+    await t.pump();
+    await settle(t, canPlay);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyR);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await settle(t, () => find.textContaining('may not use the microphone').evaluate().isNotEmpty);
+    await settle(t, canPlay);
+    await close(t);
+  }, skip: skip);
+
+  testWidgets('a meeting that reaches the Trash later leaves the one opened meanwhile alone', (t) async {
+    await open(t, const Size(1100, 800));
+    await t.tap(find.text('Meeting 0'));
+    await settle(t, () => find.byType(MeetingView).evaluate().isNotEmpty);
+    final deleted = t.widget<MeetingView>(find.byType(MeetingView)).onDeleted;
+    await t.tap(find.text('Meeting 1'));
+    await t.pump();
+    deleted();
+    await t.pump();
+    expect(t.widget<MeetingView>(find.byType(MeetingView)).meeting.title, 'Meeting 1');
     await close(t);
   }, skip: skip);
 

@@ -66,6 +66,7 @@ class MeetingView extends StatefulWidget {
     this.onBack,
     this.sourcePassage,
     this.find,
+    this.findSerial = 0,
     this.libraryBusy = false,
     this.job,
     this.error,
@@ -86,6 +87,7 @@ class MeetingView extends StatefulWidget {
 
   /// What the library search was looking for when this meeting was opened from its results.
   final String? find;
+  final int findSerial; // another number: opened from the results again, perhaps for the same words
 
   /// Ctrl+F for the whole window: look in the transcript that is open. False when there is none to look in.
   static bool findInOpenTranscript() => _MeetingViewState._current?.findInTranscript() ?? false;
@@ -147,7 +149,7 @@ class _MeetingViewState extends State<MeetingView> {
     _elsewhere = workingOn(m.folder) != null;
     if (!editingTitle) title.text = m.title;
     if (old.sourcePassage != widget.sourcePassage) _openSourcePassage();
-    if (old.find != widget.find) _findFromLibrary();
+    if (old.find != widget.find || old.findSerial != widget.findSerial) _findFromLibrary();
   }
 
   @override
@@ -219,9 +221,9 @@ class _MeetingViewState extends State<MeetingView> {
       if (items.isAttached) items.scrollTo(index: i + _header, duration: const Duration(milliseconds: 300), alignment: 0.15);
       playFrom(start);
     });
-    if (name == null || !mounted) return;
+    if (name == null) return;
     final error = renameSpeaker(m.folder, spk, name);
-    if (error != null) return toast(error);
+    if (error != null) return mounted ? toast(error) : null;
     widget.onChanged();
     widget.onLearn();
   }
@@ -316,7 +318,9 @@ class _MeetingViewState extends State<MeetingView> {
     final find = widget.find?.trim() ?? '';
     if (find.isEmpty || findPhrase(_texts, find).isEmpty) return;
     page = _MeetingPage.transcript;
-    search.start(text: find);
+    search
+      ..close() // the same words again go back to the first place
+      ..start(text: find);
   }
 
   void closeSearch() {
@@ -616,12 +620,11 @@ class _MeetingViewState extends State<MeetingView> {
         );
       }),
     );
-    if (updated == null || !canEditMeeting) return;
+    if (updated == null || mounted && !canEditMeeting) return;
     try {
       await correctWords(folder, first, expected, updated);
-      if (!mounted) return;
       widget.onChanged();
-      toast('Transcript corrected');
+      if (mounted) toast('Transcript corrected');
     } on FormatException catch (error) {
       if (mounted) toast(error.message);
     } on FileSystemException {

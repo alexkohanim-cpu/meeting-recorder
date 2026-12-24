@@ -282,6 +282,20 @@ void main() {
     expect(saved().personalNotes, 'Ask about parking and keys');
   });
 
+  testWidgets('a pause while typing my notes takes away neither the new line nor the place of the cursor', (tester) async {
+    save(write());
+    await show(tester);
+    await tester.showKeyboard(find.byType(TextField));
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(text: 'Call Sam\nAsk Riley\n', selection: TextSelection.collapsed(offset: 8)),
+    );
+    await tester.pump(const Duration(seconds: 1));
+    expect(saved().personalNotes, 'Call Sam\nAsk Riley');
+    await show(tester, meeting: readMeeting(folder)); // the library read the folder again
+    final typed = tester.widget<TextField>(find.byType(TextField)).controller!;
+    expect((typed.text, typed.selection.baseOffset), ('Call Sam\nAsk Riley\n', 8));
+  });
+
   testWidgets('notes typed while recording are listed with their time', (tester) async {
     save(write());
     addMeetingBookmark(folder.path, 125, note: 'Check the shed');

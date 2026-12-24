@@ -43,6 +43,12 @@ class LibrarySearch extends ChangeNotifier {
     _typing = Timer(wait, _search);
   }
 
+  /// Search at once, for Enter pressed right after the last letter.
+  Future<void> now() async {
+    _typing?.cancel();
+    if (field.text.trim().isNotEmpty) await _search();
+  }
+
   void clear() {
     field.clear();
     _typing?.cancel();
@@ -113,7 +119,8 @@ class LibrarySearchField extends StatelessWidget {
               isDense: true,
             ),
             onChanged: search.typed,
-            onSubmitted: (text) {
+            onSubmitted: (text) async {
+              if (search.query != text.trim()) await search.now();
               final first = search.hits?.firstOrNull;
               if (first != null && search.query == text.trim()) onOpen?.call(first);
             },

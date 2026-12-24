@@ -136,10 +136,11 @@ class _MeetingSummaryState extends State<MeetingSummary> {
             share: spoken > 0 ? (talk[spk] ?? 0) / spoken : 0,
           ),
     ]..sort((a, b) => b.seconds.compareTo(a.seconds));
-    // Words being typed are newer than the file.
+    // Words being typed are newer than the file, which has no new line at its end: setting the text for
+    // that alone would take away the line just started, and the cursor's place.
     if (saveMine == null) {
-      final saved = notes?.personalNotes ?? '';
-      if (mine.text != saved) mine.text = saved;
+      final saved = notes?.personalNotes.trim() ?? '';
+      if (mine.text.trim() != saved) mine.text = saved;
     }
   }
 
@@ -303,7 +304,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
       people: names,
       today: DateTime.now(),
     );
-    if (given == null || !mounted) return;
+    if (given == null) return; // saved also when this page went away under the dialog (a turned phone)
     change(
       line == null
           ? () => addMeetingNote(
@@ -334,7 +335,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
         said: line != null && line.hasSource && line.text != line.sourceText ? line.sourceText : null,
       ),
     );
-    if (text == null || !mounted || text == line?.text) return;
+    if (text == null || text == line?.text) return;
     change(
       line == null
           ? () => addMeetingNote(meeting, kind: kind, text: text)

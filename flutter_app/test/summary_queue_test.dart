@@ -125,6 +125,37 @@ void main() {
     expect(writer.started, ['One', 'One']);
   });
 
+  test('a meeting deleted while its summary is written is left without a word, and the next one starts', () async {
+    final one = meeting('One');
+    queue
+      ..add(one)
+      ..add(meeting('Two'));
+    unawaited(queue.look());
+    await until(() => writer.started.length == 1);
+    Directory(one).deleteSync(recursive: true);
+    final next = Completer<void>();
+    final stopped = writer.go;
+    scheduleMicrotask(() => writer.go = next);
+    model.forget(one);
+    expect(stopped.isCompleted, isTrue);
+    await until(() => writer.started.length == 2);
+    expect(writer.started.last, 'Two');
+    expect(finished, [('One', null)]);
+    next.complete();
+    await until(() => finished.length == 2);
+    expect(Directory(one).existsSync(), isFalse);
+
+    final three = meeting('Three'); // gone without this app deleting it: a synced folder
+    writer.go = Completer();
+    queue.add(three);
+    unawaited(queue.look());
+    await until(() => writer.started.length == 3);
+    Directory(three).deleteSync(recursive: true);
+    writer.go.complete();
+    await until(() => finished.length == 3);
+    expect(finished.last, ('Three', null));
+  });
+
   test('stopped by hand stays stopped, and nothing is written when it is turned off', () async {
     queue.add(meeting('One'));
     unawaited(queue.look());

@@ -127,7 +127,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   String? _pageOpen; // the meeting shown as its own page, if any
   ({String id, double seconds, int serial})? _sourcePassage;
   int _passageSerial = 0;
-  ({String id, String words})? _found; // the meeting opened from the search, and what was found there
+  ({String id, String words, int serial})? _found; // the meeting opened from the search, and what was found there
 
   /// Holds the keyboard while a meeting is open beside the list, so its own shortcuts (Ctrl+F in the
   /// transcript) come before the library's.
@@ -159,7 +159,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 )))
         .whenComplete(() {
           _pageOpen = null;
-          if (mounted) _retryAfterClosingMeeting();
+          if (!mounted) return;
+          unawaited(player.unload()); // the list has no button to stop it
+          _retryAfterClosingMeeting();
         });
   }
 
@@ -182,7 +184,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     setState(() {
       selected = meeting.id;
       if (_pageOpen != null) _pageOpen = meeting.id;
-      _found = find == null ? null : (id: meeting.id, words: find);
+      _found = find == null ? null : (id: meeting.id, words: find, serial: ++_passageSerial);
       _sourcePassage = seconds == null
           ? null
           : (id: meeting.id, seconds: seconds, serial: ++_passageSerial);
@@ -211,9 +213,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       ),
     );
     if (yes != true || !mounted) return;
+    if (player.path == m.playable) await player.unload();
     final error = await trash(m.folder);
     if (!mounted) return;
     if (error != null) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
+    if (error == null) SummaryModel.instance.forget(m.folder);
     if (selected == m.id) setState(() => selected = null);
     refresh();
   }
@@ -760,6 +764,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     await player.unload();
     final error = await r.start(p.notes, online: !onMobile && (settings?.get<bool>('online') ?? false));
     if (error != null) {
+      if (_wide || _pageOpen != null) unawaited(player.load(current?.playable)); // the open meeting can play again
       toast(error);
       return null;
     }
@@ -1000,6 +1005,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       missingModels: _missing,
       modelsFolder: paths?.models ?? '',
       find: _found?.id == m.id ? _found!.words : null,
+      findSerial: _found?.id == m.id ? _found!.serial : 0,
       sourcePassage: source == null ? null : (seconds: source.seconds, serial: source.serial),
       onBack: page ? () => Navigator.of(context).maybePop() : null,
       onClose: !_wide ? null : () async {
@@ -1027,7 +1033,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         meetingSync?.soon();
       },
       onDeleted: () {
-        setState(() => selected = null);
+        SummaryModel.instance.forget(m.folder);
+        // Another one may have been opened while this one went to the Trash.
+        if (selected == m.id) setState(() => selected = null);
         if (_pageOpen == m.id) Navigator.of(context).pop(); // back to the list, not a deleted meeting
         refresh();
       },
