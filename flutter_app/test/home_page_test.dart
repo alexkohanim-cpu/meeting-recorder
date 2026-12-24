@@ -183,6 +183,33 @@ void main() {
     await close(t);
   }, skip: skip);
 
+  testWidgets('the sound of a meeting ends with its page on a phone, and plays again after a recording could not start', (t) async {
+    for (final d in notes.listSync()) {
+      File('${d.path}/audio.wav').writeAsBytesSync(wavBytes(List.filled(16000, .1)));
+    }
+    bool loaded() => (t.state(find.byType(HomePage, skipOffstage: false)) as dynamic).player.path != null;
+    bool canPlay() =>
+        loaded() && t.widget<IconButton>(find.ancestor(of: find.byTooltip('Play'), matching: find.byType(IconButton))).onPressed != null;
+
+    await open(t, const Size(360, 640));
+    await t.tap(find.text('Meeting 0'));
+    await t.pumpAndSettle();
+    await settle(t, canPlay);
+    await t.pageBack();
+    await settle(t, () => !loaded()); // the list has no button to stop it
+    await t.pumpAndSettle();
+
+    await t.binding.setSurfaceSize(const Size(1100, 800));
+    await t.pump();
+    await settle(t, canPlay);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyR);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await settle(t, () => find.textContaining('may not use the microphone').evaluate().isNotEmpty);
+    await settle(t, canPlay);
+    await close(t);
+  }, skip: skip);
+
   testWidgets('no meetings: the start screen, wide and on a phone', (t) async {
     notes.deleteSync(recursive: true);
     notes.createSync();

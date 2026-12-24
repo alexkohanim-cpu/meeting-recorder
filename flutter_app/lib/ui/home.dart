@@ -157,7 +157,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 )))
         .whenComplete(() {
           _pageOpen = null;
-          if (mounted) _retryAfterClosingMeeting();
+          if (!mounted) return;
+          unawaited(player.unload()); // the list has no button to stop it
+          _retryAfterClosingMeeting();
         });
   }
 
@@ -209,6 +211,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       ),
     );
     if (yes != true || !mounted) return;
+    if (player.path == m.playable) await player.unload();
     final error = await trash(m.folder);
     if (!mounted) return;
     if (error != null) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
@@ -755,6 +758,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     await player.unload();
     final error = await r.start(p.notes, online: !onMobile && (settings?.get<bool>('online') ?? false));
     if (error != null) {
+      if (_wide || _pageOpen != null) unawaited(player.load(current?.playable)); // the open meeting can play again
       toast(error);
       return null;
     }
