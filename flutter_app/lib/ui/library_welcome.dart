@@ -4,16 +4,17 @@ import 'package:material_ui/material_ui.dart';
 
 import 'paths.dart';
 
-/// Keep primary actions discoverable even before the first download.
+/// What to do next: record, on a new computer; else open a meeting. Works before the first download.
 class LibraryWelcome extends StatelessWidget {
-  const LibraryWelcome({super.key, required this.empty, this.onImport, this.onSync});
+  const LibraryWelcome({super.key, required this.empty, this.onRecord, this.onImport, this.onSync});
   final bool empty;
-  final VoidCallback? onImport, onSync;
+  final VoidCallback? onRecord, onImport, onSync;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final search = Platform.isMacOS ? '⌘K' : 'Ctrl+K';
     final shortcut = Platform.isMacOS ? '⌘R' : 'Ctrl+R';
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -35,7 +36,7 @@ class LibraryWelcome extends StatelessWidget {
                     const SizedBox(height: 20),
                   ],
                   Text(
-                    empty ? 'Your meeting library' : 'Choose a meeting',
+                    empty ? 'Record your first meeting' : 'Choose a meeting',
                     textAlign: TextAlign.center,
                     style: theme.textTheme.headlineSmall,
                   ),
@@ -43,25 +44,31 @@ class LibraryWelcome extends StatelessWidget {
                     const SizedBox(height: 8),
                     Text(
                       empty
-                          ? 'Record a conversation or import audio to get a transcript and a summary on this device.'
-                          : 'Open a recording to review its summary, transcript and files.',
+                          ? 'Press Record and talk. When you stop, the transcript and summary are written on this device.'
+                          : 'Pick one from the list, or search for something that was said.',
                       style: theme.textTheme.bodyLarge?.copyWith(color: colors.onSurfaceVariant),
                       textAlign: TextAlign.center,
                     ),
                   ],
                   const SizedBox(height: 20),
-                  Wrap(
+                  if (empty) Wrap(
                     alignment: WrapAlignment.center,
                     spacing: 10,
                     runSpacing: 8,
                     children: [
+                      if (onRecord != null)
+                        FilledButton.icon(
+                          onPressed: onRecord,
+                          icon: const Icon(Icons.fiber_manual_record),
+                          label: const Text('Record'),
+                        ),
                       OutlinedButton.icon(
                         onPressed: onImport,
                         icon: const Icon(Icons.audio_file_outlined),
-                        label: const Text('Import audio'),
+                        label: const Text('Transcribe a file'),
                       ),
                       if (onSync != null)
-                        FilledButton.tonalIcon(
+                        TextButton.icon(
                           onPressed: onSync,
                           icon: const Icon(Icons.cloud_sync_outlined),
                           label: const Text('Sync meetings'),
@@ -71,7 +78,7 @@ class LibraryWelcome extends StatelessWidget {
                   if (!onMobile) ...[
                     const SizedBox(height: 20),
                     Text(
-                      'Start or stop recording with $shortcut',
+                      empty ? 'Start or stop recording with $shortcut' : 'Search all meetings with $search',
                       style: theme.textTheme.bodySmall,
                       textAlign: TextAlign.center,
                     ),

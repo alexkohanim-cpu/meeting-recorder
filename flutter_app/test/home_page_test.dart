@@ -1,0 +1,127 @@
+// The whole window over a made-up library, with the microphone plugin answered by the test.
+// It uses the folders the app would, so it runs only where they are scratch ones (Linux):
+//   MEETING_NOTES_DIR=/tmp/x/notes XDG_CONFIG_HOME=/tmp/x/config XDG_DATA_HOME=/tmp/x/data flutter test test/home_page_test.dart
+import 'dart:convert';
+import 'dart:io';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:meeting_recorder/engine/library.dart';
+import 'package:meeting_recorder/engine/meeting_notes.dart';
+import 'package:meeting_recorder/record/recorder.dart';
+import 'package:meeting_recorder/sync/voice_sync.dart';
+import 'package:meeting_recorder/ui/home.dart';
+import 'package:meeting_recorder/ui/meeting_list.dart';
+import 'package:meeting_recorder/ui/meeting_view.dart';
+import 'package:meeting_recorder/ui/record_bar.dart';
+
+/// Isolates and files need real time; frames need a pump.
+Future<void> settle(WidgetTester t, bool Function() done) async {
+  for (var i = 0; i < 100 && !done(); i++) {
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await t.pump(const Duration(milliseconds: 20));
+  }
+  expect(done(), isTrue);
+}
+
+Future<Recorder> open(WidgetTester t, Size size) async {
+  await t.binding.setSurfaceSize(size);
+  addTearDown(() => t.binding.setSurfaceSize(null));
+  t.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('com.llfbandit.record/messages'),
+      (call) async => call.method == 'listInputDevices' ? <Object>[] : null);
+  await t.pumpWidget(const MaterialApp(home: HomePage()));
+  await settle(t, () => find.byType(RecordBar).evaluate().isNotEmpty && find.text('Opening your meetings…').evaluate().isEmpty);
+  return t.widget<RecordBar>(find.byType(RecordBar)).recorder;
+}
+
+/// Its timers stop with it.
+Future<void> close(WidgetTester t) async {
+  await t.pumpWidget(const SizedBox());
+  await t.pump(const Duration(seconds: 1));
+}
+
+void main() {
+  final env = Platform.environment;
+  final skip = !Platform.isLinux ||
+      ['MEETING_NOTES_DIR', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME'].any((name) => !(env[name] ?? '').startsWith('/tmp/'));
+  final notes = Directory(env['MEETING_NOTES_DIR'] ?? '');
+
+  setUpAll(() async {
+    if (!skip) await VoiceSync.instance.start(); // its timer lives as long as the app, not one test
+  });
+  setUp(() {
+    if (skip) return;
+    if (notes.existsSync()) notes.deleteSync(recursive: true);
+    notes.createSync(recursive: true);
+    for (var i = 0; i < 12; i++) {
+      final day = DateTime.now().subtract(Duration(days: i)).toIso8601String().substring(0, 10);
+      final d = Directory('${notes.path}/${day}_090000')..createSync();
+      File('${d.path}/transcript.json').writeAsStringSync(jsonEncode({
+        'title': 'Meeting $i',
+        'seconds': 60.0,
+        'turns': [
+          {'spk': 0, 'start': 3.0, 'end': 5.0, 'text': i == 7 ? 'The projector is new.' : 'Hello there.'}
+        ],
+      }));
+      if (i < 2) addMeetingNote(readMeeting(d)!, kind: MeetingNoteKind.action, text: 'Order the chairs');
+    }
+  });
+
+  testWidgets('wide: follow-ups, menu, search opens the meeting at what was looked for', (t) async {
+    final recorder = await open(t, const Size(1100, 800));
+    expect(find.text('Follow-ups · 2 open'), findsOneWidget);
+    expect(find.text('Choose a meeting'), findsOneWidget);
+
+    final rebuilt = <Type>[];
+    debugOnRebuildDirtyWidget = (e, _) => rebuilt.add(e.widget.runtimeType);
+    // ignore: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
+    recorder.notifyListeners();
+    await t.pump();
+    debugOnRebuildDirtyWidget = null;
+    expect(rebuilt, contains(RecordBar));
+    expect(rebuilt.where((w) => w == MeetingRow || w == MeetingList || w == ListTile), isEmpty);
+
+    await t.tap(find.byTooltip('More'));
+    await t.pumpAndSettle();
+    expect(find.text('Summaries…'), findsOneWidget);
+    expect(find.text('Voices…'), findsOneWidget);
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await t.pumpAndSettle();
+
+    await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyK);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await t.pump();
+    t.testTextInput.enterText('projector');
+    await settle(t, () => find.text('1 meeting').evaluate().isNotEmpty);
+    expect(find.byType(MeetingRow), findsOneWidget);
+    await t.tap(find.byType(MeetingRow));
+    await settle(t, () => find.byType(MeetingView).evaluate().isNotEmpty);
+    final view = t.widget<MeetingView>(find.byType(MeetingView));
+    expect((view.meeting.title, view.find), ('Meeting 7', 'projector'));
+    expect(t.takeException(), isNull);
+    await close(t);
+  }, skip: skip);
+
+  testWidgets('a phone: the list, then the meeting as its own page', (t) async {
+    await open(t, const Size(360, 640));
+    expect(find.text('Follow-ups · 2 open'), findsOneWidget);
+    await t.tap(find.text('Meeting 0'));
+    await t.pumpAndSettle();
+    expect(t.widget<MeetingView>(find.byType(MeetingView)).find, isNull);
+    expect(t.takeException(), isNull);
+    await close(t);
+  }, skip: skip);
+
+  testWidgets('no meetings: the start screen, wide and on a phone', (t) async {
+    notes.deleteSync(recursive: true);
+    notes.createSync();
+    for (final size in const [Size(1100, 800), Size(360, 640)]) {
+      await open(t, size);
+      expect(find.text('Record your first meeting'), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
+      expect(t.takeException(), isNull);
+      await close(t);
+    }
+  }, skip: skip);
+}

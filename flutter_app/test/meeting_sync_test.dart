@@ -232,14 +232,14 @@ void main() {
     ]}));
     final notes = generateMeetingNotes(scanLibrary(a.path).single);
     _write(folder, 'meeting.json', jsonEncode({'recorderNotes': notes.toJson()}));
-    final scan = LibraryIndex(a.path, previewOf: recapPreview);
+    final scan = LibraryIndex(a.path);
     await scan.refresh();
     expect(scan.meetings.single.title, notes.suggestedTitle);
-    expect(scan.previews[_folder], contains('Tuesday'));
+    expect(scan.entries.single.preview, contains('Tuesday'));
     expect(readMeetingMetadata(folder.path).containsKey('recapTitle'), isFalse);
     _write(folder, 'transcript.json', '{"title":"Manual","turns":[{"spk":0,"text":"Changed"}]}');
     expect(await scan.refresh(), isTrue);
-    expect(scan.previews, isEmpty);
+    expect(scan.entries.single.preview, isNull);
     expect(scan.meetings.single.title, 'Manual');
   });
 
@@ -284,7 +284,7 @@ void main() {
         empty: true, onImport: () => imports++, onSync: () => syncs++,
       )),
     )));
-    await tester.tap(find.text('Import audio'));
+    await tester.tap(find.text('Transcribe a file'));
     await tester.tap(find.text('Sync meetings'));
     expect(imports, 1);
     expect(syncs, 1);
