@@ -679,8 +679,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  Widget modelsCard(BuildContext context) => Card(
-        margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+  /// [meeting]: on that meeting's own page, whose transcript is written when the models are here.
+  Widget modelsCard(BuildContext context, {Meeting? meeting}) => Card(
+        margin: meeting == null ? const EdgeInsets.fromLTRB(12, 8, 12, 0) : EdgeInsets.zero,
         child: Padding(
           padding: const EdgeInsets.all(12),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -696,10 +697,24 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 child: Text(modelError!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
               ),
             const SizedBox(height: 8),
-            FilledButton.icon(icon: const Icon(Icons.download), label: const Text('Download models'), onPressed: getModels),
+            FilledButton.icon(
+              icon: const Icon(Icons.download),
+              label: const Text('Download models'),
+              onPressed: () {
+                if (meeting != null) _waitingForModels.add(meeting.id);
+                getModels();
+              },
+            ),
           ]),
         ),
       );
+
+  /// What the download, or other work on all meetings, is doing.
+  Widget allProgress(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(allFraction == null ? '$allJob…' : '$allJob… ${(allFraction! * 100).round()}%', style: Theme.of(context).textTheme.bodySmall),
+        const SizedBox(height: 4),
+        LinearProgressIndicator(value: allFraction),
+      ]);
 
   Future<void> importFiles() async {
     final p = paths;
@@ -1065,11 +1080,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (allJob != null)
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(allFraction == null ? '$allJob…' : '$allJob… ${(allFraction! * 100).round()}%', style: Theme.of(context).textTheme.bodySmall),
-            const SizedBox(height: 4),
-            LinearProgressIndicator(value: allFraction),
-          ]),
+          child: allProgress(context),
         ),
       if (meetings.isNotEmpty)
         Padding(
@@ -1133,6 +1144,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       error: errors[m.id],
       missingModels: _missing,
       modelsFolder: paths?.models ?? '',
+      getModels: _missing.isEmpty ? null : allJob != null ? allProgress(context) : modelsCard(context, meeting: m),
       find: _found?.id == m.id ? _found!.words : null,
       findSerial: _found?.id == m.id ? _found!.serial : 0,
       sourcePassage: source == null ? null : (seconds: source.seconds, serial: source.serial),

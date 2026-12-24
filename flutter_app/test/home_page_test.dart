@@ -249,13 +249,47 @@ void main() {
     unawaited(home.transcribeMeeting(made) as Future<void>); // what Stop does
     await settle(t, () => (home.jobs as Map).isEmpty);
     expect(home.errors, isEmpty);
-    await settle(t, () => find.textContaining('press Download models').evaluate().isNotEmpty);
+    final button = find.descendant(of: find.byType(MeetingView), matching: find.widgetWithText(FilledButton, 'Download models'));
+    await settle(t, () => button.evaluate().isNotEmpty);
     expect(find.textContaining('The transcript failed'), findsNothing);
 
     // The download ends: the transcript starts by itself. (There is no speech engine in a test, so it fails.)
     putModels();
     unawaited(home.getModels() as Future<void>);
     await settle(t, () => (home.errors as Map).containsKey(made.id));
+    await close(t);
+  }, skip: skip);
+
+  testWidgets("a phone without the speech models: a meeting's own page has the download", (t) async {
+    final folder = Directory('${notes.path}/${DateTime.now().toIso8601String().substring(0, 10)}_235900')..createSync();
+    File('${folder.path}/audio.wav').writeAsBytesSync(const []);
+    if (models.existsSync()) models.deleteSync(recursive: true);
+    addTearDown(() => models.existsSync() ? models.deleteSync(recursive: true) : null);
+    await open(t, const Size(360, 640));
+    final home = t.state(find.byType(HomePage)) as dynamic;
+    home.openMeetingReference(readMeeting(folder)!, null);
+    await t.pumpAndSettle();
+    final button = find.widgetWithText(FilledButton, 'Download models');
+    expect(button, findsOneWidget);
+    expect(find.text('Finish transcript'), findsNothing);
+    expect(t.takeException(), isNull);
+
+    void downloading(double? part) => home.setState(() {
+          home.allJob = part == null ? null : 'Downloading speech models';
+          home.allFraction = part;
+        });
+    downloading(.4);
+    await t.pump();
+    expect(find.text('Downloading speech models… 40%'), findsOneWidget);
+    expect(button, findsNothing);
+    downloading(null);
+    await t.pump();
+
+    putModels(); // nothing left to fetch: the download ends at once, and this meeting's transcript starts by itself
+    await t.ensureVisible(button);
+    await t.pump();
+    await t.tap(button);
+    await settle(t, () => (home.errors as Map).containsKey(folder.path.split('/').last));
     await close(t);
   }, skip: skip);
 

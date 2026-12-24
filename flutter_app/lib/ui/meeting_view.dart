@@ -70,6 +70,7 @@ class MeetingView extends StatefulWidget {
     required this.onAddSecond,
     required this.missingModels,
     required this.modelsFolder,
+    this.getModels,
     this.onOpenSeries,
     this.onClose,
     this.onBack,
@@ -87,6 +88,7 @@ class MeetingView extends StatefulWidget {
   final String? error;
   final List<String> missingModels;
   final String modelsFolder;
+  final Widget? getModels; // while models are missing: the button that downloads them, then its progress
   final VoidCallback? onOpenSeries, onClose;
 
   /// Set when the meeting is a page of its own (phones): its first line then also has the way back.
@@ -1041,7 +1043,7 @@ class _MeetingViewState extends State<MeetingView> {
       if (audio == null)
         const Text("This meeting has no recording this app can read yet. Finish it in the desktop app.")
       else if (widget.missingModels.isNotEmpty)
-        Text('The speech models are not on this device yet: press Download models at the top of the list.')
+        widget.getModels ?? const Text('The speech models are not on this device yet.')
       else
         FilledButton.icon(
             icon: const Icon(Icons.subtitles),
