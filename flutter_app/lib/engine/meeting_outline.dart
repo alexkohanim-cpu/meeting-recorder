@@ -310,7 +310,7 @@ final _outcome = _pattern(
 );
 // A sentence that points back at the one before it cannot be read on its own.
 final _pointsBack = _pattern(
-  r"^(?:it|its|it's|that|that's|thats|this|this's|these|those|they|they're|they've|they'll|them|he|he's|she|she's|his|her|him|their|there|there's|here|here's|because|which|who|whose|where|when|then|than|or|if|as|like|what|what's|same|one|some|another|either|neither|even|also|just|not|no|yes|yeah|okay|right|i|i'm|i've|i'll|i'd|you|you're|you'll|you've|you'd|let|let's|to|for|with|of|in case|sorry|thank|thanks|hey|hi|hello|good|great|nice|wow|oh|ah|well|sometimes|maybe|both|currently|definitely|hopefully|should|partially|keep|don't|do|does|did|on that|at that|after (?:all )?that|in the meantime|based off|ourselves|similar|whenever|in between|between these|cause|more|most of|a lot of|lots|my|your|old|based)\b",
+  r"^(?:it|its|it's|that|that's|thats|this|this's|these|those|they|they're|they've|they'll|them|he|he's|she|she's|his|her|him|their|there|there's|here|here's|because|which|who|whose|where|when|then|than|or|if|as|like|what|what's|same|one|some|another|either|neither|even|also|just|not|no|yes|yeah|okay|right|i|i'm|i've|i'll|i'd|you|you're|you'll|you've|you'd|let|let's|to|for|with|of|in case|sorry|thank|thanks|hey|hi|hello|good|great|nice|wow|oh|ah|well|sometimes|maybe|both|currently|definitely|hopefully|should|partially|keep|don't|do|does|did|on that|at that|after (?:all )?that|in the meantime|based off|ourselves|similar|whenever|in between|between these|cause|more|most of|a lot of|lots|my|your|old|based|mine|was|were|needs?|trying|sure|lastly|the first time|the question is|the best way)\b",
 );
 // Starts with what it is about: "The van", "Our budget", "Riley needs".
 final _namesSubject = RegExp(
@@ -320,7 +320,7 @@ final _hasVerb = _pattern(
   r"\b(?:is|are|was|were|has|have|had|will|won't|can|can't|could|should|would|must|needs?|does|did|do|don't|doesn't|wants?|starts?|costs?|goes|gets?|makes?|takes?|works?|\w+ed)\b|'(?:s|re|ve|ll)\b",
 );
 final _loose = _pattern(
-  r"\b(?:you know|i mean|kind of|sort of|like,|uh|um|whatever|stuff|thing|things|blah|gonna|wanna|or something|and everything|right here|over here|this one|that one|he|she|i|i'm|i'll|it|that|this|they|them|my|me|you|your|like|just|really|yeah|here|there|crazy)\b",
+  r"\b(?:you know|i mean|kind of|sort of|like,|uh|um|whatever|stuff|thing|things|blah|gonna|wanna|or something|and everything|right here|over here|this one|that one|he|she|i|i'm|i'll|it|that|this|they|them|my|me|you|your|like|just|really|yeah|exactly|here|there|crazy)\b",
 );
 
 /// How well a sentence reads alone, 0 when it does not, and the sentence without its false start.

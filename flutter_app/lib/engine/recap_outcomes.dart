@@ -301,7 +301,7 @@ final _runsOn = _pattern(
   r"(?:[,;:—-]* (?:because|cause|but|until|say|so that|so (?:we|i|you|they|that|it|he|she|then|if|when)|and (?:then|so|what|who|how|when|where|i|we|you|they|he|she|it|that|this|if|just|see|say|make sure)|which|or (?:else|whatever|something|anything)|unless|since|you know|i mean|i think|i guess|if (?:you want|you need|you'd like|that's|possible|that)|i'll|i will|i can|please|we can|we could|you can|let me|let's|is that|does that|does it|sound good|would that|right\?|okay\?)\b|[;—]|, (?:right|okay|you know|uh|um|like|and|i|we|you|then|so|if|just|whatever|or|that|it|he|she|they|what|let|yeah|no|is|the|this|because|but)\b)",
 );
 final _trail = _pattern(
-  r"(?:[, ]+(?:okay|right|please|you know|and|or|so|um|uh|as well|too|like|the|a|to|i|just|real quick|really quick|for sure|at least|or something|and stuff|and everything|if possible|but|with|is|then|actually|basically|though|probably|maybe|of|for|that|until|about|from|on|at|what|when|where|how|out|kind of|kind))+$",
+  r"(?:[, ]+(?:okay|right|please|you know|and|or|so|um|uh|as well|too|like|the|a|to|i|just|real quick|really quick|for sure|at least|or something|and stuff|and everything|if possible|but|with|is|then|actually|basically|though|of|for|that|until|about|from|on|at|what|when|where|how|out|kind of|kind))+$",
 );
 
 String _taskLine(String text) {
@@ -313,7 +313,7 @@ String _taskLine(String text) {
   return line.isEmpty ? line : line[0].toUpperCase() + line.substring(1);
 }
 
-final _noises = _pattern(r",? *\b(?:uh|um|uhm|er|you know|i mean|i guess)\b(?:,(?= )|(?=[ .!?]))");
+final _noises = _pattern(r",? *\b(?:uh|um|uhm|er|you know|i mean)\b(?:,(?= )|(?=[ .!?]))");
 final _stutter = _pattern(r"\b(\w+(?:'\w+)?(?: \w+(?:'\w+)?)?)(?:,? \1\b)+");
 final _doubled = {'had', 'that', 'very', 'really', 'no'};
 

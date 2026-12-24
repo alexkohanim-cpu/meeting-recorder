@@ -104,6 +104,12 @@ void main() {
     });
   });
 
+  test('a day that belongs to something else is not the due day', () {
+    final line = lines([(0, "I'll update the garden brochure, and then we publish it on Friday.")], MeetingNoteKind.action).single;
+    expect((line.text, line.due), ('Update the garden brochure', null));
+    expect(lines([(0, "On Friday I'll send the brochure to Riley.")], MeetingNoteKind.action).single.due, DateTime(2026, 12, 25));
+  });
+
   group('owner', () {
     test('the speaker, only when the name is confirmed or automatic', () {
       const said = [(1, "I'll send the budget to Riley.")];
@@ -185,6 +191,8 @@ void main() {
       const ask = (0, 'Who approves the catering budget?');
       expect(open([ask, (1, 'That goes through the front office every spring.')]), isEmpty);
       expect(open([ask, (1, "I don't know, we have to ask the front office.")]), hasLength(1));
+      expect(open([ask, (1, 'No.')]), isEmpty);
+      expect(open([ask, (0, 'Because last time we had to pay for it with our own money.')]), isEmpty);
       expect(open([ask]), hasLength(1));
     });
 
