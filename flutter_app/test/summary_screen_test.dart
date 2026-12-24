@@ -276,7 +276,7 @@ void main() {
   testWidgets('a summary written by a model waits for a request after the transcript changed', (tester) async {
     save(write(), model: 'made-up:20b');
     await show(tester);
-    expect(find.textContaining('Written by made-up:20b'), findsOneWidget);
+    expect(find.textContaining('Written by made-up 20b'), findsOneWidget);
     await show(tester, meeting: write([...said, 'One more thing.']));
     expect(find.text('The transcript changed after this was written.'), findsOneWidget);
     expect(saved().model, 'made-up:20b');

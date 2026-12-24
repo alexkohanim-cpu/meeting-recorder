@@ -317,7 +317,7 @@ void main() {
     expect(notes.suggestedTitle, 'Garden budget');
     expect(
       notes.excerpts.where((e) => e.kind == MeetingNoteKind.action).single.text,
-      'I will send the garden budget.',
+      'Send the garden budget',
     );
     expect(
       notes.excerpts

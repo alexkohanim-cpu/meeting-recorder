@@ -19,6 +19,18 @@ void main() {
     expect(day('Send it the day after tomorrow.'), '2026-12-25');
   });
 
+  test('a time after the day, "in three days" and "a week from today" are single days too', () {
+    expect(day("I'll send it Monday at ten."), '2026-12-28');
+    expect(day('Monday at 9:30, please.'), '2026-12-28');
+    expect(day("I'll have it by the end of the day tomorrow."), '2026-12-24');
+    expect(day("I'll send it by end of day Friday."), '2026-12-25');
+    expect(day("I'll call them this afternoon."), '2026-12-23');
+    expect(day('We meet again in three days.'), '2026-12-26');
+    expect(day('It is due a week from today.'), '2026-12-30');
+    expect(day('It is due two weeks from tomorrow.'), '2027-1-7');
+    expect(day('It took place in two days of rain.'), isNull);
+  });
+
   test('dates roll into the next year only when they are clearly ahead', () {
     expect(day("I'll have it ready by January 5th."), '2027-1-5');
     expect(day('It is due on the 5th of January.'), '2027-1-5');
