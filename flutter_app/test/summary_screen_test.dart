@@ -282,6 +282,39 @@ void main() {
     expect(saved().personalNotes, 'Ask about parking and keys');
   });
 
+  testWidgets('my notes that cannot be saved stay in the field, also after leaving, and are saved later', (tester) async {
+    save(write());
+    final file = File('${folder.path}/meeting.json'), before = file.readAsStringSync();
+    void full(bool now) => Process.runSync('chmod', [now ? '555' : '755', folder.path]);
+    addTearDown(() => full(false));
+    await show(tester);
+    full(true);
+    await tester.enterText(find.byType(TextField), 'Ask about parking');
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.textContaining('could not be saved yet'), findsOneWidget);
+    await show(tester, meeting: readMeeting(folder)); // the library read the folder again
+    expect(find.text('Ask about parking'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    expect(tester.takeException(), isNull);
+    expect(file.readAsStringSync(), before);
+    await show(tester);
+    expect(find.text('Ask about parking'), findsOneWidget);
+    full(false);
+    await tester.pump(const Duration(seconds: 10));
+    expect(saved().personalNotes, 'Ask about parking');
+    await tester.pumpWidget(const SizedBox());
+  }, skip: Platform.isWindows);
+
+  testWidgets('a summary from a newer version is left alone, and the page does not blame the disk', (tester) async {
+    final meeting = write();
+    File('${folder.path}/meeting.json').writeAsStringSync('{"recorderNotes":{"version":2,"future":true}}');
+    await show(tester, meeting: meeting);
+    await tester.pumpAndSettle();
+    expect(File('${folder.path}/meeting.json').readAsStringSync(), '{"recorderNotes":{"version":2,"future":true}}');
+    expect(find.textContaining('free space'), findsNothing);
+    expect(find.textContaining('newer version'), findsOneWidget);
+  });
+
   testWidgets('notes typed while recording are listed with their time', (tester) async {
     save(write());
     addMeetingBookmark(folder.path, 125, note: 'Check the shed');
