@@ -1,0 +1,33 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:meeting_recorder/record/player.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('no sound output: plain words, and Play looks for one again', () async {
+    var tries = 0;
+    final player = Player()
+      ..startSound = () async {
+        tries++;
+        throw StateError('miniaudio (on the C++ side)');
+      };
+    addTearDown(player.dispose);
+
+    await player.load('/made-up/audio.flac');
+    expect(player.error, 'There is no sound output right now. Connect speakers or headphones, then press Play.');
+    expect(tries, 1);
+
+    await player.playFrom(3);
+    expect((tries, player.playing, player.path), (2, false, '/made-up/audio.flac'));
+
+    await player.load('/made-up/audio.flac'); // the same meeting, opened again
+    expect(tries, 3);
+  });
+
+  test('a recording that cannot be opened is reported without the technical reason', () async {
+    final player = Player()..startSound = () async {};
+    addTearDown(player.dispose);
+    await player.load('/made-up/audio.flac');
+    expect(player.error, 'This recording could not be opened. The file may be damaged or missing.');
+  });
+}

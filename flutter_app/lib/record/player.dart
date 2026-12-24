@@ -1,6 +1,7 @@
 // Playback for every platform (SoLoud: its own audio engine, nothing to install).
 import 'dart:async';
 import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_soloud/flutter_soloud.dart';
 import 'package:material_ui/material_ui.dart' show ChangeNotifier;
 
@@ -20,14 +21,17 @@ class Player extends ChangeNotifier {
   Future<void> _loading = Future.value();
   bool _disposed = false;
 
+  /// Replaced in tests.
+  Future<void> Function() startSound = SoLoud.instance.init;
+
   Future<bool> _init() async {
-    final s = SoLoud.instance;
-    if (s.isInitialized) return true;
+    if (SoLoud.instance.isInitialized) return true;
     try {
-      await s.init();
+      await startSound();
       return true;
     } catch (e) {
-      error = 'Sound output is not available: $e';
+      debugPrint('No sound output: $e');
+      error = 'There is no sound output right now. Connect speakers or headphones, then press Play.';
       if (!_disposed) notifyListeners();
       return false;
     }
@@ -43,7 +47,7 @@ class Player extends ChangeNotifier {
 
   Future<void> _load(String? file) async {
     if (_disposed) return;
-    if (file == path) return;
+    if (file == path && (file == null || _src != null)) return; // else try again: the sound may be back
     await _unload();
     path = file;
     if (file == null || !await _init() || _disposed) return;
@@ -53,7 +57,8 @@ class Player extends ChangeNotifier {
       _keepPitch();
       error = null;
     } catch (e) {
-      error = 'Could not open the recording: $e';
+      debugPrint('Recording not opened: $e');
+      error = 'This recording could not be opened. The file may be damaged or missing.';
     }
     if (!_disposed) notifyListeners();
   }
@@ -76,6 +81,7 @@ class Player extends ChangeNotifier {
   bool get _alive => _h != null && SoLoud.instance.getIsValidVoiceHandle(_h!);
 
   Future<void> playFrom(double seconds) async {
+    if (_src == null && error != null) await load(path);
     if (_src == null || _disposed) return;
     final s = SoLoud.instance;
     if (!_alive) {
