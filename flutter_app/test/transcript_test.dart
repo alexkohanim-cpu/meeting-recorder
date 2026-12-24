@@ -252,7 +252,7 @@ void main() {
     }
     elsewhere.renameSync(folder.path);
     expect(player.path, audio.path);
-    expect(find.textContaining('Could not move it to the Trash'), findsOneWidget);
+    expect(find.textContaining('The meeting was not moved to the Trash'), findsOneWidget);
     await t.pumpAndSettle();
   }, skip: !Platform.isLinux);
 
