@@ -704,7 +704,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           const PopupMenuItem(value: 'tidy', child: Text('Tidy short bits in all meetings')),
           const PopupMenuDivider(),
           const PopupMenuItem(value: 'voices', child: Text('Voices…')),
-          const PopupMenuItem(value: 'summaries', child: Text('Summaries…')),
+          if (!onMobile) const PopupMenuItem(value: 'summaries', child: Text('Summaries…')), // models run on a computer only
           // Sync is a button above the list once there is a list
           if (meetings.isEmpty && GoogleAuth.available && meetingSync != null)
             const PopupMenuItem(value: 'meeting-sync', child: Text('Sync meetings…')),

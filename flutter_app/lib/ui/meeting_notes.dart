@@ -501,11 +501,13 @@ class _MeetingSummaryState extends State<MeetingSummary> {
                     value: () => writeQuick(option),
                     child: Text(option.label),
                   ),
-                const PopupMenuDivider(),
-                PopupMenuItem(
-                  value: () => showSummarySettings(context),
-                  child: const Text('Summary settings'),
-                ),
+                if (!onMobile) ...[
+                  const PopupMenuDivider(),
+                  PopupMenuItem(
+                    value: () => showSummarySettings(context),
+                    child: const Text('Summary settings'),
+                  ),
+                ],
               ],
             ),
           ],
