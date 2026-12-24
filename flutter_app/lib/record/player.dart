@@ -20,15 +20,17 @@ class Player extends ChangeNotifier {
   Future<void> _loading = Future.value();
   bool _disposed = false;
 
+  /// Replaced in tests.
+  Future<void> Function() startSound = SoLoud.instance.init;
+
   Future<bool> _init() async {
-    final s = SoLoud.instance;
-    if (s.isInitialized) return true;
+    if (SoLoud.instance.isInitialized) return true;
     try {
-      await s.init();
+      await startSound();
       return true;
     } catch (e) {
-      debugPrint('Sound output: $e');
-      error = 'No sound output was found. Connect headphones or a speaker, then press Play.';
+      debugPrint('No sound output: $e');
+      error = 'There is no sound output right now. Connect speakers or headphones, then press Play.';
       if (!_disposed) notifyListeners();
       return false;
     }
@@ -44,7 +46,7 @@ class Player extends ChangeNotifier {
 
   Future<void> _load(String? file) async {
     if (_disposed) return;
-    if (file == path) return;
+    if (file == path && (file == null || _src != null)) return; // else try again: the sound may be back
     await _unload();
     path = file;
     if (file == null || !await _init() || _disposed) return;
@@ -54,8 +56,8 @@ class Player extends ChangeNotifier {
       _keepPitch();
       error = null;
     } catch (e) {
-      debugPrint('Recording: $e');
-      error = 'This recording could not be opened. It may still be copying from another device. Press Play to try again.';
+      debugPrint('Recording not opened: $e');
+      error = 'This recording could not be opened. The file may be damaged, or still copying from another device.';
     }
     if (!_disposed) notifyListeners();
   }
@@ -77,14 +79,10 @@ class Player extends ChangeNotifier {
 
   bool get _alive => _h != null && SoLoud.instance.getIsValidVoiceHandle(_h!);
 
-  /// Opens what is not open yet. A recording that failed is tried again: headphones may be plugged in by now.
+  /// Opens what is not open yet. What failed is tried again: headphones may be plugged in by now.
   Future<bool> _open() async {
     await _loading; // Play was pressed while it was opening
-    final file = path;
-    if (_src == null && file != null && !_disposed) {
-      path = null;
-      await load(file);
-    }
+    if (_src == null && path != null) await load(path);
     return _src != null && !_disposed;
   }
 
