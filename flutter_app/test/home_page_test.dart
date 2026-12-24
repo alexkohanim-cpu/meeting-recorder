@@ -252,6 +252,30 @@ void main() {
     await close(t);
   }, skip: skip);
 
+  testWidgets('a double click on Stop does not start another recording; Record works right after', (t) async {
+    final real = RecordPlatform.instance;
+    addTearDown(() => RecordPlatform.instance = real);
+    RecordPlatform.instance = _Mic();
+    final recorder = await open(t, const Size(1100, 800));
+    await t.tap(find.widgetWithText(FilledButton, 'Record'));
+    await settle(t, () => recorder.busy && find.text('Stop').evaluate().isNotEmpty);
+    final stop = t.getCenter(find.text('Stop')), since = Stopwatch()..start();
+    await t.tapAt(stop);
+    await settle(t, () => find.widgetWithText(FilledButton, 'Record').evaluate().isNotEmpty);
+    final quick = since.elapsedMilliseconds < 450; // else this computer is too slow for a double click
+    await t.tapAt(stop);
+    for (var i = 0; i < 30; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await t.pump(const Duration(milliseconds: 20));
+    }
+    if (quick) expect(recorder.busy, isFalse);
+    if (!recorder.busy) await t.tap(find.widgetWithText(FilledButton, 'Record'));
+    await settle(t, () => recorder.busy && find.text('Stop').evaluate().isNotEmpty);
+    await t.tap(find.text('Stop').first);
+    await settle(t, () => !recorder.busy);
+    await close(t);
+  }, skip: skip);
+
   testWidgets('a meeting that reaches the Trash later leaves the one opened meanwhile alone', (t) async {
     await open(t, const Size(1100, 800));
     await t.tap(find.text('Meeting 0'));

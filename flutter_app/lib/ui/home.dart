@@ -720,8 +720,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   bool _settling = false; // a recording just ended and its transcript is about to start
 
+  final _sinceStop = Stopwatch();
+
   Future<void> toggleRecord() async {
     if (_toggling) return;
+    // Record comes up where Stop was: the second click of a double click must not start another recording.
+    if (recorder?.busy ?? false) {
+      _sinceStop
+        ..reset()
+        ..start();
+    } else if (_sinceStop.isRunning && _sinceStop.elapsedMilliseconds < 500) {
+      return;
+    }
     _toggling = true;
     Future<void> Function()? then;
     try {
