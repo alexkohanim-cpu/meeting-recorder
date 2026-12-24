@@ -80,15 +80,28 @@ void main() {
         "I'll tell you a story about the bakery.",
         "Every time I need to order badges, I'll email the printer.",
         "We're going to call it the garden budget.",
+        'Let me give you a tour of the garden budget.',
+        "I'm about to get the bakery trophy.",
+        "When the guests come in, I'll share the bakery menu.",
+        "I'll get a parrot.",
+        "We'll have to buy garden chairs.",
       ]) {
         expect(tasks([said]), isEmpty, reason: said);
       }
+    });
+
+    test('two people naming the next meeting is one line', () {
+      expect(lines([
+        (0, "We'll meet on December 30th at the bakery."),
+        (1, "And we need to meet on December 30th with the baker."),
+      ], MeetingNoteKind.action), hasLength(1));
     });
 
     test('a procedure read out loud is not a follow-up', () {
       const step = 'I will update the signed form.';
       expect(lines([(0, 'We are nearly done. $step')], MeetingNoteKind.action), hasLength(1));
       expect(lines([(0, 'The customer asks for a refund. $step')], MeetingNoteKind.action), isEmpty);
+      expect(lines([(0, "$step Now I click the green arrow.")], MeetingNoteKind.action), isEmpty);
     });
 
     test('someone agreeing right after makes a request count', () {
