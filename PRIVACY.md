@@ -56,6 +56,12 @@ is optional even when the voice library already syncs. Turning it off stops futu
 and keeps existing copies. To remove cloud copies, delete the Meeting Recorder Meetings folder
 from Drive while meeting sync is off on all devices.
 
+When a change from another device replaces a meeting, the version that was here stays on this device,
+in the folder `.meeting-cloud-v1/previous-versions` inside your meetings folder: its transcript,
+summary, notes, attached files and voice prints. Its recording stays there only when the meeting no
+longer has the same one. The app never sends these earlier versions, and deleting the meeting does not
+delete them. On a computer you can delete that folder yourself.
+
 ## Sharing
 
 The app shares something only when you ask it to (Share, Export, Copy), and only with the app or

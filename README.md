@@ -298,6 +298,8 @@ Closing a meeting lets pending changes arrive without replacing a transcript mid
 The library shows sync status. Select it for the last check and the most recent upload
 and download on this device. Each count is for one transfer pass. An edited title or
 summary counts as a meeting update even when the audio already exists in Drive.
+A quick summary the app writes by itself does not: every device writes its own, and it goes
+along with the next change to the meeting.
 A check with no changes keeps the previous transfer history. Turning off sync clears it.
 
 Meeting sync has its own opt-in. It includes existing recordings, meeting details, speaker

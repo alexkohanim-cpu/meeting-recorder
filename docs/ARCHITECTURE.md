@@ -57,6 +57,7 @@ words from whichever device heard it louder, and groups speakers with both devic
 | Voice library | Linux `~/.local/share/meeting-recorder/voices/`, Windows `%LOCALAPPDATA%\MeetingRecorder\voices`, macOS `~/Library/Application Support/Meeting Recorder/voices`; one folder per person, one file per meeting; `staff-names.json` is the Names list. Can be moved to a synced folder |
 | Models | the same data folder's `models/` (`MEETING_MODELS` overrides) |
 | Settings | Linux `~/.config/meeting-recorder/`, Windows `%APPDATA%\MeetingRecorder`, macOS with the models |
+| Meeting sync | `.meeting-cloud-v1/` in the meetings folder, and `.meeting-cloud.json` in each synced meeting (see below) |
 
 Both apps read and write the same files, so a library made by one opens in the other.
 
@@ -73,6 +74,30 @@ owner must be a confirmed or automatic name, and the due day comes from the cite
 (`due_days.dart`).
 `keepEdits` then puts back everything someone changed by hand. `engine/local_recap.dart` is the
 older route through a llama.cpp program named in the environment; it is used when no model is chosen.
+
+## Meeting sync
+
+`engine/meeting_sync.dart` keeps the meetings the same on several devices through the person's own
+Google Drive. Every file is stored under its checksum, and every version of a meeting is a small list
+of files that names the version it came from. Nothing in Drive is changed or removed. What a device
+needs for this is in `.meeting-cloud-v1/`:
+
+| | |
+| --- | --- |
+| `transfer-*` | Files on their way. One that a stopped sync left is removed at the next start or sync: it holds only downloads and copies |
+| `swap/` | The folder a received version is replacing. A swap that was stopped is finished or taken back before anything else happens |
+| `previous-versions/` | The folder as it was before each received change, with what only this device had (voice prints, files sync does not know) |
+| `manifests/`, `seen/`, `hashes.json`, `previous-versions.json` | What was read, received, hashed and compared already |
+
+- **A recording is stored once.** Sound in `previous-versions/` goes when the meeting has the same file,
+  byte for byte. Both are read at that moment; a remembered checksum is not enough to delete a recording.
+  Sound that differs stays, and so does all of it when the meeting is not on this device any more: it may
+  be the only copy. What versions up to 0.4.0 left there goes the same way, a few seconds at each sync.
+- **A quick summary the app wrote by itself is not sent.** Every device writes the same one, and sending it
+  would replace whole meetings everywhere. It goes along with the next change. When a change from another
+  device comes first, `.before-summary-<checksum>` in the meeting puts the file back as it was, so that the
+  summary does not turn into a second copy of the meeting. A summary by a language model is sent, because a
+  phone cannot write one.
 
 ## Exactness
 
@@ -125,3 +150,5 @@ minute and at every event, so a recording that ends early can be explained after
   "Same as before" quick pick is the better tool.
 - `np.polyfit` for the clock fit: LAPACK's rounding made Python and Dart differ in the last bit,
   which moved 6 words. Both apps now use the same closed-form least squares.
+- A file lock to keep two syncs of one library apart: on Linux and macOS it stops other processes only,
+  and a second call in the same app gets it too. `meeting_sync.dart` also names the folders it is using.

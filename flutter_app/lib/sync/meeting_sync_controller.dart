@@ -198,6 +198,7 @@ class MeetingSyncController extends ChangeNotifier {
           progress = result;
           _notify();
         },
+        hold: hold,
       );
       if (last!.conflicts > 0) conflicts += last!.conflicts;
       checkedAt = DateTime.now();

@@ -17,10 +17,8 @@ abstract interface class MeetingCloud {
   Future<void> upload(String key, File source);
 }
 
-const _assets = [
-  'meeting.json', 'audio.wav', 'audio.flac', 'mic.pcm', 'computer.pcm', 'second.wav',
-  'transcript.json', 'transcript.md',
-];
+const _sound = ['audio.wav', 'audio.flac', 'mic.pcm', 'computer.pcm', 'second.wav'];
+const _assets = ['meeting.json', ..._sound, 'transcript.json', 'transcript.md'];
 const _meetingFiles = ['audio.wav', 'audio.flac', 'mic.pcm', 'computer.pcm', 'transcript.json'];
 const _workspace = '.meeting-cloud-v1';
 const _marker = '.meeting-cloud.json';
@@ -296,8 +294,34 @@ bool _descends(String? ancestor, _Revision revision, Map<String, _Revision> revi
   return false;
 }
 
+/// Whether a summary the app wrote by itself is all that is new in [here], the files in [dir], since [base].
+bool _onlySummary(Directory dir, _Revision base, Map<String, _Asset> here) {
+  final before = base.files['meeting.json'];
+  final rest = {...here}..remove('meeting.json');
+  return base.sameFiles({...rest, 'meeting.json': ?before}) && onlyAutomaticSummary(dir.path, before?.hash);
+}
+
+/// Transfer folders in use by this process. The file lock keeps out other processes, but on most systems not a
+/// second call in the same one.
+final _transfers = <String>{};
+
+/// Remove the transfer folders of syncs that were killed. They only ever held downloads, which the cloud has, and
+/// copies of files that stayed where they were. A received meeting leaves with a single rename, and the folder it
+/// replaces waits in "swap" (see [_recoverSwap]), never here.
+Future<void> _clearTransfers(Directory work) async {
+  for (final entry in work.listSync(followLinks: false).whereType<Directory>()) {
+    final name = p.basename(entry.path);
+    if (!name.startsWith('transfer-') || _transfers.contains(name)) continue;
+    try {
+      await entry.delete(recursive: true); // links in it go, what they lead to stays
+    } on FileSystemException {
+      // In use by another program: next time.
+    }
+  }
+}
+
 /// Process death can interrupt the two directory renames. Restore the prior folder if needed;
-/// otherwise archive it intact, including local-only files and speaker-training backups.
+/// otherwise archive it, including local-only files and speaker-training backups.
 Future<void> recoverMeetingSync(String notes) async {
   final work = Directory(p.join(notes, _workspace));
   if (!work.existsSync()) return;
@@ -305,18 +329,24 @@ Future<void> recoverMeetingSync(String notes) async {
   try {
     await lock.lock(FileLock.exclusive);
     _recoverSwap(work, notes);
+    await _clearTransfers(work);
   } finally {
     await lock.close();
   }
 }
 
-void _recoverSwap(Directory work, String notes) {
+/// The name of a meeting's folder, not a path or a hidden folder.
+bool _folderName(String name) => name.isNotEmpty && !name.contains(RegExp(r'[/\\:]')) && !name.startsWith('.');
+
+/// Returns the slot in previous-versions that the replaced folder went to, if one did.
+String? _recoverSwap(Directory work, String notes) {
   final swap = Directory(p.join(work.path, 'swap'));
-  if (!swap.existsSync()) return;
+  if (!swap.existsSync()) return null;
+  String? archived;
   final old = Directory(p.join(swap.path, 'previous'));
   if (old.existsSync()) {
     final name = File(p.join(swap.path, 'target')).readAsStringSync();
-    if (name.isEmpty || name.contains(RegExp(r'[/\\:]')) || name.startsWith('.')) {
+    if (!_folderName(name)) {
       throw const FormatException('Meeting recovery has an invalid local folder name.');
     }
     final dest = Directory(p.join(notes, name));
@@ -327,9 +357,116 @@ void _recoverSwap(Directory work, String notes) {
       archive.createSync();
       final slot = archive.createTempSync('previous-');
       old.renameSync(p.join(slot.path, name));
+      archived = p.basename(slot.path);
     }
   }
   swap.deleteSync(recursive: true);
+  return archived;
+}
+
+bool _isFolder(String path) =>
+    FileSystemEntity.typeSync(path, followLinks: false) == FileSystemEntityType.directory;
+bool _isFile(String path) => FileSystemEntity.typeSync(path, followLinks: false) == FileSystemEntityType.file;
+
+/// The folders that received changes replaced, each in a slot of its own. They stay whole, except for sound the
+/// meeting still has: otherwise every change to a meeting would store its recording once more. This only makes
+/// room, so nothing that goes wrong here fails a sync.
+class _Archive {
+  _Archive(this._notes, Directory work, this._busy)
+      : _slots = Directory(p.join(work.path, 'previous-versions')),
+        _memory = File(p.join(work.path, 'previous-versions.json')) {
+    try {
+      final text = _memory.readAsStringSync();
+      _compared.addAll((jsonDecode(text) as Map).cast<String, String>());
+      _saved = text;
+    } catch (_) {
+      // Without it, sound that stays is compared once more.
+    }
+  }
+  final String _notes;
+  final MeetingBlocked _busy;
+  final Directory _slots;
+  final File _memory;
+  String _saved = '{}';
+
+  /// The sound that stays in each slot: size and time of it and of the meeting's when they were compared.
+  final _compared = <String, String>{};
+
+  /// Go on with what earlier syncs left, until reading sound has taken [time].
+  Future<void> tidyAll(Duration time) async {
+    try {
+      final slots = {
+        for (final entry in _slots.listSync(followLinks: false).whereType<Directory>()) p.basename(entry.path),
+      };
+      _compared.removeWhere((slot, _) => !slots.contains(slot));
+      final clock = Stopwatch()..start();
+      for (final slot in slots) {
+        if (await tidy(slot) && clock.elapsed >= time) break;
+      }
+      _save();
+    } catch (_) {}
+  }
+
+  /// Delete the sound in [slot] that the meeting's folder has byte for byte: both are read now. In any doubt it
+  /// stays, and also when the meeting is no longer here, because then it may be the only copy. True when sound
+  /// was read.
+  Future<bool> tidy(String slot) async {
+    var read = false;
+    try {
+      if (_compared[slot] == '' || !_isFolder(_slots.path)) return false;
+      final old = Directory(p.join(_slots.path, slot)).listSync(followLinks: false).whereType<Directory>().singleOrNull;
+      if (old == null || !_folderName(p.basename(old.path))) return false;
+      final sound = [for (final name in _sound) if (_isFile(p.join(old.path, name))) name];
+      if (sound.isEmpty) {
+        _compared[slot] = ''; // nothing to look at again
+        return false;
+      }
+      final meeting = p.join(_notes, p.basename(old.path));
+      if (!_isFolder(meeting)) return false;
+      String look(String name) {
+        final both = [for (final folder in [old.path, meeting]) File(p.join(folder, name)).statSync()];
+        return [name, for (final file in both) '${file.size}:${file.modified.microsecondsSinceEpoch}'].join(' ');
+      }
+
+      final before = _compared[slot], now = sound.map(look).join(' ');
+      final today = DateTime.now().toIso8601String().substring(0, 10);
+      if (before == now || before == '$now $today' || _busy(meeting)) return false;
+      final stays = <String>[];
+      var failed = false;
+      for (final name in sound) {
+        final seen = look(name), copy = File(p.join(old.path, name)), kept = File(p.join(meeting, name));
+        try {
+          if (_isFile(kept.path) && copy.lengthSync() == kept.lengthSync() &&
+              !FileSystemEntity.identicalSync(copy.path, kept.path)) {
+            read = true;
+            if (await sameBytes(copy.path, kept.path) && look(name) == seen) {
+              copy.deleteSync();
+              continue;
+            }
+          }
+        } on Exception {
+          failed = true; // in use or not readable: again on another day
+        }
+        stays.add(seen);
+      }
+      _compared[slot] = [...stays, if (failed) today].join(' ');
+      if (read) _save();
+    } catch (_) {}
+    return read;
+  }
+
+  void _save() {
+    final text = jsonEncode(_compared);
+    if (text == _saved) return;
+    try {
+      File('${_memory.path}.partial')
+        ..writeAsStringSync(text)
+        ..renameSync(_memory.path);
+      _saved = text;
+    } on FileSystemException {
+      // No room, perhaps: compared once more then.
+    }
+  }
 }
 
 typedef MeetingBlocked = bool Function(String folder);
@@ -342,6 +479,9 @@ Future<MeetingSyncResult> syncMeetings(String notes, MeetingCloud cloud, {
   MeetingBlocked? protectReplacement,
   // A later network failure must not erase completed transfers from the UI.
   void Function(MeetingSyncResult result)? onProgress,
+  // While true (a recording runs), what is left of earlier versions waits.
+  bool Function()? hold,
+  Duration tidyFor = const Duration(seconds: 10),
 }) async {
   final root = Directory(notes)..createSync(recursive: true);
   final work = Directory(p.join(notes, _workspace))..createSync();
@@ -350,18 +490,28 @@ Future<MeetingSyncResult> syncMeetings(String notes, MeetingCloud cloud, {
   try {
     await lock.lock(FileLock.exclusive);
     _recoverSwap(work, notes);
-    return await _sync(root, work, cloud, blocked ?? (_) => false, protectReplacement ?? (_) => false, onProgress);
+    await _clearTransfers(work);
+    blocked ??= (_) => false;
+    protectReplacement ??= (_) => false;
+    final archive = _Archive(notes, work, (folder) => (hold?.call() ?? false) ||
+        blocked!(folder) || protectReplacement!(folder) || _inProgress(Directory(folder)));
+    try {
+      return await _sync(root, work, cloud, archive, blocked, protectReplacement, onProgress);
+    } finally {
+      await archive.tidyAll(tidyFor); // also after a transfer that failed: it may have failed for want of room
+    }
   } finally {
     await lock.close();
   }
 }
 
-Future<MeetingSyncResult> _sync(Directory root, Directory work, MeetingCloud cloud,
+Future<MeetingSyncResult> _sync(Directory root, Directory work, MeetingCloud cloud, _Archive archive,
     MeetingBlocked blocked, MeetingBlocked protectReplacement, void Function(MeetingSyncResult)? onProgress) async {
   final result = MeetingSyncResult();
   final keys = await cloud.list();
   final seen = Directory(p.join(work.path, 'seen'))..createSync();
   final scratch = work.createTempSync('transfer-');
+  _transfers.add(p.basename(scratch.path));
   File receipt(String hash) => File(p.join(seen.path, hash));
   final revisions = <String, _Revision>{};
   final locals = <_Local>[];
@@ -417,6 +567,7 @@ Future<MeetingSyncResult> _sync(Directory root, Directory work, MeetingCloud clo
       revisions[revision.hash] = revision;
     }
 
+    var latest = _heads(revisions); // not again for every meeting whose summary stays here
     for (final dir in root.listSync(followLinks: false).whereType<Directory>()) {
       if (p.basename(dir.path).startsWith('.')) continue;
       final stats = _stats(dir);
@@ -448,9 +599,12 @@ Future<MeetingSyncResult> _sync(Directory root, Directory work, MeetingCloud clo
         local.save();
         locals.add(local);
       }
-      final current = revisions[local.base];
-      if (current != null && current.id == local.id && current.sameFiles(assets)) continue;
-      final alike = _heads(revisions).values
+      final current = revisions[local.base]?.id == local.id ? revisions[local.base] : null;
+      if (current != null && current.sameFiles(assets)) {
+        forgetAutomaticSummary(dir.path); // an older version of the app sent it: this is what to go back to now
+        continue;
+      }
+      final alike = latest.values
           .where((version) => (version.id == local.id || (local.base == null && version.folder == folder)) &&
               version.sameFiles(assets)).firstOrNull;
       if (alike != null) {
@@ -458,22 +612,22 @@ Future<MeetingSyncResult> _sync(Directory root, Directory work, MeetingCloud clo
         local.base = alike.hash;
         local.save();
         receipt(alike.hash).writeAsStringSync('');
+        forgetAutomaticSummary(dir.path);
         continue;
       }
-      // Another device changed this meeting, and here only the app wrote its summary again, when it was
-      // opened: the other version comes first, without a second copy of the meeting.
-      final before = current?.id == local.id ? current!.files['meeting.json'] : null;
-      if (before != null &&
-          current!.sameFiles({...assets, 'meeting.json': before}) &&
-          _heads(revisions).values.any((head) => _descends(local.base, head, revisions)) &&
-          onlyAutomaticSummary(dir.path, before.hash)) {
+      // Only the app wrote its summary again here. Every device does that by itself, so it is not sent. When
+      // another device changed this meeting, that version comes first, without a second copy of the meeting.
+      if (current != null && _onlySummary(dir, current, assets)) {
+        final newer = latest.values.any((head) => head.id == local.id &&
+            !receipt(head.hash).existsSync() && _descends(local.base, head, revisions));
+        if (!newer) continue;
         if (blocked(dir.path) || protectReplacement(dir.path)) {
           result.deferred++; // on the screen: when it is closed
           continue;
         }
-        if (undoAutomaticSummary(dir.path, before.hash)) continue;
+        if (undoAutomaticSummary(dir.path, current.files['meeting.json']?.hash)) continue;
       }
-      final revision = _Revision(local.id, local.folder, current?.id == local.id ? current?.hash : null, assets);
+      final revision = _Revision(local.id, local.folder, current?.hash, assets);
       var changed = false;
       for (final entry in revision.files.entries) {
         if (keys.contains(entry.value.key)) continue;
@@ -497,6 +651,7 @@ Future<MeetingSyncResult> _sync(Directory root, Directory work, MeetingCloud clo
       await cloud.upload(revision.key, file);
       await remember(revision);
       revisions[revision.hash] = revision;
+      latest = _heads(revisions);
       local.base = revision.hash; // if another edit landed while publishing, it is still local
       local.save();
       receipt(revision.hash).writeAsStringSync('');
@@ -520,12 +675,19 @@ Future<MeetingSyncResult> _sync(Directory root, Directory work, MeetingCloud clo
         result.deferred++;
         continue;
       }
-      final stats = candidate == null ? null : _stats(candidate.dir);
+      final stats = candidate == null ? const <String, FileStat>{} : _stats(candidate.dir);
       final base = revisions[candidate?.base];
-      final canReplace = candidate != null && base != null &&
-          base.sameFiles({for (final name in stats!.keys) name: await _Asset.remembered(candidate.dir, name, hashes)});
+      final here = {
+        if (base != null)
+          for (final name in stats.keys) name: await _Asset.remembered(candidate!.dir, name, hashes),
+      };
+      final canReplace = candidate != null && base != null && base.sameFiles(here);
       if (canReplace && (blocked(candidate.dir.path) || !_sameStats(stats, candidate.dir))) {
         result.deferred++;
+        continue;
+      }
+      if (!canReplace && base != null && _onlySummary(candidate!.dir, base, here)) {
+        result.deferred++; // the app wrote its summary since the first look: next time, and without a second copy
         continue;
       }
 
@@ -542,6 +704,7 @@ Future<MeetingSyncResult> _sync(Directory root, Directory work, MeetingCloud clo
         }
       }
       _Local(stage, revision.id, revision.hash, revision.folder).save();
+      String? replacedIn;
       if (canReplace) {
         await _reuseAttachments(candidate.dir, stage);
         final replaced = withMeetingMetadataLock(candidate.dir.path, () {
@@ -555,7 +718,7 @@ Future<MeetingSyncResult> _sync(Directory root, Directory work, MeetingCloud clo
           try {
             stage.renameSync(candidate.dir.path);
           } finally {
-            _recoverSwap(work, root.path);
+            replacedIn = _recoverSwap(work, root.path);
           }
           return true;
         });
@@ -583,6 +746,7 @@ Future<MeetingSyncResult> _sync(Directory root, Directory work, MeetingCloud clo
       receipt(revision.hash).writeAsStringSync('');
       result.downloaded++;
       onProgress?.call(result);
+      if (replacedIn case final slot?) await archive.tidy(slot);
     }
     // Also hydrate meetings already received by an older client, whose
     // revision receipts mean the normal download loop will skip them.
@@ -598,6 +762,7 @@ Future<MeetingSyncResult> _sync(Directory root, Directory work, MeetingCloud clo
     return result;
   } finally {
     hashes.save(complete: visited);
-    scratch.deleteSync(recursive: true);
+    _transfers.remove(p.basename(scratch.path));
+    await _clearTransfers(work);
   }
 }
