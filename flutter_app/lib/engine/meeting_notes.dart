@@ -388,6 +388,61 @@ MeetingNotes? editMeetingNotes(
   return updated;
 });
 
+/// [fresh] with everything someone did to the summary [before] it was written again: their wording,
+/// ticks, owners, due days, added lines, their own notes, and the lines they removed. A new line about
+/// the same passage does not come back next to the one they corrected or removed.
+MeetingNotes keepEdits(MeetingNotes fresh, MeetingNotes? before, Meeting meeting) {
+  if (before == null) return fresh;
+  final same = before.sourceDigest == fresh.sourceDigest;
+  final edited = [
+    for (final line in before.excerpts)
+      if (line.touched)
+        same || line.added && !line.hasSource
+            ? line
+            : line.copyWith(hasSource: _stillSaid(meeting, line)),
+  ];
+  bool covered(MeetingNoteExcerpt line) => edited.any(
+    (e) =>
+        e.id == line.id ||
+        line.hasSource &&
+            e.hasSource &&
+            (e.kind == line.kind || e.removed) &&
+            (e.start == line.start ||
+                e.relatedStarts.contains(line.start) ||
+                line.relatedStarts.contains(e.start)) &&
+            (e.sourceText.contains(line.sourceText) ||
+                line.sourceText.contains(e.sourceText)),
+  );
+  final excerpts = [
+    ...edited,
+    for (final line in fresh.excerpts)
+      if (!covered(line)) line,
+  ]..sort(_inOrder);
+  return fresh.copyWith(excerpts: excerpts, personalNotes: before.personalNotes);
+}
+
+int _inOrder(MeetingNoteExcerpt a, MeetingNoteExcerpt b) {
+  final section = a.kind.index.compareTo(b.kind.index);
+  if (section != 0) return section;
+  // Lines typed by hand have no time of their own: they follow what was said.
+  if (a.hasSource != b.hasSource && (a.added || b.added)) {
+    return a.added && !a.hasSource ? 1 : -1;
+  }
+  return a.start.compareTo(b.start);
+}
+
+/// Whether the transcript still has [line]'s words where they were said.
+bool _stillSaid(Meeting meeting, MeetingNoteExcerpt line) {
+  String plain(String text) => text.replaceAll(_whiteSpace, ' ').trim();
+  final said = plain(line.sourceText.split('\n').first);
+  if (said.isEmpty) return false;
+  for (final turn in meeting.turns.reversed) {
+    if ((turn['start'] as num) > line.start + .05) continue;
+    return plain('${turn['text']}').contains(said);
+  }
+  return false;
+}
+
 /// Change one line of the summary. Throws a StateError when it is not there any more.
 MeetingNotes updateMeetingNote(
   Meeting meeting,
@@ -767,46 +822,27 @@ MeetingNotes generateMeetingNotes(
 }) {
   final sources = _sources(meeting).toList();
   final links = _resolveOutcomes(sources, template);
-  // A user-edited passage must keep its timestamp even if it no longer ranks.
-  final available = previous == null
-      ? const <String>{}
-      : {
-          for (final source in sources) noteId(source.start, source.text),
-        };
   final excerpts = <MeetingNoteExcerpt>[];
   final overview = <_Source>[];
   final questions = <_Source>[];
   final frequency = <String, int>{};
   final seen = <(MeetingNoteKind, String)>{};
   final kinds = <MeetingNoteKind, int>{};
-  final prior = {
-    for (final entry in previous?.excerpts ?? <MeetingNoteExcerpt>[])
-      entry.id: entry,
-  };
 
-  void addExcerpt(MeetingNoteKind kind, _Source source) {
-    final excerptId = noteId(source.start, source.text);
-    final reviewed = prior.remove(excerptId);
-    // A previously confirmed action outranks a changed heuristic.
-    if (reviewed?.editedText != null) kind = reviewed!.kind;
-    if (reviewed?.approved == true) kind = MeetingNoteKind.action;
-    excerpts.add(
-      MeetingNoteExcerpt(
-        id: excerptId,
-        kind: kind,
-        sourceText: source.text,
-        start: source.start,
-        speaker: source.speaker,
-        editedText: reviewed?.editedText,
-        summary: _brief(source, kind, links[source]),
-        relatedStarts: {
-          for (final item in links[source] ?? const <_Source>[])
-            if (item.start != source.start) item.start,
-        }.toList(),
-        approved: kind == MeetingNoteKind.action && reviewed?.approved == true,
-      ),
-    );
-  }
+  void addExcerpt(MeetingNoteKind kind, _Source source) => excerpts.add(
+    MeetingNoteExcerpt(
+      id: noteId(source.start, source.text),
+      kind: kind,
+      sourceText: source.text,
+      start: source.start,
+      speaker: source.speaker,
+      summary: _brief(source, kind, links[source]),
+      relatedStarts: {
+        for (final item in links[source] ?? const <_Source>[])
+          if (item.start != source.start) item.start,
+      }.toList(),
+    ),
+  );
 
   for (final source in sources) {
     final kind =
@@ -935,24 +971,16 @@ MeetingNotes generateMeetingNotes(
   select(overview, MeetingNoteKind.overview, excerpts.isEmpty ? 3 : 2);
   select(questions, MeetingNoteKind.question, 3);
 
-  // Keep reviewed lines when reprocessing invalidates their exact timestamp or source quote.
-  excerpts.addAll(
-    prior.values
-        .where((entry) => entry.editedText != null || entry.approved)
-        .map(
-          (entry) => entry.copyWith(hasSource: available.contains(entry.id)),
-        ),
-  );
-  excerpts.sort((a, b) {
-    final section = a.kind.index.compareTo(b.kind.index);
-    return section != 0 ? section : a.start.compareTo(b.start);
-  });
-  return MeetingNotes(
-    sourceDigest: meetingNotesSourceDigest(meeting),
-    template: template,
-    suggestedTitle: title,
-    excerpts: excerpts,
-    personalNotes: previous?.personalNotes ?? '',
+  excerpts.sort(_inOrder);
+  return keepEdits(
+    MeetingNotes(
+      sourceDigest: meetingNotesSourceDigest(meeting),
+      template: template,
+      suggestedTitle: title,
+      excerpts: excerpts,
+    ),
+    previous,
+    meeting,
   );
 }
 

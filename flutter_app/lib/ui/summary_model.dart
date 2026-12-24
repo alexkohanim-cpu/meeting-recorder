@@ -1,4 +1,6 @@
 // Which local language model writes summaries, if any. The app's own quick summary needs none.
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 
 import '../engine/library.dart';
@@ -24,6 +26,14 @@ class LocalModel {
   const LocalModel(this.name, this.bytes);
   final String name;
   final int bytes;
+}
+
+/// A summary being written right now, so any screen can show how far it is.
+class SummaryRun {
+  SummaryRun(this.folder, this.writer);
+  final String folder;
+  final SummaryWriter writer;
+  int step = 0, total = 0;
 }
 
 class SummaryModel extends ChangeNotifier {
@@ -59,6 +69,54 @@ class SummaryModel extends ChangeNotifier {
 
   /// Models on this computer; empty when there is no local model service.
   Future<List<LocalModel>> installed() async => const [];
+
+  /// The summary being written now. One at a time: a model needs most of the computer.
+  SummaryRun? get run => _run;
+  SummaryRun? _run;
+
+  /// Write [meeting]'s summary with the chosen model and save it, keeping everything someone changed
+  /// by hand, also while it was being written. It carries on when its screen closes. Returns null when
+  /// it was saved or stopped, or a sentence on what went wrong; the summary is then as it was.
+  Future<String?> write(Meeting meeting) async {
+    final using = writer();
+    if (using == null) return 'Choose a summary model first.';
+    if (_run != null) return 'Another summary is being written. Try again when it is done.';
+    final run = _run = SummaryRun(meeting.folder, using);
+    notifyListeners();
+    try {
+      final written = await using.summarize(meeting, readMeetingNotes(meeting), (step, total) {
+        if (_run != run) return;
+        run
+          ..step = step
+          ..total = total;
+        notifyListeners();
+      });
+      if (_run != run) return null;
+      final now = readMeeting(Directory(meeting.folder));
+      if (now == null || now.working != null || workingOn(now.folder) != null || written.isStale(now)) {
+        return 'The transcript changed while the summary was being written. Write it again.';
+      }
+      final latest = readMeetingNotes(now);
+      saveMeetingNotes(now, keepEdits(written, latest, now), checkPrevious: true, previous: latest);
+      return null;
+    } catch (_) {
+      return _run != run ? null : 'The model could not write this summary. What you had is unchanged.';
+    } finally {
+      if (_run == run) {
+        _run = null;
+        notifyListeners();
+      }
+    }
+  }
+
+  /// Stop the summary being written; what was there stays.
+  void stop() {
+    final run = _run;
+    if (run == null) return;
+    _run = null;
+    run.writer.cancel();
+    notifyListeners();
+  }
 
   /// The writer to use now, or null when only the quick summary is available.
   SummaryWriter? writer() {
