@@ -9,8 +9,10 @@ import 'package:meeting_recorder/engine/bookmarks.dart';
 import 'package:meeting_recorder/engine/library.dart';
 import 'package:meeting_recorder/engine/meeting_history.dart';
 import 'package:meeting_recorder/engine/meeting_notes.dart';
+import 'package:meeting_recorder/ui/follow_up_tile.dart';
 import 'package:meeting_recorder/ui/meeting_notes.dart';
 import 'package:meeting_recorder/ui/summary_model.dart';
+import 'package:meeting_recorder/ui/you.dart';
 
 /// Writes when the test says so.
 class _Writer implements SummaryWriter {
@@ -152,7 +154,7 @@ void main() {
     for (final text in [
       'The group planned the spring garden.',
       '1 open',
-      'Send the budget to Riley',
+      'Jordan Lee: Send the budget to Riley',
       'Use the new sign up form',
       'Seed order',
       'Open questions',
@@ -446,16 +448,16 @@ void main() {
     // For someone without the app: the length in words, who was there, and no times in the recording.
     expect(copied, startsWith('Garden planning\nMonday, January 5, 2026, 9:00 AM · 10 min\nPeople: Jordan Lee\n\nThe group planned'));
     expect(copied!.split('\n').skip(2).join('\n'), isNot(contains(RegExp(r'\d:\d\d'))));
-    expect(copied, contains('\nFollow-ups\n- Send the budget to Riley (Jordan Lee)\n\nDecisions\n- Use the new sign up form\n'));
+    expect(copied, contains('\nFollow-ups\n- Jordan Lee: Send the budget to Riley\n\nDecisions\n- Use the new sign up form\n'));
     expect(copied, contains('\nOpen questions\n- Who has the key for the garden shed? (Jordan Lee)\n'));
-    expect(copied, contains('\nPossible follow-ups (not confirmed)\n- Print the posters for the reading day\n'));
+    expect(copied, contains('\nPossible follow-ups (not confirmed)\n- Print the posters for the reading day (said by Jordan Lee)\n'));
     expect(copied, contains('\nTopics\n- Budget and sign up\n- Seed order\n'));
     expect(copied, endsWith('\n\nThis summary was made automatically, so a line can be wrong.\n'));
 
     await tester.tap(find.byType(Checkbox));
     await tester.enterText(find.byType(TextField), 'Bring gloves');
     await tester.pump(const Duration(seconds: 1));
-    expect(await copy(), contains('\n- Send the budget to Riley (Jordan Lee, done)\n'));
+    expect(await copy(), contains('\n- Jordan Lee: Send the budget to Riley (done)\n'));
     expect(copied, contains('\nNotes\nBring gloves\n'));
     await tester.pump(const Duration(seconds: 1));
     expect(find.textContaining('with your notes at the end'), findsOneWidget);
@@ -467,7 +469,7 @@ void main() {
     updateMeetingNote(meeting, noteId(0, said[0]), (line) => line.copyWith(approved: false, due: DateTime(2026, 1, 9)));
     final text = exportMeetingNotes(meeting, saved());
     expect(text, isNot(contains('\nFollow-ups\n')));
-    expect(text, contains('\nPossible follow-ups (not confirmed)\n- Send the budget to Riley (Jordan Lee, due Fri, Jan 9)\n'));
+    expect(text, contains('\nPossible follow-ups (not confirmed)\n- Jordan Lee: Send the budget to Riley (due Fri, Jan 9)\n'));
   });
 
   testWidgets('the menu of the summary does not look like the menu of the meeting', (tester) async {
@@ -580,6 +582,137 @@ void main() {
     await show(tester);
     await tester.tap(find.text('Name speaker 2'));
     expect(named, 1);
+  });
+
+  group('who has a follow-up', () {
+    const talk = [
+      "I'll order the paint for the library shelves.",
+      "I'll measure the windows for the new blinds.",
+      "I'll book the van for the old chairs.",
+      "I'll call the painter about the ceiling.",
+    ];
+
+    /// Every promise in [talk] as a follow-up: the first two kept, the others suggested.
+    void promises(Meeting meeting) => saveMeetingNotes(
+      meeting,
+      MeetingNotes(
+        sourceDigest: meetingNotesSourceDigest(meeting),
+        template: MeetingNotesTemplate.general,
+        revision: quickSummaryRevision,
+        excerpts: [
+          for (final (i, text) in talk.indexed)
+            MeetingNoteExcerpt(
+              id: noteId(i * 60.0, text),
+              kind: MeetingNoteKind.action,
+              sourceText: text,
+              start: i * 60.0,
+              approved: i < 2,
+            ),
+        ],
+      ),
+    );
+
+    /// The transcript after someone named the voices.
+    Meeting name(Map<String, String> names) {
+      final file = File('${folder.path}/transcript.json');
+      file.writeAsStringSync(jsonEncode({...jsonDecode(file.readAsStringSync()) as Map, 'names': names}));
+      return readMeeting(folder)!;
+    }
+
+    /// Who has each follow-up, from the top: as a screen reader says it.
+    List<String> shown(WidgetTester tester) => [
+      for (final tile in tester.widgetList<FollowUpTile>(find.byType(FollowUpTile)))
+        '${tile.item.who!.shown(tile.you)}: ${talk.indexOf(tile.item.line.sourceText)}',
+    ];
+
+    setUp(() => You.instance = You());
+    tearDown(() => You.instance = You());
+
+    testWidgets('a voice without a name can be named from the line, and the line then has the name', (tester) async {
+      promises(write(talk));
+      await show(tester);
+      expect(shown(tester), ['Jordan Lee: 0', 'Speaker 2: 1', 'Jordan Lee: 2', 'Speaker 2: 3']);
+      await tester.tap(find.text('Speaker 2').first);
+      expect((named, opened), (1, null));
+      await show(tester, meeting: name({'0': 'Jordan Lee', '1': 'Sam Park'}));
+      expect(shown(tester), ['Jordan Lee: 0', 'Sam Park: 1', 'Jordan Lee: 2', 'Sam Park: 3']);
+      expect(find.text('Sam Park: ${talk[1]}'), findsOneWidget);
+      await show(tester, meeting: name({'0': 'Riley Chen', '1': 'Sam Park'}));
+      expect(shown(tester).first, 'Riley Chen: 0', reason: 'a wrong name corrected');
+    });
+
+    for (final dark in [false, true]) {
+      testWidgets('a voice can be named from the line on a small phone with large text${dark ? ', in the dark' : ''}', (tester) async {
+        final semantics = tester.ensureSemantics();
+        promises(write(talk));
+        await show(tester, size: const Size(360, 640), text: 2, dark: dark);
+        final voice = find.text('Speaker 2').first;
+        await tester.scrollUntilVisible(voice, 100, scrollable: find.byType(Scrollable).first);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        await expectLater(tester, meetsGuideline(textContrastGuideline));
+        await tester.tap(voice);
+        expect(named, 1);
+        semantics.dispose();
+      });
+    }
+
+    testWidgets('a voice cannot be named while the transcript is being written', (tester) async {
+      promises(write(talk));
+      await show(tester, canEdit: false);
+      expect(find.text('Speaker 2: ${talk[1]}'), findsOneWidget);
+    });
+
+    testWidgets('the user\'s own come first and say "You", as soon as the app knows who that is', (tester) async {
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String;
+        return null;
+      });
+      promises(write(talk));
+      name({'0': 'Jordan Lee', '1': 'Sam Park'});
+      await show(tester);
+      expect(shown(tester), ['Jordan Lee: 0', 'Sam Park: 1', 'Jordan Lee: 2', 'Sam Park: 3']);
+      You.instance.set('Sam Park');
+      await tester.pump();
+      expect(shown(tester), ['You: 1', 'Jordan Lee: 0', 'You: 3', 'Jordan Lee: 2']);
+      expect(find.text('You'), findsNWidgets(2));
+
+      await tester.tap(find.text('Copy summary'));
+      await tester.pump();
+      expect(copied, contains('- Sam Park: ${talk[1]}\n'));
+      expect(copied, isNot(contains('You:')));
+    });
+
+    testWidgets('the edit window has the name, and leaving it alone leaves the line to the voice', (tester) async {
+      promises(write(talk));
+      You.instance.set('Jordan Lee');
+      await show(tester);
+      Future<void> edit(int i, Future<void> Function() change) async {
+        final tile = find.byWidgetPredicate((w) => w is FollowUpTile && w.item.line.sourceText == talk[i]);
+        await tester.tap(find.descendant(of: tile, matching: find.byTooltip('Edit or remove')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Edit').last);
+        await tester.pumpAndSettle();
+        await change();
+        await tester.pump();
+        await tester.tap(find.text('Save'));
+        await tester.pumpAndSettle();
+      }
+
+      MeetingNoteExcerpt line(int i) => saved().excerpts.singleWhere((e) => e.sourceText == talk[i]);
+      final owner = find.widgetWithText(TextField, 'Owner');
+      await edit(0, () async {
+        expect(find.widgetWithText(TextField, 'Jordan Lee'), findsOneWidget);
+        await tester.enterText(find.widgetWithText(TextField, 'What to do'), 'Order white paint');
+      });
+      expect((line(0).text, line(0).owner), ('Order white paint', null));
+      await edit(1, () async => tester.enterText(owner, 'Riley Chen'));
+      expect(line(1).owner, 'Riley Chen');
+      expect(find.text('Riley Chen: ${talk[1]}'), findsOneWidget);
+      await edit(1, () async => tester.enterText(owner, ''));
+      expect(find.text(talk[1]), findsOneWidget, reason: 'taken off, although the words say "I"');
+    });
   });
 
   testWidgets('nothing can be changed while the transcript is being written', (tester) async {

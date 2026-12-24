@@ -348,7 +348,7 @@ void main() {
     final scan = LibraryIndex(a.path);
     await scan.refresh();
     expect(scan.meetings.single.title, notes.suggestedTitle);
-    expect(scan.entries.single.preview, contains('Tuesday'));
+    expect(scan.entries.single.preview!.text, contains('Tuesday'));
     expect(readMeetingMetadata(folder.path).containsKey('recapTitle'), isFalse);
     _write(folder, 'transcript.json', '{"title":"Manual","turns":[{"spk":0,"text":"Changed"}]}');
     expect(await scan.refresh(), isTrue);

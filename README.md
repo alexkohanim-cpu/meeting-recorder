@@ -30,7 +30,8 @@ inside a transcript are only in the Flutter app.
 
 **Layout.** Your past meetings are on the left under Today, Yesterday, This week, Last week and then
 by month (Today / This week / Earlier in the Python app), each with its date, length and people, a line
-of its summary, how many follow-ups are open, and a status while there is something to know
+of its summary (**To do** for yours, a name for someone else's), how many follow-ups are open, and a
+status while there is something to know
 (Recording, Transcribing 43%, No transcript yet). The selected meeting, or the live recording, is on
 the right. While you read another meeting, the recording's time and **Stop** stay at the top.
 
@@ -58,7 +59,10 @@ type. Click a line to hear the moment it was said. The app picks the lines by fi
 miss one or pick a wrong one: listen before you rely on it. It also names untitled recordings from
 recurring topics and keeps your own titles.
 
-The follow-ups it finds are suggestions, with who and by when if that was said. **Keep** the ones that
+The follow-ups it finds are suggestions, with who and by when if that was said. The person comes first:
+a name, **Speaker 3** while that voice has none, or **Sam Park?** when the app only suggests it. Tap one
+that is not sure to say who it is. Name a voice or correct a wrong name, and its follow-ups change with
+it. When nobody can tell who has to do it, the line says who said it. **Keep** the ones that
 matter and they get a checkbox; **Remove** the others. The pencil corrects one and keeps it. A kept
 line's ⋮ menu rewords or removes it, and **Add** adds your own. What you changed, ticked or removed
 stays that way when the summary is written again. **Copy summary** gives plain text for an e-mail, your
@@ -68,7 +72,10 @@ or training.
 
 **Follow-ups of all meetings.** **Follow-ups** under the search box lists what is still open (Overdue,
 This week, Later, No date), then Suggested and Done from the last 30 days. Choose a person to see only
-theirs; next time the list opens on that person, with **Everyone** beside it. Tick what is done, press
+theirs; next time the list opens on that person, with **Everyone** beside it. Once the voices have names,
+it asks which one is you. Your follow-ups then say **You** and come first, and the list opens on
+**Yours**, which also has the open ones nobody has yet; the number on the button counts just those.
+Copied text always has the names. **Your name…** in the main menu changes it. Tick what is done, press
 **Copy list** for an e-mail, or **Add follow-up**. Click one to open its meeting at that moment. For
 meetings that repeat, open **Related meetings** in the meeting's ⋮ menu and give them the same series
 name: it lists the earlier ones and what is still open from each.
@@ -190,8 +197,8 @@ prints are personal data: keep the folder private, and tell people you use voice
 what, about a minute per hour of meeting; words and typed names are kept), **Add second recording**,
 **Open folder** and **Delete meeting** (moves it to the Trash). The Python app has them as buttons,
 with **People** beside **Redo speakers**. The main menu, ⋮ beside **Record** (at the top right in the
-Python app), has *Transcribe a file…*, *Voices…*, *Summary settings…* (Flutter app), *Names list…* and *Open
-notes folder*.
+Python app), has *Transcribe a file…*, *Your name…* (Flutter app), *Voices…*, *Summary settings…* (Flutter
+app), *Names list…* and *Open notes folder*.
 
 **If something was interrupted.** A recording whose transcript was never finished shows **No transcript
 yet** (**Unfinished** in the Python app). Select it and press **Finish transcript**. If the transcript

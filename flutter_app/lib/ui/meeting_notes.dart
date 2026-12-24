@@ -16,6 +16,7 @@ import 'paths.dart' show onMobile;
 import 'summary_model.dart';
 import 'summary_settings.dart';
 import 'summary_upkeep.dart' show quickSummary;
+import 'you.dart';
 
 class MeetingSummary extends StatefulWidget {
   const MeetingSummary({
@@ -48,6 +49,8 @@ typedef _Person = ({int spk, String name, bool sure, double seconds, double shar
 class _MeetingSummaryState extends State<MeetingSummary> {
   MeetingNotes? notes;
   Set<String> done = const {};
+  late FollowUpPeople owners;
+  final followUps = <MeetingNoteExcerpt, FollowUp>{}; // who has each line, looked up once
   List<MeetingBookmark> marks = const [];
   List<_Person> people = const [];
   bool stale = false;
@@ -79,6 +82,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
       if (!mineFocus.hasFocus) keepMine();
     });
     models.addListener(onModel);
+    You.instance.addListener(onYou);
     modelWasWriting = run != null;
     ensureSummary();
     if (!onMobile && models.writer() == null) {
@@ -110,6 +114,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
   @override
   void dispose() {
     models.removeListener(onModel);
+    You.instance.removeListener(onYou);
     leaving = true;
     keepMine();
     saveMine?.cancel();
@@ -122,6 +127,8 @@ class _MeetingSummaryState extends State<MeetingSummary> {
   void load() {
     notes = readMeetingNotes(meeting);
     done = readMeetingHistory(meeting).completed;
+    owners = FollowUpPeople(meeting);
+    followUps.clear();
     try {
       marks = readMeetingBookmarks(meeting.folder);
     } on FormatException {
@@ -160,6 +167,11 @@ class _MeetingSummaryState extends State<MeetingSummary> {
     modelWasWriting = now;
     if (mounted) setState(() {});
   }
+
+  void onYou() => setState(() {}); // theirs say "You" and come first
+
+  FollowUp followUp(MeetingNoteExcerpt line) =>
+      followUps[line] ??= FollowUp(meeting, line, done: done.contains(line.id), people: owners);
 
   /// Write the quick summary without being asked when there is none, when the transcript changed since,
   /// or when an older version of the app wrote it. One written by a model is only replaced on request.
@@ -308,18 +320,20 @@ class _MeetingSummaryState extends State<MeetingSummary> {
     back: () => setActionDone(meeting, line.id, !value),
   );
 
-  List<String> get names => {
+  List<String> get names => distinctNames([
+    ?You.instance.name,
     for (final person in people)
       if (person.sure) person.name,
-    for (final line in notes?.shown ?? const <MeetingNoteExcerpt>[]) ?line.owner,
-  }.toList();
+    for (final line in notes?.ofKind(MeetingNoteKind.action) ?? const <MeetingNoteExcerpt>[])
+      if (followUp(line).who case final who? when who.voice == null) who.name,
+  ]);
 
   Future<void> editFollowUp([MeetingNoteExcerpt? line]) async {
     final given = await askFollowUp(
       context,
       title: line == null ? 'Add follow-up' : 'Edit follow-up',
       text: line?.text ?? '',
-      owner: line?.owner,
+      owner: line == null ? null : followUp(line).who?.label,
       due: line?.due,
       people: names,
       today: DateTime.now(),
@@ -337,9 +351,8 @@ class _MeetingSummaryState extends State<MeetingSummary> {
             )
           : () => put(
               line.id,
-              (l) => l.copyWith(
+              (l) => owners.give(l, given.owner).copyWith(
                 editedText: given.text == l.text ? null : given.text,
-                owner: given.owner,
                 due: given.due,
                 approved: true,
               ),
@@ -638,7 +651,8 @@ class _MeetingSummaryState extends State<MeetingSummary> {
   /// What came of the meeting: the overview, what to do, what was decided and what is open.
   List<Widget> outcome(BuildContext context, MeetingNotes current) {
     final theme = Theme.of(context);
-    final (kept, suggested) = sortFollowUps(current, done);
+    final you = You.instance.name;
+    final (kept, suggested) = sortFollowUps(current, done, yours: (line) => followUp(line).who?.isSame(you) ?? false);
     final open = kept.where((line) => !done.contains(line.id)).length;
     final today = DateTime.now();
     final edit = widget.canEdit;
@@ -646,9 +660,10 @@ class _MeetingSummaryState extends State<MeetingSummary> {
     final few = allSuggested || suggested.length <= 4 ? suggested : suggested.sublist(0, 3);
     FollowUpTile tile(MeetingNoteExcerpt line, {required bool isKept}) => FollowUpTile(
       key: ValueKey(line.id),
-      line: line,
-      done: done.contains(line.id),
+      item: followUp(line),
       today: today,
+      you: you,
+      onNameVoice: edit ? widget.onNameVoice : null,
       onDone: edit && isKept ? (value) => tick(line, value) : null,
       onKeep: edit && !isKept ? () => keep(line) : null,
       onEdit: edit ? () => editFollowUp(line) : null,

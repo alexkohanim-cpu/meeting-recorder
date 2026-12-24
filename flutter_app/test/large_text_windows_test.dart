@@ -9,6 +9,7 @@ import 'package:meeting_recorder/ui/devices_help.dart';
 import 'package:meeting_recorder/ui/edit.dart';
 import 'package:meeting_recorder/ui/meeting_attachments.dart';
 import 'package:meeting_recorder/ui/names_dialog.dart';
+import 'package:meeting_recorder/ui/you.dart';
 
 void main() {
   late Directory root;
@@ -72,6 +73,32 @@ void main() {
     expect(find.text('Add a file').hitTestable(), findsOneWidget);
     expect(find.textContaining(RegExp('ttach')), findsNothing);
     semantics.dispose();
+  });
+
+  testWidgets('Your name fits: every name to pick, and the button', (t) async {
+    t.view
+      ..physicalSize = const Size(360, 640)
+      ..devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    final names = ['Jordan Lee', 'Sam Park', 'Riley Chen', for (var i = 4; i <= 12; i++) 'Volunteer $i'];
+    String? answer;
+    await t.pumpWidget(MaterialApp(
+      builder: (context, child) =>
+          MediaQuery(data: MediaQuery.of(context).copyWith(textScaler: const TextScaler.linear(2)), child: child!),
+      home: Scaffold(body: Builder(builder: (context) => TextButton(onPressed: () async => answer = await askYourName(context, names), child: const Text('Open')))),
+    ));
+    await t.tap(find.text('Open'));
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+    final last = find.widgetWithText(ChoiceChip, names.last);
+    await t.ensureVisible(last);
+    await t.pumpAndSettle();
+    await t.tap(last);
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+    await t.tap(find.text('Save'));
+    await t.pumpAndSettle();
+    expect(answer, names.last);
   });
 
   testWidgets('Voices, Names list and Using several devices speak in short, plain sentences', (t) async {

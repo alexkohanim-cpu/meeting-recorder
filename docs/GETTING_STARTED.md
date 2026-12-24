@@ -54,7 +54,8 @@ internet). You can record meanwhile; the transcript is written when the models a
 **The summary** is written by itself after the transcript: follow-ups, decisions, open questions, key
 points and topics. Click a line to hear the moment it was said. The app picks the lines by fixed
 rules, so check what matters: **Keep** the suggested follow-ups you want and **Remove** the others.
-**Follow-ups** above the list of meetings shows what is still open from all of them. On a computer
+**Follow-ups** above the list of meetings shows what is still open from all of them, with who has to
+do it. Say there which name is yours, and your own come first. On a computer
 with Ollama, a language model can write a fuller summary; see the end of the
 [README](../README.md#fuller-summaries-by-a-language-model-optional).
 

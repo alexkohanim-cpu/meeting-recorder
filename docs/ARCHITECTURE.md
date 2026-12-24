@@ -74,6 +74,22 @@ owner must be a confirmed or automatic name, and the due day comes from the cite
 `keepEdits` then puts back everything someone changed by hand. `engine/local_recap.dart` is the
 older route through a llama.cpp program named in the environment; it is used when no model is chosen.
 
+## Who has a follow-up
+
+`engine/follow_up_person.dart` is the only place that says so. The summary, the Follow-ups page, the
+list of meetings, filters, counts, the search and copied text all ask it, and get the names the voices
+have now. The `owner` saved with a line is from the day the summary was written, when a voice often had
+no name yet:
+
+- no `owner`: it is worked out from the words the line came from. "I'll send it" belongs to the voice
+  that says it, "Riley, can you send it?" to Riley, "we need to send it" to nobody. Of several
+  sentences the one with the words of the line decides: a promise about something else names nobody.
+- an `owner` equal to the line's `speaker` is the app's own finding, so it follows that voice as well.
+- any other `owner` was typed or picked, and counts as it is. An empty one: someone took the name off.
+
+`ui/you.dart` holds the name of the person using the device. It is one line in the app's settings file,
+which no sync sends anywhere.
+
 ## Exactness
 
 On Linux the Dart engine gives the same words, times, speakers and names as the Python app, bit for

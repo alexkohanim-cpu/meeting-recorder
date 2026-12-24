@@ -9,6 +9,7 @@ import '../engine/meeting_history.dart';
 import '../engine/meeting_notes.dart';
 import 'follow_up_tile.dart';
 import 'follow_ups.dart';
+import 'you.dart';
 
 /// The series a meeting belongs to, and what is still open from the earlier meetings in it.
 Future<void> showMeetingHistory(
@@ -35,6 +36,7 @@ Future<void> showMeetingHistory(
     meetings: () => meetings,
     onChanged: onChanged,
     openMeeting: openMeeting,
+    person: '', // "All follow-ups"
   );
 }
 
@@ -78,7 +80,7 @@ class _HistoryDialogState extends State<_HistoryDialog> {
   String? _label;
   List<(Meeting, List<FollowUp>)> _earlier = const [];
   List<FollowUp> _carried = const [];
-  String? _preview;
+  RecapPreview? _preview;
   final _ticked = <(String, String)>{}; // stay on the list, so a wrong tick can be taken back
   bool _all = false;
   String? _error;
@@ -106,7 +108,15 @@ class _HistoryDialogState extends State<_HistoryDialog> {
       for (final (i, meeting) in previous.indexed)
         (meeting, _all || i < _shown ? readFollowUps(meeting) : const []),
     ];
-    _preview = previous.isEmpty ? null : recapPreview(previous.first);
+    _preview = switch (previous.firstOrNull) {
+      null => null,
+      final latest => previewOf(
+        latest,
+        readMeetingNotes(latest),
+        FollowUpPeople(latest),
+        done: readMeetingHistory(latest).completed,
+      ),
+    };
     if (history.carryovers.isEmpty) {
       _carried = const [];
       return;
@@ -262,8 +272,8 @@ class _HistoryDialogState extends State<_HistoryDialog> {
       (item) => item.open || _ticked.contains((item.meeting.folder, item.line.id)),
     );
     // The main point of the latest one, unless it is a follow-up listed right below.
-    final latest = meeting == _earlier.first.$1 && !open.any((item) => item.line.text == _preview)
-        ? _preview
+    final latest = meeting == _earlier.first.$1 && !open.any((item) => item.line.text == _preview?.text)
+        ? _preview?.shown(You.instance.name)
         : null;
     return [
       ListTile(
@@ -281,9 +291,9 @@ class _HistoryDialogState extends State<_HistoryDialog> {
 
   Widget _followUp(FollowUp item, {bool from = false}) => FollowUpTile(
     key: ValueKey((item.meeting.folder, item.line.id)),
-    line: item.line,
-    done: item.done,
+    item: item,
     today: DateTime.now(),
+    you: You.instance.name,
     from: from ? meetingLabel(item.meeting) : null,
     onDone: (done) {
       _ticked.add((item.meeting.folder, item.line.id));
