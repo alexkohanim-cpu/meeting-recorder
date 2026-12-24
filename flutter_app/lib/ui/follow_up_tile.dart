@@ -165,7 +165,7 @@ class FollowUpTile extends StatelessWidget {
   };
 }
 
-/// Asks what to do, who has it and by when. Null when cancelled.
+/// Asks what to do, who has it and by when. Null when cancelled. [below] adds a field of the caller's own.
 Future<({String text, String? owner, DateTime? due})?> askFollowUp(
   BuildContext context, {
   String title = 'Edit follow-up',
@@ -174,19 +174,21 @@ Future<({String text, String? owner, DateTime? due})?> askFollowUp(
   DateTime? due,
   List<String> people = const [],
   required DateTime today,
+  Widget? below,
 }) => showDialog(
   context: context,
-  builder: (_) => _FollowUpDialog(title, text, owner, due, people, DateTime(today.year, today.month, today.day)),
+  builder: (_) => _FollowUpDialog(title, text, owner, due, people, DateTime(today.year, today.month, today.day), below),
 );
 
 class _FollowUpDialog extends StatefulWidget {
-  const _FollowUpDialog(this.title, this.text, this.owner, this.due, this.people, this.today);
+  const _FollowUpDialog(this.title, this.text, this.owner, this.due, this.people, this.today, this.below);
 
   final String title, text;
   final String? owner;
   final DateTime? due;
   final List<String> people;
   final DateTime today;
+  final Widget? below;
 
   @override
   State<_FollowUpDialog> createState() => _FollowUpDialogState();
@@ -312,6 +314,7 @@ class _FollowUpDialogState extends State<_FollowUpDialog> {
                 ),
               ],
             ),
+            if (widget.below case final below?) ...[const SizedBox(height: 16), below],
           ],
         ),
       ),
