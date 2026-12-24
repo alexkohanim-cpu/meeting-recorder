@@ -80,6 +80,12 @@ void main() {
       }
     });
 
+    test('a procedure read out loud is not a follow-up', () {
+      const step = 'I will update the signed form.';
+      expect(lines([(0, 'We are nearly done. $step')], MeetingNoteKind.action), hasLength(1));
+      expect(lines([(0, 'The customer asks for a refund. $step')], MeetingNoteKind.action), isEmpty);
+    });
+
     test('someone agreeing right after makes a request count', () {
       const ask = (0, 'Can you make a flyer?');
       expect(lines([ask, (1, 'The parking lot was full this morning again.')], MeetingNoteKind.action), isEmpty);
