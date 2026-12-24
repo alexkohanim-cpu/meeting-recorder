@@ -37,13 +37,13 @@ void main() {
   });
 
   test('follow-ups are overdue, due soon, without a day and done', () {
-    final all = meetingFollowUps(meetings);
-    final open = [for (final f in all) if (!f.completed) f.excerpt];
-    expect(all.every((f) => f.sourceCurrent), isTrue);
+    final all = [for (final m in meetings) ...readFollowUps(m).where((f) => f.line.approved)];
+    final open = [for (final f in all) if (!f.done) f.line];
+    expect(all.every((f) => f.line.hasSource), isTrue);
     expect(open.where((e) => e.due?.isBefore(today) ?? false), isNotEmpty);
     expect(open.where((e) => e.due != null && !e.due!.isBefore(today) && e.due!.isBefore(DateTime(2026, 12, 30))), isNotEmpty);
     expect(open.where((e) => e.due == null), isNotEmpty);
-    expect(all.where((f) => f.completed), isNotEmpty);
+    expect(all.where((f) => f.done), isNotEmpty);
     expect(meetings.where((m) => readMeetingNotes(m)?.personalNotes.isNotEmpty ?? false), hasLength(2));
     expect(meetings.expand((m) => readMeetingBookmarks(m.folder)).where((b) => b.note.isNotEmpty), hasLength(3));
   });

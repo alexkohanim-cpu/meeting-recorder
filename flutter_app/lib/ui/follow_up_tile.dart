@@ -57,103 +57,106 @@ class FollowUpTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final quiet = theme.textTheme.bodySmall!.copyWith(color: colors.onSurfaceVariant);
     final suggested = onKeep != null;
     final due = line.due;
     final overdue = due != null && !done && daysUntil(due, today) < 0;
-    final source = [?from, if (onOpen != null && line.hasSource) clock(line.start)].join(' · ');
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
+    final facts = [
+      if (line.owner != null) TextSpan(text: line.owner),
+      if (due != null)
+        TextSpan(
+          text: overdue ? dueText(due, today) : 'Due ${_dueInLine(due)}',
+          style: overdue ? TextStyle(color: colors.error, fontWeight: FontWeight.w600) : null,
+        ),
+      if (from != null) TextSpan(text: from),
+      if (onOpen != null && line.hasSource)
+        TextSpan(text: clock(line.start), style: TextStyle(color: colors.primary)),
+    ];
+    final text = Container(
+      constraints: const BoxConstraints(minHeight: 44),
+      alignment: AlignmentDirectional.centerStart,
+      padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (suggested && onDone == null)
-            const SizedBox(width: 12)
-          else
-            SizedBox.square(
-              dimension: 44,
-              child: Checkbox(
-                value: done,
-                semanticLabel: line.text,
-                onChanged: onDone == null ? null : (value) => onDone!(value ?? false),
-              ),
-            ),
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    line.text,
-                    style: theme.textTheme.bodyMedium!.copyWith(
-                      color: done ? colors.onSurfaceVariant : null,
-                      decoration: done ? TextDecoration.lineThrough : null,
-                    ),
-                  ),
-                  Wrap(
-                    spacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      if (line.owner != null || due != null)
-                        Text.rich(
-                          TextSpan(
-                            children: [
-                              if (line.owner != null) TextSpan(text: line.owner),
-                              if (line.owner != null && due != null) const TextSpan(text: ' · '),
-                              if (due != null)
-                                TextSpan(
-                                  text: overdue ? dueText(due, today) : 'Due ${_dueInLine(due)}',
-                                  style: overdue
-                                      ? TextStyle(color: colors.error, fontWeight: FontWeight.w600)
-                                      : null,
-                                ),
-                            ],
-                          ),
-                          style: quiet,
-                        ),
-                      if (source.isNotEmpty)
-                        onOpen == null
-                            ? Text(source, style: quiet)
-                            : Tooltip(
-                                message: from == null ? 'Listen from here' : 'Open the meeting',
-                                child: TextButton(
-                                  onPressed: onOpen,
-                                  // The theme pads the tap area on phones; the row itself stays low.
-                                  style: TextButton.styleFrom(
-                                    minimumSize: const Size(28, 28),
-                                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                                    textStyle: theme.textTheme.bodySmall,
-                                  ),
-                                  child: Text(source),
-                                ),
-                              ),
-                    ],
-                  ),
-                  if (suggested)
-                    Wrap(
-                      spacing: 8,
-                      children: [
-                        FilledButton.tonal(onPressed: onKeep, child: const Text('Keep')),
-                        if (onEdit != null) TextButton(onPressed: onEdit, child: const Text('Edit')),
-                        if (onRemove != null) TextButton(onPressed: onRemove, child: const Text('Remove')),
-                      ],
-                    ),
-                ],
-              ),
+          Text(
+            line.text,
+            style: theme.textTheme.bodyMedium!.copyWith(
+              height: 1.4,
+              color: done ? colors.onSurfaceVariant : null,
+              decoration: done ? TextDecoration.lineThrough : null,
             ),
           ),
-          if (!suggested && (onEdit != null || onRemove != null))
-            PopupMenuButton<VoidCallback>(
-              tooltip: 'Edit or remove',
-              icon: const Icon(Icons.more_vert),
-              onSelected: (action) => action(),
-              itemBuilder: (_) => [
-                if (onEdit != null) PopupMenuItem(value: onEdit, child: const Text('Edit')),
-                if (onRemove != null) PopupMenuItem(value: onRemove, child: const Text('Remove')),
-              ],
+          if (facts.isNotEmpty)
+            Text.rich(
+              TextSpan(
+                children: [
+                  for (final (i, fact) in facts.indexed) ...[if (i > 0) const TextSpan(text: ' · '), fact],
+                ],
+              ),
+              style: theme.textTheme.bodySmall!.copyWith(color: colors.onSurfaceVariant),
             ),
         ],
+      ),
+    );
+    final keep = FilledButton.tonal(onPressed: onKeep, child: const Text('Keep'));
+    final remove = TextButton(onPressed: onRemove, child: const Text('Remove'));
+    // The whole text opens the moment it was said: a bigger target than the time alone.
+    final words = onOpen == null
+        ? text
+        : Tooltip(
+            message: from == null ? 'Listen from here' : 'Open the meeting',
+            triggerMode: TooltipTriggerMode.manual, // a long press selects the words on a phone
+            child: InkWell(borderRadius: BorderRadius.circular(8), onTap: onOpen, child: text),
+          );
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: LayoutBuilder(
+        builder: (context, size) {
+          final beside = size.maxWidth >= MediaQuery.textScalerOf(context).scale(480);
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (!suggested)
+                SizedBox.square(
+                  dimension: 44,
+                  child: Checkbox(
+                    value: done,
+                    semanticLabel: line.text,
+                    onChanged: onDone == null ? null : (value) => onDone!(value ?? false),
+                  ),
+                ),
+              Expanded(
+                child: suggested && !beside
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          words,
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            child: Wrap(spacing: 8, children: [keep, if (onRemove != null) remove]),
+                          ),
+                        ],
+                      )
+                    : words,
+              ),
+              if (suggested && beside) ...[
+                const SizedBox(width: 8),
+                keep,
+                if (onRemove != null) remove,
+              ],
+              if (!suggested && (onEdit != null || onRemove != null))
+                PopupMenuButton<VoidCallback>(
+                  tooltip: 'Edit or remove',
+                  icon: const Icon(Icons.more_vert),
+                  onSelected: (action) => action(),
+                  itemBuilder: (_) => [
+                    if (onEdit != null) PopupMenuItem(value: onEdit, child: const Text('Edit')),
+                    if (onRemove != null) PopupMenuItem(value: onRemove, child: const Text('Remove')),
+                  ],
+                ),
+            ],
+          );
+        },
       ),
     );
   }

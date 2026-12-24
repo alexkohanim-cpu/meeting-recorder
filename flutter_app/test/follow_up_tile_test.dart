@@ -55,10 +55,10 @@ void main() {
       text: 2,
     );
     expect(tester.takeException(), isNull);
-    expect(find.text('Jordan Lee · Jan 5 · overdue', findRichText: true), findsOneWidget);
+    expect(find.text('Jordan Lee · Jan 5 · overdue · 1:12', findRichText: true), findsOneWidget);
     expect(tester.getSize(find.byType(PopupMenuButton<VoidCallback>)).height, greaterThanOrEqualTo(44));
     await tester.tap(find.byType(Checkbox));
-    await tester.tap(find.text('1:12'));
+    await tester.tap(find.textContaining('1:12', findRichText: true));
     await tester.tap(find.byTooltip('Edit or remove'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Remove'));
