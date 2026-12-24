@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meeting_recorder/engine/meeting_notes.dart';
@@ -89,6 +90,26 @@ void main() {
     await tester.tap(find.text('Remove'));
     await tester.tap(find.byTooltip('Edit'));
     expect(did, ['keep', 'remove', 'edit']);
+  });
+
+  testWidgets('the day of next week can be read when it is chosen, also with large text', (tester) async {
+    await show(
+      tester,
+      Builder(
+        builder: (context) => TextButton(
+          onPressed: () => askFollowUp(context, due: DateTime(2026, 1, 12), today: today),
+          child: const Text('Ask'),
+        ),
+      ),
+      text: 1.4,
+    );
+    await tester.tap(find.text('Ask'));
+    await tester.pumpAndSettle();
+    final label = tester.renderObject<RenderParagraph>(
+      find.descendant(of: find.text('Next week (Mon, Jan 12)'), matching: find.byType(RichText)),
+    );
+    expect(label.didExceedMaxLines, isFalse);
+    expect(label.size.height, greaterThanOrEqualTo(label.textSize.height));
   });
 
   testWidgets('the edit dialog offers people and days, and fits a narrow screen', (tester) async {
