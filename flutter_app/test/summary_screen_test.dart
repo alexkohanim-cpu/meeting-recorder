@@ -83,14 +83,14 @@ void main() {
     summary: short,
   );
 
-  void save(Meeting meeting, {String? model}) => saveMeetingNotes(
+  void save(Meeting meeting, {String? model, String? overview = 'The group planned the spring garden.'}) => saveMeetingNotes(
     meeting,
     MeetingNotes(
       sourceDigest: meetingNotesSourceDigest(meeting),
       template: MeetingNotesTemplate.general,
       revision: quickSummaryRevision,
       model: model,
-      overview: 'The group planned the spring garden.',
+      overview: overview,
       topics: const [MeetingTopic(title: 'Budget and sign up', start: 0), MeetingTopic(title: 'Seed order', start: 180)],
       excerpts: [
         line(1, MeetingNoteKind.decision, 'Use the new sign up form'),
@@ -443,14 +443,26 @@ void main() {
 
     await copy();
     expect(find.textContaining('Summary copied. Paste it'), findsOneWidget);
-    // For someone without the app: the length in words, who was there, and no times in the recording.
+    // For someone without the app: what happened in sentences, then who does what, and nothing else.
+    expect(
+      copied,
+      'Garden planning\nMonday, January 5, 2026, 9:00 AM · 10 min\n\n'
+      'The group planned the spring garden.\n\n'
+      'Follow-ups\n- Send the budget to Riley (Jordan Lee)\n\n'
+      'Possible follow-ups (not confirmed)\n- Print the posters for the reading day\n\n'
+      'This summary was made automatically, so a line can be wrong.\n',
+    );
+
+    // Every list of the page is one more tap.
+    await tester.tap(find.byTooltip('Summary options'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Copy every list'));
+    await tester.pumpAndSettle();
     expect(copied, startsWith('Garden planning\nMonday, January 5, 2026, 9:00 AM · 10 min\nPeople: Jordan Lee\n\nThe group planned'));
-    expect(copied!.split('\n').skip(2).join('\n'), isNot(contains(RegExp(r'\d:\d\d'))));
+    expect(copied!.split('\n').skip(2).join('\n'), isNot(contains(RegExp(r'\d:\d\d'))), reason: 'no times in the recording');
     expect(copied, contains('\nFollow-ups\n- Send the budget to Riley (Jordan Lee)\n\nDecisions\n- Use the new sign up form\n'));
     expect(copied, contains('\nOpen questions\n- Who has the key for the garden shed? (Jordan Lee)\n'));
-    expect(copied, contains('\nPossible follow-ups (not confirmed)\n- Print the posters for the reading day\n'));
     expect(copied, contains('\nTopics\n- Budget and sign up\n- Seed order\n'));
-    expect(copied, endsWith('\n\nThis summary was made automatically, so a line can be wrong.\n'));
 
     await tester.tap(find.byType(Checkbox));
     await tester.enterText(find.byType(TextField), 'Bring gloves');
@@ -467,7 +479,20 @@ void main() {
     updateMeetingNote(meeting, noteId(0, said[0]), (line) => line.copyWith(approved: false, due: DateTime(2026, 1, 9)));
     final text = exportMeetingNotes(meeting, saved());
     expect(text, isNot(contains('\nFollow-ups\n')));
-    expect(text, contains('\nPossible follow-ups (not confirmed)\n- Send the budget to Riley (Jordan Lee, due Fri, Jan 9)\n'));
+    expect(text, contains('\nFollow-ups (not confirmed)\n- Send the budget to Riley (Jordan Lee, due Fri, Jan 9)\n'));
+  });
+
+  testWidgets('without a model the app says in a sentence who met and what about', (tester) async {
+    final meeting = write();
+    save(meeting, overview: null);
+    await show(tester);
+    const opening = 'Jordan Lee and 1 other talked for 10 minutes. They talked about budget and sign up and seed order.';
+    expect(find.text(opening), findsOneWidget);
+    final text = exportMeetingNotes(meeting, saved());
+    expect(text, startsWith('Garden planning\nMonday, January 5, 2026, 9:00 AM · 10 min\n'));
+    expect(text, contains('\n\n$opening\n\nFollow-ups\n'));
+    // Sentences the app picked out of the talk stay on the page: on paper nobody can tell what they are about.
+    expect(text, isNot(contains('supplier moved')));
   });
 
   testWidgets('the menu of the summary does not look like the menu of the meeting', (tester) async {
@@ -486,7 +511,7 @@ void main() {
     await show(tester);
     expect(find.textContaining('Written by made-up 20b'), findsOneWidget);
     await show(tester, meeting: write([...said, 'One more thing.']));
-    expect(find.text('The transcript changed after this was written.'), findsOneWidget);
+    expect(find.text('Names or words changed after this was written.'), findsOneWidget);
     expect(saved().model, 'made-up:20b');
     await tester.tap(find.text('Write again'));
     await tester.pumpAndSettle();
@@ -506,15 +531,26 @@ void main() {
     });
     tearDown(() => SummaryModel.instance = before);
 
-    testWidgets('one tap writes a fuller summary, the page says how far it is, and it can do every meeting', (tester) async {
+    final offered = find.textContaining('This computer can write a real summary of every meeting');
+
+    testWidgets('one tap turns on real summaries: this one starts, and the older ones are asked about', (tester) async {
+      var asked = 0;
+      model
+        ..olderCount = (() => 4)
+        ..writeOlder = (() => asked++);
       save(write());
       await show(tester);
       await tester.pump();
-      expect(find.textContaining('made-up 20b on this computer can write a fuller summary'), findsOneWidget);
-      await tester.tap(find.text('Write a fuller summary'));
+      expect(offered, findsOneWidget);
+      await tester.tap(find.text('Turn on'));
       await tester.pump();
-      expect(settings, [('made-up:20b', false)]);
-      expect(find.textContaining('can write a fuller summary'), findsNothing);
+      expect(settings, [('made-up:20b', true)]);
+      expect(model.automatic, isTrue);
+      expect(offered, findsNothing);
+      expect(find.textContaining('3 more meetings of the last two months'), findsOneWidget);
+      await tester.tap(find.text('Write them'));
+      await tester.pump();
+      expect((asked, find.text('Write them').evaluate().length), (1, 0));
       expect(find.text('made-up 20b is writing the summary. You can keep working.'), findsOneWidget);
       expect(find.text('Starting the model…'), findsOneWidget);
       model.made.step(1, 1);
@@ -529,12 +565,44 @@ void main() {
       expect(find.text('The garden opens in April.'), findsOneWidget);
       expect(find.textContaining('Written by made-up 20b on your computer'), findsOneWidget);
       expect(saved().excerpts.where((line) => line.approved), hasLength(1), reason: 'what was kept stays');
-      await tester.ensureVisible(find.text('Do this after every meeting'));
-      await tester.tap(find.text('Do this after every meeting'));
-      await tester.pump();
-      expect(model.automatic, isTrue);
-      expect(find.text('Do this after every meeting'), findsNothing);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('once it is on, a meeting without a real summary gets one by itself, and Stop means stop', (tester) async {
+      model.choose('made-up:20b');
+      save(write());
+      await show(tester);
+      expect(model.run, isNull, reason: 'someone may only look something up');
+      await tester.pump(const Duration(seconds: 2));
+      expect(model.run, isNotNull);
+      await tester.pump();
+      await tester.tap(find.text('Stop'));
+      await tester.pump();
+      await show(tester);
+      await tester.pump(const Duration(seconds: 5));
+      expect(model.run, isNull);
+    });
+
+    testWidgets('corrected names get a new summary, and what is typed meanwhile is no error', (tester) async {
+      model.choose('made-up:20b');
+      save(write(), model: 'made-up:20b');
+      await show(tester);
+      await tester.pump(const Duration(seconds: 5));
+      expect(model.run, isNull, reason: 'nothing changed');
+      await show(tester, meeting: write([...said, 'One more thing.']));
+      expect(find.textContaining('A new one is written when you leave this meeting.'), findsOneWidget);
+      expect(find.text('Write it now'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+      expect(model.run, isNotNull);
+      write([...said, 'One more thing.', 'And another.']);
+      await tester.runAsync(() async {
+        model.made.go.complete();
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pump();
+      expect(model.run, isNull);
+      expect(find.textContaining('changed while'), findsNothing);
+      expect(saved().overview, 'The group planned the spring garden.');
     });
 
     testWidgets('no thanks is remembered, and the settings stay one tap away', (tester) async {
@@ -544,7 +612,7 @@ void main() {
       await tester.tap(find.text('No thanks'));
       await tester.pump();
       expect(settings, ['no thanks']);
-      expect(find.textContaining('can write a fuller summary'), findsNothing);
+      expect(offered, findsNothing);
       expect(find.text('Get better summaries'), findsOneWidget);
     });
 
@@ -553,7 +621,7 @@ void main() {
         save(write());
         await show(tester, size: const Size(360, 1200), text: 2, dark: dark);
         await tester.pump();
-        expect(find.text('Write a fuller summary'), findsOneWidget);
+        expect(find.text('Turn on'), findsOneWidget);
         expect(tester.takeException(), isNull);
         await expectLater(tester, meetsGuideline(textContrastGuideline));
       });

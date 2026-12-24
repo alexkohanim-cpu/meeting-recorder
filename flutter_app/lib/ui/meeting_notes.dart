@@ -54,8 +54,10 @@ class _MeetingSummaryState extends State<MeetingSummary> {
   bool writing = false; // the quick summary is being put together
   String? tried; // the transcript the quick summary was already tried on
   bool modelWasWriting = false;
+  int older = 0; // other meetings without a real summary, asked about once
   bool modelsHere = false; // this computer has a language model, but none is chosen yet
   LocalModel? better; // the one to offer
+  List<LocalModel> installed = const [];
   bool allSuggested = false; // every suggested follow-up is shown, not just the first few
   String? problem;
 
@@ -81,10 +83,11 @@ class _MeetingSummaryState extends State<MeetingSummary> {
     models.addListener(onModel);
     modelWasWriting = run != null;
     ensureSummary();
-    if (!onMobile && models.writer() == null) {
+    if (!onMobile && models.offer) {
       models.installed().then((found) {
         if (!mounted || found.isEmpty) return;
         setState(() {
+          installed = found;
           modelsHere = true;
           better = found.where((model) => model.suggested).firstOrNull;
         });
@@ -110,6 +113,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
   @override
   void dispose() {
     models.removeListener(onModel);
+    soon?.cancel();
     leaving = true;
     keepMine();
     saveMine?.cancel();
@@ -120,7 +124,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
 
   /// Everything on this page, read from the meeting's folder once per change and never while building.
   void load() {
-    notes = readMeetingNotes(meeting);
+    notes = readMeetingNotes(meeting)?.named(meeting);
     done = readMeetingHistory(meeting).completed;
     try {
       marks = readMeetingBookmarks(meeting.folder);
@@ -163,12 +167,30 @@ class _MeetingSummaryState extends State<MeetingSummary> {
 
   /// Write the quick summary without being asked when there is none, when the transcript changed since,
   /// or when an older version of the app wrote it. One written by a model is only replaced on request.
+  /// Then the model writes the real one, for someone who has that turned on.
   void ensureSummary() {
-    if (writing || run != null || !widget.canEdit || !needsQuickSummary(meeting, notes)) return;
+    if (writing || run != null || !widget.canEdit) return;
+    if (!needsQuickSummary(meeting, notes)) return ensureAccount();
     final transcript = meetingNotesSourceDigest(meeting);
     if (tried == transcript) return;
     tried = transcript;
     writeQuick();
+  }
+
+  /// Transcripts whose summary was started here by itself: once each, so that Stop means stop.
+  static final started = <String>{};
+  String get thisOne => '${meeting.folder} ${meetingNotesSourceDigest(meeting)}';
+  Timer? soon;
+
+  /// Someone who only looks something up in the transcript is gone before the model has started.
+  void ensureAccount() {
+    bool needed() => models.automatic && models.run == null && notes != null && (notes!.model == null || stale);
+    if (!needed() || meeting.turns.isEmpty || (soon?.isActive ?? false)) return;
+    final folder = meeting.folder;
+    soon = Timer(const Duration(seconds: 2), () {
+      if (!mounted || meeting.folder != folder || !widget.canEdit || models.recording() || !needed()) return;
+      if (!started.contains(thisOne)) writeWithModel(asked: false);
+    });
   }
 
   Future<void> writeQuick([MeetingNotesTemplate? template]) async {
@@ -198,14 +220,17 @@ class _MeetingSummaryState extends State<MeetingSummary> {
     }
   }
 
-  Future<void> writeWithModel() async {
+  /// Without [asked] nobody waits for it: when names or words change meanwhile, it is written again after
+  /// the meeting is closed.
+  Future<void> writeWithModel({bool asked = true}) async {
     final changed = widget.onChanged, about = meeting.folder;
+    started.add(thisOne);
     setState(() => problem = null);
     final went = await models.write(meeting);
     changed();
     if (!mounted || meeting.folder != about) return;
     setState(() {
-      problem = went;
+      problem = !asked && went == SummaryModel.changedMeanwhile ? null : went;
       load();
     });
   }
@@ -224,7 +249,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
         to,
         (current) => (current ?? generateMeetingNotes(to)).copyWith(personalNotes: text),
       );
-      if (about == null) notes = saved;
+      if (about == null) notes = saved?.named(meeting);
       WidgetsBinding.instance.addPostFrameCallback((_) => changed());
     } catch (error) {
       unsaved[to.folder] = text;
@@ -369,9 +394,11 @@ class _MeetingSummaryState extends State<MeetingSummary> {
 
   String get asText => exportMeetingNotes(meeting, notes!, done: done, marks: marks);
 
-  Future<void> copy() async {
+  Future<void> copy({bool everything = false}) async {
     keepMine();
-    await Clipboard.setData(ClipboardData(text: asText));
+    await Clipboard.setData(
+      ClipboardData(text: exportMeetingNotes(meeting, notes!, done: done, marks: marks, everything: everything)),
+    );
     final own = notes!.personalNotes.trim().isNotEmpty || marks.any((mark) => mark.note.isNotEmpty);
     say('Summary copied${own ? ', with your notes at the end' : ''}. Paste it into an e-mail or a document.');
   }
@@ -440,8 +467,10 @@ class _MeetingSummaryState extends State<MeetingSummary> {
                   )
                 else if (stale && current.model != null && run == null)
                   notice(context)
-                else if (better != null && models.offer && models.writer() == null && widget.canEdit)
-                  offer(context, better!),
+                else if (canOffer case final model? when models.offer && run == null && widget.canEdit)
+                  offer(context, model)
+                else if (older > 0)
+                  offerOlder(context),
               ]),
               if (wide)
                 SliverPadding(
@@ -515,6 +544,8 @@ class _MeetingSummaryState extends State<MeetingSummary> {
               icon: const Icon(Icons.tune), // the meeting's own ⋮ menu is right above it
               onSelected: (action) => action(),
               itemBuilder: (_) => [
+                if (current != null)
+                  PopupMenuItem(value: () => copy(everything: true), child: const Text('Copy every list')),
                 PopupMenuItem(
                   enabled: free && going == null,
                   value: writeAgain,
@@ -559,7 +590,13 @@ class _MeetingSummaryState extends State<MeetingSummary> {
                   ],
                 ),
               ),
-              TextButton(onPressed: models.stop, child: const Text('Stop')),
+              TextButton(
+                onPressed: () {
+                  started.add(thisOne);
+                  models.stop();
+                },
+                child: const Text('Stop'),
+              ),
             ],
           ),
           LinearProgressIndicator(value: going.total > 0 ? (going.step / going.total).clamp(0, 1) : null),
@@ -568,8 +605,46 @@ class _MeetingSummaryState extends State<MeetingSummary> {
     );
   }
 
-  /// Said once, on the first summary: most people would never look for this in a menu.
-  Widget offer(BuildContext context, LocalModel model) {
+  /// Said until someone answers: most people would never look for this in a menu.
+  Widget offer(BuildContext context, LocalModel model) => _card(
+    context,
+    'This computer can write a real summary of every meeting: who met, what was decided, who does what '
+    'and what is still open. ${model.label} writes it here in a few minutes. Nothing is sent anywhere.',
+    [
+      TextButton(onPressed: models.declineOffer, child: const Text('No thanks')),
+      TextButton(
+        onPressed: () {
+          models.choose(model.name, automatic: true);
+          final here = notes?.model == null;
+          final others = models.olderCount() - (here ? 1 : 0);
+          if (others > 0) setState(() => older = others);
+          if (here) writeWithModel();
+        },
+        child: const Text('Turn on'),
+      ),
+    ],
+  );
+
+  /// Right after it was turned on.
+  Widget offerOlder(BuildContext context) => _card(
+    context,
+    older == 1
+        ? 'One more meeting of the last two months has only a list of sentences. Write its summary too?'
+        : '$older more meetings of the last two months have only a list of sentences. Write their summaries too? '
+              'It goes on in the background while the app is open.',
+    [
+      TextButton(onPressed: () => setState(() => older = 0), child: const Text('Only new ones')),
+      TextButton(
+        onPressed: () {
+          models.writeOlder();
+          setState(() => older = 0);
+        },
+        child: Text(older == 1 ? 'Write it' : 'Write them'),
+      ),
+    ],
+  );
+
+  Widget _card(BuildContext context, String text, List<Widget> buttons) {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: _inset.copyWith(top: 12),
@@ -583,30 +658,22 @@ class _MeetingSummaryState extends State<MeetingSummary> {
             children: [
               Padding(
                 padding: const EdgeInsets.only(right: 8),
-                child: Text(
-                  '${model.label} on this computer can write a fuller summary. It takes a few minutes, and your meeting is not sent anywhere for it.',
-                  style: TextStyle(color: scheme.onSecondaryContainer),
-                ),
+                child: Text(text, style: TextStyle(color: scheme.onSecondaryContainer)),
               ),
-              Wrap(
-                alignment: WrapAlignment.end,
-                children: [
-                  TextButton(onPressed: models.declineOffer, child: const Text('No thanks')),
-                  TextButton(
-                    onPressed: () {
-                      models.choose(model.name, automatic: false);
-                      writeWithModel();
-                    },
-                    child: const Text('Write a fuller summary'),
-                  ),
-                ],
-              ),
+              Wrap(alignment: WrapAlignment.end, children: buttons),
             ],
           ),
         ),
       ),
     );
   }
+
+  /// The model to offer: the one already chosen, else the best one here.
+  LocalModel? get canOffer => meeting.turns.isEmpty
+      ? null
+      : models.chosen == null
+      ? better
+      : installed.where((model) => model.name == models.chosen).firstOrNull;
 
   void writeAgain() => notes?.model != null && models.writer() != null ? writeWithModel() : writeQuick();
 
@@ -623,11 +690,13 @@ class _MeetingSummaryState extends State<MeetingSummary> {
             children: [
               Expanded(
                 child: Text(
-                  'The transcript changed after this was written.',
+                  models.automatic
+                      ? 'Names or words changed after this was written. A new one is written when you leave this meeting.'
+                      : 'Names or words changed after this was written.',
                   style: TextStyle(color: scheme.onSecondaryContainer),
                 ),
               ),
-              TextButton(onPressed: widget.canEdit ? writeAgain : null, child: const Text('Write again')),
+              TextButton(onPressed: widget.canEdit ? writeAgain : null, child: Text(models.automatic ? 'Write it now' : 'Write again')),
             ],
           ),
         ),
@@ -656,10 +725,10 @@ class _MeetingSummaryState extends State<MeetingSummary> {
       onOpen: line.hasSource ? () => widget.onOpenSource(line.start) : null,
     );
     return [
-      if (current.overview case final text? when text.trim().isNotEmpty)
+      for (final paragraph in _paragraphs(current))
         Padding(
           padding: _inset.copyWith(top: 12),
-          child: Text(text, style: theme.textTheme.bodyLarge?.copyWith(height: 1.45)),
+          child: Text(paragraph, style: theme.textTheme.bodyLarge?.copyWith(height: 1.5)),
         ),
       ..._section(
         MeetingNoteKind.action.label,
@@ -707,6 +776,13 @@ class _MeetingSummaryState extends State<MeetingSummary> {
             current.ofKind(kind).isNotEmpty)
           ..._section(kind.label, children: [for (final line in current.ofKind(kind)) row(line)]),
     ];
+  }
+
+  /// What happened, in sentences: from the model, else what the app can say by itself.
+  List<String> _paragraphs(MeetingNotes current) {
+    final account = current.overview?.trim() ?? '';
+    final text = account.isEmpty ? openingText(meeting, current) : account;
+    return [for (final part in text.split(RegExp(r'\n\s*\n'))) if (part.trim().isNotEmpty) part.trim()];
   }
 
   List<Widget> points(MeetingNotes current) => [

@@ -17,10 +17,12 @@ class _SummarySettingsState extends State<_SummarySettings> {
   final settings = SummaryModel.instance;
   List<LocalModel>? models; // null while looking
   bool all = false;
+  int older = 0;
 
   @override
   void initState() {
     super.initState();
+    older = settings.olderCount();
     _look();
   }
 
@@ -132,6 +134,27 @@ class _SummarySettingsState extends State<_SummarySettings> {
                         value: settings.automatic,
                         onChanged: chosen == null ? null : (on) => settings.choose(chosen, automatic: on),
                       ),
+                      if (settings.automatic && older > 0)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: Wrap(
+                            spacing: 8,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                older == 1 ? '1 meeting of the last two months has no real summary yet.' : '$older meetings of the last two months have no real summary yet.',
+                                style: quiet,
+                              ),
+                              TextButton(
+                                onPressed: () {
+                                  settings.writeOlder();
+                                  setState(() => older = 0);
+                                },
+                                child: Text(older == 1 ? 'Write it' : 'Write them'),
+                              ),
+                            ],
+                          ),
+                        ),
                     ],
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),

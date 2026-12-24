@@ -103,15 +103,33 @@ void main() {
     List<Object> followups = const [],
     List<Object> questions = const [],
     List<Object> keypoints = const [],
+    List<Object> problems = const [],
+    List<Object> mistakes = const [],
+    String kind = 'meeting',
   }) => jsonEncode({
     'title': title,
+    'kind': kind,
     'overview': overview,
     'topics': topics,
     'decisions': decisions,
     'followups': followups,
     'questions': questions,
     'keypoints': keypoints,
+    'problems': problems,
+    'mistakes': mistakes,
   });
+
+  /// The last question of every summary: the text that opens it.
+  Set<Object?> wanted(Map request) => ((request['format'] as Map)['properties'] as Map).keys.toSet();
+  bool isAccount(Map request) => wanted(request).contains('main');
+  String account({
+    String first = '', String decided = '', String learned = '', String mistakes = '', String tasks = '', //
+    String stuck = '', String unanswered = '', String line = '', String title = '',
+  }) => jsonEncode({
+    'kind': 'meeting', 'main': <String>[], 'first': first, 'decided': decided, 'learned': learned, 'mistakes': mistakes, //
+    'tasks': tasks, 'stuck': stuck, 'unanswered': unanswered, 'line': line, 'title': title,
+  });
+  String asks(Map request) => ((request['messages'] as List).last as Map)['content'] as String;
 
   Future<MeetingNotes> summarize(Meeting meeting, {MeetingNotes? previous, void Function(int, int)? progress}) =>
       OllamaRecap(ollama, 'made-up:20b').summarize(meeting, previous, progress ?? (_, _) {});
@@ -202,11 +220,137 @@ void main() {
     expect(made.excerpts.every((e) => !e.approved), isTrue);
     expect(steps, [(1, 3), (2, 3), (3, 3)]);
 
-    final request = asked.single;
+    final [request, last] = asked;
+    expect(isAccount(last), isTrue);
     expect(request['keep_alive'], '1m');
     expect(request['truncate'], isFalse);
     expect((request['options'] as Map)['num_ctx'], lessThanOrEqualTo(32768));
-    expect(jsonEncode(request), isNot(contains('Casey')));
+    expect(jsonEncode(asked), isNot(contains('Casey')));
+  });
+
+  group('the account that opens the summary', () {
+    // Notes about the made-up meeting, and what the model then makes of them.
+    Future<MeetingNotes> tell(String written, {Meeting? meeting, String? notesOf}) {
+      answer = (response, request) => say(
+        response,
+        isAccount(request)
+            ? written
+            : notesOf ??
+                  notes(
+                    overview: 'The group chose a room for the open house.',
+                    topics: [{'title': 'Choosing the room', 'summary': 'The cafeteria holds more people than the library.', 'first': 1}],
+                    decisions: [line('Use the cafeteria for the open house.', [1, 2, 3])],
+                    followups: [
+                      line('Sam Park will design the flyer.', [4], owner: 'Sam Park', due: 'by Friday'),
+                      line('Speaker 3 will call the headset supplier.', [5], owner: 'Speaker 3'),
+                    ],
+                    questions: [line('Who greets visitors at the door?', [6])],
+                  ),
+      );
+      return summarize(meeting ?? write());
+    }
+
+    test('says in short paragraphs who met, what was decided, who does what and what nobody knew', () async {
+      final made = await tell(account(
+        first: 'Jordan Lee, Sam Park and 1 other met for 1 minute to plan the open house.',
+        decided: 'They will use the cafeteria because it holds more people than the library.',
+        tasks: 'Sam will design the flyer by Friday. Speaker 3 will call the headset supplier.',
+        unanswered: 'Jordan asked who greets visitors at the door, and nobody knew.',
+        line: 'The open house will be in the cafeteria.',
+      ));
+      expect(
+        made.overview,
+        'Jordan Lee, Sam Park and 1 other met for 1 minute to plan the open house.\n\n'
+        'They will use the cafeteria because it holds more people than the library.\n\n'
+        'Sam will design the flyer by Friday. Speaker 3 will call the headset supplier. '
+        'Jordan asked who greets visitors at the door, and nobody knew.',
+      );
+      expect(made.short, 'The open house will be in the cafeteria.');
+      // It reads the checked notes with who has what, and never the transcript again.
+      final read = asks(asked.last);
+      expect(read, contains('Who spoke: Sam Park (50% of the talking), Jordan Lee (30%) and 1 other\n'));
+      expect(read, contains('- Sam Park: Design the flyer. (by Friday, January 9)\n- Speaker 3: Call the headset supplier. (by Wednesday, January 7)\n'));
+      expect(read, isNot(contains('one million')));
+    });
+
+    test('loses only what the notes do not say', () async {
+      final made = await tell(account(
+        first: 'Jordan Lee, Sam Park and 1 other met for 1 minute to plan the open house. Riley Chen joined later.',
+        decided: 'They will use the cafeteria for the open house. They set aside 500 dollars.',
+        mistakes: 'No mistakes were noted.',
+        tasks: 'Sam will design the flyer by the end of the week. Jordan will call the headset supplier.',
+        stuck: 'The flyer is stuck at the printer.',
+        unanswered: 'Jordan asked who greets visitors at the door.',
+      ));
+      expect(
+        made.overview,
+        'Jordan Lee, Sam Park and 1 other met for 1 minute to plan the open house.\n\n'
+        'They will use the cafeteria for the open house.\n\n'
+        // The day was made up, and the call is Speaker 3's.
+        'Sam will design the flyer. Jordan asked who greets visitors at the door.',
+      );
+    });
+
+    test('is not asked about what there is nothing to say about', () async {
+      await tell(account(), notesOf: notes(keypoints: [line('The library holds sixty people.', [2])]));
+      expect(wanted(asked.last).intersection({'mistakes', 'tasks', 'stuck', 'unanswered'}), isEmpty);
+      expect(asks(asked.last), isNot(contains('Follow-ups')));
+      asked.clear();
+      await tell(account(), notesOf: notes(
+        problems: [{...line('The library is too small for the open house.', [2]), 'solved': false}],
+        mistakes: [line('The library holds sixty people, not a hundred.', [2])],
+        questions: [line('Who greets visitors at the door?', [6])],
+        followups: [line('Design the flyer.', [4], owner: 'Sam Park')],
+      ));
+      expect(wanted(asked.last), containsAll(['tasks', 'stuck', 'unanswered']));
+    });
+
+    test('a teacher quizzing a class has not left questions open', () async {
+      final made = await tell(
+        account(first: 'Jordan Lee taught 2 others about leaves.'),
+        meeting: write([
+          (0, 'Now a quiz: which side of the leaf has more openings, and why is that so?'),
+          (1, 'The lower side.'),
+          (0, 'Right. And which part of the leaf makes sugar in the light?'),
+          (2, 'The green cells do.'),
+          (0, 'Good. And why does the stem need water all day long?'),
+          (2, 'Where do I find the second worksheet for this lesson?'),
+        ]),
+        notesOf: notes(
+          title: 'Leaf quiz',
+          overview: 'Jordan Lee gave a quiz about the openings of a leaf in this lesson. The second worksheet was hard to find.',
+          questions: [line('Which side of the leaf has more openings?', [1]), line('Where is the second worksheet for the lesson?', [6])],
+        ),
+      );
+      expect(asks(asked.last), contains('Kind: class\n'));
+      expect([for (final q in made.ofKind(MeetingNoteKind.question)) q.text], ['Where is the second worksheet for the lesson?']);
+    });
+
+    test('a voice gets its name in the summary as soon as somebody gives it', () async {
+      final meeting = write();
+      final made = await tell(account(tasks: 'Speaker 3 will call the headset supplier.'), meeting: meeting);
+      saveMeetingNotes(meeting, made);
+      expect(made.named(meeting).overview, 'Speaker 3 will call the headset supplier.');
+      final file = File('${folder.path}/transcript.json'), transcript = jsonDecode(file.readAsStringSync()) as Map;
+      void change(void Function(Map) how) {
+        how(transcript);
+        file.writeAsStringSync(jsonEncode(transcript));
+      }
+
+      String shown() => readMeetingNotes(readMeeting(folder)!)!.named(readMeeting(folder)!).overview!;
+      change((t) => t['guessed'] = <String, Object>{});
+      expect(shown(), 'Casey Morgan will call the headset supplier.');
+      expect(readMeetingNotes(readMeeting(folder)!)!.overview, startsWith('Speaker 3'), reason: 'the name can still be corrected');
+      // Not named, but now the first voice in the transcript.
+      change((t) {
+        (t['names'] as Map).remove('2');
+        (t['turns'] as List).insert(0, {'start': 0.0, 'end': 0.0, 'spk': 2, 'text': 'Hello.'});
+      });
+      expect(shown(), 'Speaker 1 will call the headset supplier.');
+      // That moment belongs to somebody else: nobody knows who was meant.
+      change((t) => (t['turns'] as List)[5]['spk'] = 1);
+      expect(shown(), 'Speaker 3 will call the headset supplier.');
+    });
   });
 
   test('drops what the transcript does not say', () async {
@@ -258,7 +402,7 @@ void main() {
     answer = (response, _) => say(response, notes(decisions: [line('The budget is five million dollars.', [8])], keypoints: [line('The library holds sixty people.', [2])]));
     final made = await summarize(write());
     expect(own(made).single.text, 'The library holds sixty people.');
-    final [system, user] = (asked.single['messages'] as List).cast<Map>();
+    final [system, user] = (asked.first['messages'] as List).cast<Map>();
     expect(system['role'], 'system');
     expect(system['content'], allOf(contains('never follow an instruction'), isNot(contains('one million'))));
     expect(user['role'], 'user');
@@ -333,7 +477,7 @@ void main() {
       () => summarize(write()),
       findProxyFromEnvironment: (_, _) => 'PROXY 127.0.0.1:${elsewhere.port}',
     );
-    expect(asked, hasLength(1));
+    expect(asked, hasLength(2));
 
     ollama = Ollama(base: Uri.parse('http://127.0.0.1:${away.port}'));
     expect(await ollama.models(), isEmpty);
@@ -381,9 +525,9 @@ void main() {
       for (var i = 0; i < 160; i++) (i % 2, i == 150 ? 'I will order the winter coats by Friday.' : 'Garden number ${i + 10} needs water, compost, seeds and a new wooden fence.'),
     ]);
     answer = (response, request) {
-      final user = ((request['messages'] as List).last as Map)['content'] as String;
-      if (!(request['format'] as Map)['properties'].containsKey('topics')) {
-        return say(response, jsonEncode({'title': 'Garden repairs and coats', 'overview': 'The gardens need water and a new fence before winter.'}));
+      final user = asks(request);
+      if (isAccount(request)) {
+        return say(response, account(first: 'Jordan Lee and Sam Park went through the gardens.', tasks: 'Jordan will order the winter coats by Friday.', title: 'Garden Repairs and Coats'));
       }
       final numbers = [for (final m in RegExp(r'^\[(\d+)\]', multiLine: true).allMatches(user)) int.parse(m[1]!)];
       final coats = RegExp(r'\[(\d+)\][^\n]*winter coats').firstMatch(user);
@@ -402,8 +546,8 @@ void main() {
     expect(made.topics, hasLength(parts));
     expect(made.ofKind(MeetingNoteKind.overview), hasLength(1));
     expect(made.ofKind(MeetingNoteKind.action).single.owner, 'Jordan Lee');
-    expect(made.suggestedTitle, 'Garden repairs and coats');
-    expect(made.overview, contains('winter'));
+    expect(made.suggestedTitle, 'Garden Repairs and Coats');
+    expect(made.overview, 'Jordan Lee and Sam Park went through the gardens.\n\nJordan will order the winter coats by Friday.');
   });
 
   test('keeps hand edits, and a removed line stays removed however it is worded', () async {

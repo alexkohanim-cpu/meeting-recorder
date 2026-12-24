@@ -96,7 +96,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _stopPreview('Live text is off to save memory. Everything is still being recorded.');
   }
 
-  void _retryAfterClosingMeeting() {
+  /// [left] was on the screen until now: names or words may be different from what its summary says.
+  void _retryAfterClosingMeeting([String? left]) {
+    final meeting = meetings.where((m) => m.id == left).firstOrNull;
+    if (meeting != null) _summaries.changed(meeting.folder);
     if (meetingSync?.waiting == true || meetingSync?.busy == true) meetingSync?.soon();
   }
 
@@ -196,13 +199,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 ));
     Navigator.of(context).push(page).whenComplete(() {
       if (_page != page) return; // the meeting is still open, beside the list
+      final left = _pageOpen;
       _page = null;
       _pageOpen = null;
       _place = null;
       _opened();
       if (!mounted) return;
       unawaited(player.unload()); // the list has no button to stop it
-      _retryAfterClosingMeeting();
+      _retryAfterClosingMeeting(left);
     });
   }
 
@@ -221,7 +225,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   /// [find]: the words a search found, for the meeting to show.
   void _open(Meeting meeting, {double? seconds, String? find}) {
-    if (selected != meeting.id) _retryAfterClosingMeeting();
+    final before = _pageOpen ?? selected;
     setState(() {
       selected = meeting.id;
       if (_pageOpen != null) _pageOpen = meeting.id;
@@ -230,6 +234,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           ? null
           : (id: meeting.id, seconds: seconds, serial: ++_passageSerial);
     });
+    if (before != meeting.id) _retryAfterClosingMeeting(before);
     if (!_wide && _pageOpen == null) return openPage(meeting);
     if (_wide) _meetingFocus.requestFocus(); // before the meeting is built, so it can take the keys itself
   }
@@ -285,7 +290,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       setState(() {});
       _summaries.look();
     });
-    SummaryModel.instance.recording = () => recorder?.busy ?? false;
+    SummaryModel.instance
+      ..recording = (() => recorder?.busy ?? false)
+      ..olderCount = (() => _withoutAccount().length)
+      ..writeOlder = (() => setState(() => _summaries.addOlder([for (final m in _withoutAccount()) m.folder])));
     () async {
       final p = await Paths.resolve();
       final s = await Settings.load();
@@ -478,11 +486,39 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     model: SummaryModel.instance,
     recording: () => recorder?.busy ?? false,
     transcribing: () => jobs.isNotEmpty || _settling,
+    open: (folder) => pth.basename(folder) == (_wide ? selected : _pageOpen),
     onWait: () => toast('The summary will be written when the recording is over.'),
     onDone: (meeting, error) {
       if (error != null) toast('${meeting.title}: $error');
       refresh();
       meetingSync?.soon();
+    },
+  );
+
+  /// Meetings of the last two months that only have a list of sentences, newest first.
+  List<Meeting> _withoutAccount() {
+    final since = DateTime.now().subtract(const Duration(days: 60));
+    return [
+      for (final m in meetings)
+        if (m.started.isAfter(since) && m.working == null && m.turns.isNotEmpty && !hasAccount(m)) m,
+    ];
+  }
+
+  /// How far the older summaries are, for as long as it takes.
+  Widget _olderProgress(BuildContext context) => ListenableBuilder(
+    listenable: SummaryModel.instance,
+    builder: (context, _) {
+      final older = _summaries.older;
+      if (older == null) return const SizedBox.shrink();
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 8, 0),
+        child: Row(children: [
+          Expanded(
+            child: Text('Writing summaries: ${older.done} of ${older.all} done', style: Theme.of(context).textTheme.bodySmall),
+          ),
+          TextButton(onPressed: () => setState(_summaries.stopOlder), child: const Text('Stop')),
+        ]),
+      );
     },
   );
 
@@ -1127,6 +1163,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             if (_modelsMissing && allJob == null) modelsCard(context),
             if (recovered.isNotEmpty) recoveredCard(context),
             if (unwritten.isNotEmpty) _unwrittenLine(context, unwritten),
+            _olderProgress(context),
           ],
           empty: reading
               ? const Padding(padding: EdgeInsets.all(32), child: Center(child: Text('Opening your meetings…')))
@@ -1174,7 +1211,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         if (!mounted || selected != m.id) return;
         _place = null;
         setState(() => selected = null);
-        _retryAfterClosingMeeting();
+        _retryAfterClosingMeeting(m.id);
       },
       onOpenSeries: () => showMeetingHistory(
         context,

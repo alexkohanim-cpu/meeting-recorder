@@ -49,6 +49,12 @@ class Meeting {
     return 'Speaker ${speakerOrder.indexOf(spk) + 1}';
   }
 
+  /// The name of a voice when somebody confirmed it or the app was certain; null for a guess or none.
+  String? sureName(int spk) {
+    final name = names['$spk']?.trim() ?? '';
+    return name.isEmpty || guessed.containsKey('$spk') && !automatic.contains('$spk') ? null : name;
+  }
+
   String get text => turns.map((t) => t['text']).join(' ');
 
   /// Seconds each speaker talks (library.talk_seconds).
