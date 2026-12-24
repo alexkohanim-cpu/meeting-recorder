@@ -147,7 +147,7 @@ void setActionDone(Meeting meeting, String id, bool done) {
     updateMeetingNote(
       meeting,
       id,
-      (entry) => entry.removed ? throw StateError(_changed) : entry.copyWith(approved: true),
+      (entry) => entry.removed ? throw StateError(_changed) : FollowUpPeople(meeting).kept(entry),
     );
   }
   _editHistory(meeting, (data) {

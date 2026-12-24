@@ -56,11 +56,12 @@ void main() {
     return made;
   }
 
-  MeetingNoteExcerpt line(String text, {DateTime? due, String? owner, bool kept = true, double start = 72}) =>
+  MeetingNoteExcerpt line(String text, {DateTime? due, String? owner, bool kept = true, double start = 72, String? said}) =>
       MeetingNoteExcerpt(
         id: text,
         kind: MeetingNoteKind.action,
-        sourceText: text,
+        sourceText: said ?? text,
+        summary: said == null ? null : text,
         start: start,
         due: due,
         owner: owner,
@@ -346,6 +347,35 @@ void main() {
     await open(tester, []);
     expect(find.byType(ChoiceChip), findsNothing);
     expect(find.textContaining('No follow-ups yet.'), findsOneWidget);
+  });
+
+  testWidgets('keeping a line or changing its words leaves it with whoever promised it', (tester) async {
+    const said = "I'll print the map of the beds for Sam.", map = 'Print the map of the beds';
+    const names = {'0': 'Jordan Lee', '1': 'Sam Park'};
+    // A language model named the wrong one.
+    final found = line(map, said: said, owner: 'Sam Park', kept: false, start: 0);
+    final garden = meeting('Garden review', 3, [found], names: names, said: said);
+    await open(tester, [garden]);
+    expect(find.text('Jordan Lee: $map'), findsOneWidget);
+
+    await tester.tap(find.text('Keep'));
+    await tester.pumpAndSettle();
+    expect(find.text('No date (1)'), findsOneWidget);
+    expect(find.text('Jordan Lee: $map'), findsOneWidget);
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    expect(saved(garden, map).toJson(), found.toJson());
+
+    await tester.tap(find.byTooltip('Edit'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextField, 'Jordan Lee'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextField, 'What to do'), 'Hang up two maps');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Jordan Lee: Hang up two maps'), findsOneWidget);
+    // And with that voice, once it has its right name.
+    final corrected = meeting('Garden review', 3, [saved(garden, map)], names: {...names, '0': 'Riley Chen'}, said: said);
+    expect(readFollowUps(corrected).single.who!.label, 'Riley Chen');
   });
 
   group('who is you', () {

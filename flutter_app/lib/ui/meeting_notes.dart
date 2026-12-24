@@ -296,18 +296,19 @@ class _MeetingSummaryState extends State<MeetingSummary> {
   );
 
   void keep(MeetingNoteExcerpt line) => change(
-    () => put(line.id, (l) => l.copyWith(approved: true)),
+    () => put(line.id, owners.kept),
     said: 'Kept',
-    back: () => put(line.id, (l) => l.copyWith(approved: false)),
+    back: () => put(line.id, (l) => l.copyWith(approved: false, owner: line.owner)),
   );
 
   void keepAll(List<MeetingNoteExcerpt> lines) {
-    final ids = {for (final line in lines) line.id};
+    final owner = {for (final line in lines) line.id: line.owner};
     void mark(bool approved) => editMeetingNotes(
       meeting,
       (current) => current?.copyWith(
         excerpts: [
-          for (final l in current.excerpts) ids.contains(l.id) ? l.copyWith(approved: approved) : l,
+          for (final l in current.excerpts)
+            !owner.containsKey(l.id) ? l : approved ? owners.kept(l) : l.copyWith(approved: false, owner: owner[l.id]),
         ],
       ),
     );
@@ -349,14 +350,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
               owner: given.owner,
               due: given.due,
             )
-          : () => put(
-              line.id,
-              (l) => owners.give(l, given.owner).copyWith(
-                editedText: given.text == l.text ? null : given.text,
-                due: given.due,
-                approved: true,
-              ),
-            ),
+          : () => put(line.id, (l) => owners.edited(l, given)),
       // The line moves up to the kept ones: say so.
       said: suggested ? 'Saved and kept' : null,
       back: suggested ? () => put(line.id, (_) => line) : null,

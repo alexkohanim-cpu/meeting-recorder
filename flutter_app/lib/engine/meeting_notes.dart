@@ -618,7 +618,12 @@ MeetingNoteExcerpt? _saidNow(List<_Said> said, MeetingNoteExcerpt line, MeetingN
     }
     final other = _wordsApart(then, words);
     if (other == null || other == 0) return other;
-    final someoneElse = line.speaker != null && now.speaker != null && line.speaker != now.speaker;
+    // A name nobody has any more was corrected since: the same voice, by its right name.
+    final someoneElse =
+        line.speaker != null &&
+        now.speaker != null &&
+        line.speaker != now.speaker &&
+        said.any((e) => e.speaker == line.speaker);
     return someoneElse ? null : other;
   }
 
@@ -1000,10 +1005,8 @@ MeetingNotes generateMeetingNotes(
             ? null
             : task.mine
             ? source.speaker
-            // A name the app only suggests can still turn out to be someone else.
-            : people._called(task.owner)?.guess == false
-            ? task.owner
-            : null,
+            // "Riley Chen?" when the app only suggests that name: it can still turn out to be someone else.
+            : people._called(task.owner)?.label,
         due: task?.due,
       ),
     );
