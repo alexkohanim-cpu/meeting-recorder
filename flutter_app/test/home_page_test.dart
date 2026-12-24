@@ -19,6 +19,27 @@ import 'package:meeting_recorder/ui/meeting_list.dart';
 import 'package:meeting_recorder/ui/meeting_notes.dart' show MeetingSummary;
 import 'package:meeting_recorder/ui/meeting_view.dart';
 import 'package:meeting_recorder/ui/record_bar.dart';
+import 'package:record/record.dart';
+
+/// A microphone that opens and stays silent.
+class _Mic extends RecordPlatform {
+  @override
+  Future<void> create(String id) async {}
+  @override
+  Future<bool> hasPermission(String id, {bool request = true}) async => true;
+  @override
+  Future<List<InputDevice>> listInputDevices(String id) async => const [InputDevice(id: 'built-in', label: 'Built-in')];
+  @override
+  Future<Stream<Uint8List>> startStream(String id, RecordConfig config) async => const Stream.empty();
+  @override
+  Stream<RecordState> onStateChanged(String id) => const Stream.empty();
+  @override
+  Future<String?> stop(String id) async => null;
+  @override
+  Future<void> dispose(String id) async {}
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
 
 /// Isolates and files need real time; frames need a pump.
 Future<void> settle(WidgetTester t, bool Function() done) async {
@@ -258,6 +279,51 @@ void main() {
     await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await settle(t, () => find.textContaining('may not use the microphone').evaluate().isNotEmpty);
     await settle(t, canPlay);
+    await close(t);
+  }, skip: skip);
+
+  testWidgets('Ctrl+R held down starts one recording and leaves it running', (t) async {
+    final real = RecordPlatform.instance;
+    addTearDown(() => RecordPlatform.instance = real);
+    RecordPlatform.instance = _Mic();
+    final recorder = await open(t, const Size(1100, 800));
+    await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.keyR);
+    await settle(t, () => recorder.busy);
+    for (var i = 0; i < 5; i++) {
+      await t.sendKeyRepeatEvent(LogicalKeyboardKey.keyR);
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await t.pump(const Duration(milliseconds: 30));
+      expect(recorder.busy, isTrue);
+    }
+    await t.sendKeyUpEvent(LogicalKeyboardKey.keyR);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyR); // pressed again: Stop
+    await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await settle(t, () => !recorder.busy);
+    await close(t);
+  }, skip: skip);
+
+  testWidgets('a double click on Stop does not start another recording; Record works right after', (t) async {
+    final real = RecordPlatform.instance;
+    addTearDown(() => RecordPlatform.instance = real);
+    RecordPlatform.instance = _Mic();
+    final recorder = await open(t, const Size(1100, 800));
+    await t.tap(find.widgetWithText(FilledButton, 'Record'));
+    await settle(t, () => recorder.busy && find.text('Stop').evaluate().isNotEmpty);
+    final stop = t.getCenter(find.text('Stop')), since = Stopwatch()..start();
+    await t.tapAt(stop);
+    await settle(t, () => find.widgetWithText(FilledButton, 'Record').evaluate().isNotEmpty);
+    final quick = since.elapsedMilliseconds < 450; // else this computer is too slow for a double click
+    await t.tapAt(stop);
+    for (var i = 0; i < 30; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await t.pump(const Duration(milliseconds: 20));
+    }
+    if (quick) expect(recorder.busy, isFalse);
+    if (!recorder.busy) await t.tap(find.widgetWithText(FilledButton, 'Record'));
+    await settle(t, () => recorder.busy && find.text('Stop').evaluate().isNotEmpty);
+    await t.tap(find.text('Stop').first);
+    await settle(t, () => !recorder.busy);
     await close(t);
   }, skip: skip);
 

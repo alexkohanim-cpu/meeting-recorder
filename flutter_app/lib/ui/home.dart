@@ -748,8 +748,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   bool _settling = false; // a recording just ended and its transcript is about to start
 
+  final _sinceStop = Stopwatch();
+
   Future<void> toggleRecord() async {
     if (_toggling) return;
+    // Record comes up where Stop was: the second click of a double click must not start another recording.
+    if (recorder?.busy ?? false) {
+      _sinceStop
+        ..reset()
+        ..start();
+    } else if (_sinceStop.isRunning && _sinceStop.elapsedMilliseconds < 500) {
+      return;
+    }
     _toggling = true;
     Future<void> Function()? then;
     try {
@@ -784,7 +794,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Future<Future<void> Function()?> _startRecording() async {
     final r = recorder, p = paths;
     if (r == null || p == null) return null;
-    await player.unload();
+    // A sound system or a file that does not answer must not keep a meeting from being recorded.
+    await player.unload().timeout(const Duration(seconds: 1), onTimeout: () {});
     final error = await r.start(p.notes, online: !onMobile && (settings?.get<bool>('online') ?? false));
     if (error != null) {
       if (_wide || _pageOpen != null) unawaited(player.load(current?.playable)); // the open meeting can play again
@@ -1069,8 +1080,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyR, control: true): toggleRecord,
-        const SingleActivator(LogicalKeyboardKey.keyR, meta: true): toggleRecord,
+        // Once per press: held down, it would start and stop recordings one after another.
+        const SingleActivator(LogicalKeyboardKey.keyR, control: true, includeRepeats: false): toggleRecord,
+        const SingleActivator(LogicalKeyboardKey.keyR, meta: true, includeRepeats: false): toggleRecord,
         // A meeting that can search its transcript takes Ctrl+F first; Ctrl+K is always the library.
         for (final key in [LogicalKeyboardKey.keyF, LogicalKeyboardKey.keyK]) ...{
           SingleActivator(key, control: true): _searchLibrary,
