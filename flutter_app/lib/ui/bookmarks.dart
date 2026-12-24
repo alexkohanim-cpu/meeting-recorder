@@ -5,58 +5,6 @@ import '../engine/bookmarks.dart';
 import '../engine/library.dart' show clock;
 import 'meeting_attachments.dart';
 
-void _message(BuildContext context, String message, {SnackBarAction? action}) {
-  ScaffoldMessenger.of(context)
-      .showSnackBar(SnackBar(content: Text(message), action: action));
-}
-
-/// Recording controls save the audio offset immediately, before the recorder advances.
-void captureLiveBookmark(
-  BuildContext context,
-  String folder,
-  double seconds, {
-  required bool Function() canEdit,
-}) {
-  try {
-    final bookmark = addMeetingBookmark(folder, seconds);
-    _message(
-      context,
-      'Bookmarked at ${clock(bookmark.seconds)}',
-      action: SnackBarAction(
-        label: 'Add note',
-        onPressed: () async {
-          if (!context.mounted || !canEdit()) return;
-          final details = await _editDetails(
-            context,
-            bookmark.seconds,
-            bookmark,
-          );
-          if (details == null || !context.mounted) return;
-          if (!canEdit()) {
-            _message(
-              context,
-              'Open Bookmarks after transcription to add your note.',
-            );
-            return;
-          }
-          try {
-            editMeetingBookmark(
-              folder,
-              bookmark.id,
-              note: details.$1,
-              document: details.$2,
-            );
-          } catch (_) {
-            _message(context, 'Could not save the bookmark note.');
-          }
-        },
-      ),
-    );
-  } catch (_) {
-    _message(context, 'Could not save the bookmark.');
-  }
-}
-
 class BookmarksButton extends StatelessWidget {
   const BookmarksButton({
     super.key,

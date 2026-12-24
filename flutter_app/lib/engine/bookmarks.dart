@@ -38,12 +38,22 @@ Uri? bookmarkDocumentUrl(String value) {
   return uri;
 }
 
-List<Object?> _readEntries(String folder) {
-  final value = readMeetingMetadata(folder)[_key];
+List<Object?> _entriesIn(Map<String, dynamic> metadata) {
+  final value = metadata[_key];
   if (value == null) return [];
   if (value is! List) throw const FormatException('Invalid meeting bookmarks.');
   return List<Object?>.of(value);
 }
+
+/// Read and written under one lock, so a note typed while something else saves is never lost.
+T _change<T>(String folder, T Function(List<Object?> entries) change) =>
+    editMeetingMetadata(folder, (metadata, save) {
+      final entries = _entriesIn(metadata);
+      final result = change(entries);
+      metadata[_key] = entries;
+      save();
+      return result;
+    });
 
 MeetingBookmark? _parse(Object? value) {
   if (value is! Map) return null;
@@ -67,14 +77,17 @@ MeetingBookmark? _parse(Object? value) {
 }
 
 List<MeetingBookmark> readMeetingBookmarks(String folder) {
-  final bookmarks = _readEntries(folder)
+  final bookmarks = _entriesIn(readMeetingMetadata(folder))
       .map(_parse)
       .whereType<MeetingBookmark>()
+      .indexed
       .toList();
-  return bookmarks..sort((a, b) {
-    final byTime = a.milliseconds.compareTo(b.milliseconds);
-    return byTime != 0 ? byTime : a.id.compareTo(b.id);
+  // Several at one moment (written while paused) stay in the order they were written.
+  bookmarks.sort((a, b) {
+    final byTime = a.$2.milliseconds.compareTo(b.$2.milliseconds);
+    return byTime != 0 ? byTime : a.$1.compareTo(b.$1);
   });
+  return [for (final (_, bookmark) in bookmarks) bookmark];
 }
 
 String _cleanNote(String note) {
@@ -103,10 +116,6 @@ MeetingBookmark addMeetingBookmark(
   if (!seconds.isFinite || seconds < 0 || !(seconds * 1000).isFinite) {
     throw const FormatException('Invalid bookmark time.');
   }
-  final entries = _readEntries(folder);
-  if (entries.length >= _maxBookmarks) {
-    throw StateError('This meeting has reached the bookmark limit.');
-  }
   final id = List.generate(
     12,
     (_) => _bookmarkIds.nextInt(256).toRadixString(16).padLeft(2, '0'),
@@ -117,15 +126,21 @@ MeetingBookmark addMeetingBookmark(
     _cleanNote(note),
     _checkedDocument(document),
   );
-  entries.add({
+  _add(folder, {
     'id': bookmark.id,
     'milliseconds': bookmark.milliseconds,
     'note': bookmark.note,
     if (bookmark.document != null) 'document': bookmark.document.toString(),
   });
-  writeMeetingMetadataValue(folder, _key, entries);
   return bookmark;
 }
+
+void _add(String folder, Map<String, Object?> entry) => _change(folder, (entries) {
+  if (entries.length >= _maxBookmarks) {
+    throw StateError('This meeting has reached the bookmark limit.');
+  }
+  entries.add(entry);
+});
 
 int _bookmarkIndex(List<Object?> entries, String id) {
   final index = entries.indexWhere(
@@ -141,22 +156,29 @@ void editMeetingBookmark(
   required String note,
   String? document,
 }) {
-  final entries = _readEntries(folder);
-  final index = _bookmarkIndex(entries, id);
-  final updated = Map<String, Object?>.from(entries[index] as Map);
-  updated['note'] = _cleanNote(note);
+  final text = _cleanNote(note);
   final uri = _checkedDocument(document);
-  if (uri == null) {
-    updated.remove('document');
-  } else {
-    updated['document'] = uri.toString();
-  }
-  entries[index] = updated;
-  writeMeetingMetadataValue(folder, _key, entries);
+  _change(folder, (entries) {
+    final index = _bookmarkIndex(entries, id);
+    final updated = Map<String, Object?>.from(entries[index] as Map);
+    updated['note'] = text;
+    if (uri == null) {
+      updated.remove('document');
+    } else {
+      updated['document'] = uri.toString();
+    }
+    entries[index] = updated;
+  });
 }
 
-void removeMeetingBookmark(String folder, String id) {
-  final entries = _readEntries(folder);
-  entries.removeAt(_bookmarkIndex(entries, id));
-  writeMeetingMetadataValue(folder, _key, entries);
-}
+/// Returns the bookmark as it was saved, for [restoreMeetingBookmark] (Undo).
+Map<String, Object?> removeMeetingBookmark(String folder, String id) => _change(
+  folder,
+  (entries) => Map<String, Object?>.from(
+    entries.removeAt(_bookmarkIndex(entries, id)) as Map,
+  ),
+);
+
+/// Undo a removal: the same bookmark comes back, with its attachments and link.
+void restoreMeetingBookmark(String folder, Map<String, Object?> removed) =>
+    _add(folder, removed);
