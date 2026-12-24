@@ -106,7 +106,7 @@ class _SummarySettingsState extends State<_SummarySettings> {
                         ),
                       ),
                     if (found.isEmpty) ...[
-                      Padding(
+                      if (!missing) Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 16),
                         child: Text(
                           'For fuller summaries, install Ollama from ollama.com and get a model such as gpt-oss:20b.',
