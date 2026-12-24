@@ -116,6 +116,22 @@ void main() {
     await close(t);
   }, skip: skip);
 
+  testWidgets('the same result opened again goes back to the words, also from the summary', (t) async {
+    await open(t, const Size(1100, 800));
+    await t.enterText(find.byType(TextField), 'projector');
+    await settle(t, () => find.text('1 meeting').evaluate().isNotEmpty);
+    await t.tap(find.byType(MeetingRow));
+    await settle(t, () => find.byType(Passage).evaluate().isNotEmpty);
+    await t.tap(find.widgetWithText(ChoiceChip, 'Summary'));
+    await t.pump();
+    expect(find.byType(Passage), findsNothing);
+    await t.tap(find.byType(MeetingRow));
+    await settle(t, () => find.byType(Passage).evaluate().isNotEmpty);
+    expect(find.text('1 of 1'), findsOneWidget);
+    expect(t.takeException(), isNull);
+    await close(t);
+  }, skip: skip);
+
   testWidgets('meetings without a summary, or with one from an earlier version, get one without being opened', (t) async {
     await open(t, const Size(1100, 800));
     MeetingNotes? of(int day) {

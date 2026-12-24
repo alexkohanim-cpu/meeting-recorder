@@ -126,7 +126,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   String? _pageOpen; // the meeting shown as its own page, if any
   ({String id, double seconds, int serial})? _sourcePassage;
   int _passageSerial = 0;
-  ({String id, String words})? _found; // the meeting opened from the search, and what was found there
+  ({String id, String words, int serial})? _found; // the meeting opened from the search, and what was found there
 
   /// Holds the keyboard while a meeting is open beside the list, so its own shortcuts (Ctrl+F in the
   /// transcript) come before the library's.
@@ -180,7 +180,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     setState(() {
       selected = meeting.id;
       if (_pageOpen != null) _pageOpen = meeting.id;
-      _found = find == null ? null : (id: meeting.id, words: find);
+      _found = find == null ? null : (id: meeting.id, words: find, serial: ++_passageSerial);
       _sourcePassage = seconds == null
           ? null
           : (id: meeting.id, seconds: seconds, serial: ++_passageSerial);
@@ -995,6 +995,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       missingModels: _missing,
       modelsFolder: paths?.models ?? '',
       find: _found?.id == m.id ? _found!.words : null,
+      findSerial: _found?.id == m.id ? _found!.serial : 0,
       sourcePassage: source == null ? null : (seconds: source.seconds, serial: source.serial),
       onClose: !_wide ? null : () async {
         await player.unload();
