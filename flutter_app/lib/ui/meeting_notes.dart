@@ -52,6 +52,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
   String? tried; // the transcript the quick summary was already tried on
   bool modelWasWriting = false;
   bool modelsHere = false; // this computer has a language model, but none is chosen yet
+  bool allSuggested = false; // every suggested follow-up is shown, not just the first few
   String? problem;
 
   final mine = TextEditingController();
@@ -87,6 +88,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
         keepMine(old.meeting);
         problem = null;
         tried = null;
+        allSuggested = false;
       }
       load();
     }
@@ -557,6 +559,8 @@ class _MeetingSummaryState extends State<MeetingSummary> {
     final open = kept.where((line) => !done.contains(line.id)).length;
     final today = DateTime.now();
     final edit = widget.canEdit;
+    // A long list of guesses must not push the decisions off the screen. One more is not worth a button.
+    final few = allSuggested || suggested.length <= 4 ? suggested : suggested.sublist(0, 3);
     FollowUpTile tile(MeetingNoteExcerpt line, {required bool isKept}) => FollowUpTile(
       key: ValueKey(line.id),
       line: line,
@@ -593,7 +597,15 @@ class _MeetingSummaryState extends State<MeetingSummary> {
                 ],
               ),
             ),
-            for (final line in suggested) tile(line, isKept: false),
+            for (final line in few) tile(line, isKept: false),
+            if (few.length < suggested.length)
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: TextButton(
+                  onPressed: () => setState(() => allSuggested = true),
+                  child: Text('Show ${suggested.length - few.length} more'),
+                ),
+              ),
           ],
         ],
       ),

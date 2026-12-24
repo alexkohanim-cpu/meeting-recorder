@@ -175,6 +175,26 @@ void main() {
     expect(find.text('2 open'), findsOneWidget);
   });
 
+  testWidgets('many suggestions are folded so the decisions stay in reach', (tester) async {
+    final meeting = write();
+    save(meeting);
+    editMeetingNotes(
+      meeting,
+      (notes) => notes!.copyWith(
+        excerpts: [
+          ...notes.excerpts,
+          for (var i = 0; i < 6; i++)
+            MeetingNoteExcerpt(id: 'more-$i', kind: MeetingNoteKind.action, sourceText: 'Task $i', start: 300.0 + i),
+        ],
+      ),
+    );
+    await show(tester);
+    expect(find.text('Keep'), findsNWidgets(3));
+    await tester.tap(find.text('Show 4 more'));
+    await tester.pump();
+    expect(find.text('Keep'), findsNWidgets(7));
+  });
+
   testWidgets('a follow-up can be added with an owner', (tester) async {
     save(write());
     await show(tester);
