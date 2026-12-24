@@ -42,6 +42,7 @@ import 'meeting_sync_dialog.dart';
 import 'devices_help.dart';
 import 'names_dialog.dart';
 import 'settings.dart';
+import 'shortcuts.dart';
 import 'summary_model.dart';
 import 'summary_queue.dart';
 import 'summary_settings.dart';
@@ -140,8 +141,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             builder: (_) => ValueListenableBuilder<int>(
                   valueListenable: _changed,
                   builder: (_, _, _) => Scaffold(
-                    appBar: AppBar(),
-                    body: Column(children: [
+                    // A meeting has the way back in its own first line; a recording has no title to put it beside.
+                    appBar: recorder != null && recorder!.folder == meetings.where((x) => x.id == _pageOpen).firstOrNull?.folder ? AppBar() : null,
+                    body: SafeArea(bottom: false, child: Column(children: [
                       // Reading another meeting on a phone: the recording stays in sight, one tap away
                       if (_recordingMeeting != null && _recordingMeeting!.id != _pageOpen)
                         Padding(
@@ -151,8 +153,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                             builder: (_, _) => RecordingStrip(recorder: recorder!, onOpen: _openRecording, onStop: toggleRecord),
                           ),
                         ),
-                      Expanded(child: detail(meetings.where((x) => x.id == _pageOpen).firstOrNull ?? m)),
-                    ]),
+                      Expanded(child: detail(meetings.where((x) => x.id == _pageOpen).firstOrNull ?? m, page: true)),
+                    ])),
                   ),
                 )))
         .whenComplete(() {
@@ -693,6 +695,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               await showDialog(context: context, builder: (_) => const NamesDialog());
             case 'devices':
               await DevicesHelp.show(context);
+            case 'keys':
+              await showShortcuts(context);
             case 'notes':
               if (paths != null) launchUrl(Uri.file(paths!.notes));
           }
@@ -710,6 +714,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             const PopupMenuItem(value: 'meeting-sync', child: Text('Sync meetings…')),
           const PopupMenuItem(value: 'names', child: Text('Names list…')),
           const PopupMenuItem(value: 'devices', child: Text('Using several devices')),
+          if (!onMobile) const PopupMenuItem(value: 'keys', child: Text('Keyboard shortcuts')),
           if (!onMobile) const PopupMenuItem(value: 'notes', child: Text('Open notes folder')),
         ],
       );
@@ -976,7 +981,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         onSync: !GoogleAuth.available || meetingSync == null ? null : () => showMeetingSync(context, meetingSync!),
       );
 
-  Widget detail(Meeting m) {
+  Widget detail(Meeting m, {bool page = false}) {
     final r = recorder;
     if (r != null && r.folder == m.folder) {
       return ListenableBuilder(
@@ -996,6 +1001,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       modelsFolder: paths?.models ?? '',
       find: _found?.id == m.id ? _found!.words : null,
       sourcePassage: source == null ? null : (seconds: source.seconds, serial: source.serial),
+      onBack: page ? () => Navigator.of(context).maybePop() : null,
       onClose: !_wide ? null : () async {
         await player.unload();
         if (!mounted || selected != m.id) return;

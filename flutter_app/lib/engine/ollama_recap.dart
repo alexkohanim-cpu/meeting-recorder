@@ -4,6 +4,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
@@ -235,6 +236,7 @@ class OllamaRecap {
       checked.finish();
       written = checked.written;
       kept = checked.lines.length;
+      final promised = await _quick(meeting);
       if (checked.lines.isEmpty && checked.topics.isEmpty) throw const FormatException('Nothing could be checked');
       var title = checked.titles.firstOrNull, overview = checked.overviews.firstOrNull;
       if (parts.length > 1) {
@@ -257,11 +259,12 @@ class OllamaRecap {
         overview = transcript.checkedOverview(whole['overview']) ?? checked.overviews.join(' ');
         if (overview.isEmpty) overview = null;
       }
+      checked.addPromises(promised);
       return keepEdits(
         MeetingNotes(
           sourceDigest: meetingNotesSourceDigest(meeting),
           template: previous?.template ?? MeetingNotesTemplate.general,
-          suggestedTitle: title ?? previous?.suggestedTitle ?? generateMeetingNotes(meeting).suggestedTitle,
+          suggestedTitle: title ?? previous?.suggestedTitle ?? promised.suggestedTitle,
           excerpts: checked.lines,
           overview: overview,
           topics: checked.topics,
@@ -780,16 +783,40 @@ class _Checked {
     return days.length == 1 ? days.single : null;
   }
 
+  late final _edited = previous?.excerpts.where((e) => e.touched).toList() ?? const <MeetingNoteExcerpt>[];
+
+  /// Someone already corrected or removed this.
+  bool _handled(MeetingNoteExcerpt line) => _edited.any(
+    (e) =>
+        (e.kind == line.kind || e.removed) &&
+        e.hasSource &&
+        (e.start - line.start).abs() < 90 &&
+        (_alike(e.text, line.text) || _alike(e.summary ?? e.sourceText, line.text)),
+  );
+
+  /// Promises with a person or a day that the model left out: missing one costs more than one
+  /// suggestion too many. For one it did find, they fill in who and when. [quick] is the app's own summary.
+  void addPromises(MeetingNotes quick) {
+    var room = 15 - lines.where((e) => e.kind == MeetingNoteKind.action).length;
+    for (final line in quick.excerpts) {
+      if (line.kind != MeetingNoteKind.action || line.owner == null && line.due == null) continue;
+      final same = lines.indexWhere((e) => e.sourceText.contains(line.sourceText) || [e.start, ...e.relatedStarts].contains(line.start));
+      if (same >= 0) {
+        final found = lines[same];
+        if (found.kind == MeetingNoteKind.action) {
+          lines[same] = found.copyWith(owner: found.owner ?? line.owner, due: found.due ?? line.due);
+        }
+      } else if (room > 0 && !_handled(line) && !lines.any((e) => _alike(e.text, line.text))) {
+        lines.add(line);
+        room--;
+      }
+    }
+  }
+
   /// Merge what several parts repeat, leave out what someone already corrected or removed, and keep
   /// the lists short enough to read.
   void finish() {
     topics.sort((a, b) => a.start.compareTo(b.start));
-    bool alike(String a, String b) {
-      final x = _stems(a), y = _stems(b);
-      return x.isNotEmpty && x.intersection(y).length >= min(x.length, y.length) * .75 && x.intersection(y).length >= max(x.length, y.length) * .5;
-    }
-
-    final edited = previous?.excerpts.where((e) => e.touched).toList() ?? const <MeetingNoteExcerpt>[];
     lines.addAll(moved); // last, so the same thing under its right heading wins
     final result = <MeetingNoteExcerpt>[];
     final counts = <MeetingNoteKind, int>{};
@@ -801,18 +828,10 @@ class _Checked {
     ]) {
       final most = switch (kind) { MeetingNoteKind.action => 15, MeetingNoteKind.decision => 10, _ => 6 };
       for (final line in lines.where((l) => l.kind == kind)) {
-        if (result.any((e) => alike(e.text, line.text))) continue;
+        if (result.any((e) => _alike(e.text, line.text))) continue;
         // A key point about the very words behind a decision or follow-up says it twice.
         if (kind == MeetingNoteKind.overview && result.any((e) => e.kind != kind && e.sourceText == line.sourceText)) continue;
-        if (edited.any(
-          (e) =>
-              (e.kind == kind || e.removed) &&
-              e.hasSource &&
-              (e.start - line.start).abs() < 90 &&
-              (alike(e.text, line.text) || alike(e.summary ?? e.sourceText, line.text)),
-        )) {
-          continue;
-        }
+        if (_handled(line)) continue;
         if ((counts[kind] ?? 0) >= most) break;
         counts.update(kind, (n) => n + 1, ifAbsent: () => 1);
         result.add(line);
@@ -822,6 +841,14 @@ class _Checked {
       ..clear()
       ..addAll(result);
   }
+}
+
+/// The app's own summary, made on another thread: a long meeting would hold up the screen.
+Future<MeetingNotes> _quick(Meeting meeting) => Isolate.run(() => generateMeetingNotes(meeting));
+
+bool _alike(String a, String b) {
+  final x = _stems(a), y = _stems(b), both = x.intersection(y).length;
+  return x.isNotEmpty && both >= min(x.length, y.length) * .75 && both >= max(x.length, y.length) * .5;
 }
 
 String _tidy(String text) =>

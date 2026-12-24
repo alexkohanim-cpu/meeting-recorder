@@ -85,7 +85,11 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Summaries…'), findsOneWidget);
     expect(find.text('Voices…'), findsOneWidget);
-    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await t.tap(find.text('Keyboard shortcuts'));
+    await t.pumpAndSettle();
+    expect(find.text('Ctrl+K'), findsOneWidget);
+    expect(find.text('Mark this moment'), findsOneWidget);
+    await t.tap(find.text('Close'));
     await t.pumpAndSettle();
 
     await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
@@ -136,6 +140,19 @@ void main() {
     await t.tap(find.text('Meeting 0'));
     await t.pumpAndSettle();
     expect(t.widget<MeetingView>(find.byType(MeetingView)).find, isNull);
+    // The title shares its line with the way back; renaming is in the menu.
+    expect((t.getCenter(find.byType(BackButton)).dy - t.getCenter(find.text('Meeting 0').last).dy).abs(), lessThan(24));
+    await t.tap(find.byTooltip('More meeting actions'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Rename meeting'));
+    await t.pumpAndSettle();
+    await t.enterText(find.widgetWithText(TextField, 'Meeting 0'), 'Garden day');
+    await t.testTextInput.receiveAction(TextInputAction.done);
+    await settle(t, () => find.text('Garden day').evaluate().isNotEmpty);
+    await t.tap(find.byType(BackButton));
+    await t.pumpAndSettle();
+    expect(find.byType(MeetingView), findsNothing);
+    expect(find.byType(MeetingList), findsOneWidget);
     expect(t.takeException(), isNull);
     await close(t);
   }, skip: skip);

@@ -902,12 +902,14 @@ const _picked = {
   MeetingNoteKind.overview,
 };
 
-/// The line under a meeting in the list: a decision, else a follow-up, else a key point. A transcript
-/// edit can make a stored line obsolete, so only lines tied to the current text count.
+/// The line under a meeting in the list: what a language model says it was about, else a decision, a
+/// follow-up or a key point. A transcript edit can make it obsolete, so only a current one counts.
 String? recapPreview(Meeting meeting) {
   if (meeting.working != null || meeting.turns.isEmpty) return null;
   final notes = readMeetingNotes(meeting);
   if (notes == null) return null;
+  final about = notes.overview?.replaceAll(_whiteSpace, ' ').trim() ?? '';
+  if (about.isNotEmpty) return notes.isStale(meeting) ? null : about;
   final lines = notes.shown.where((entry) => entry.hasSource).toList();
   final line = [
     for (final kind in const [
@@ -919,5 +921,6 @@ String? recapPreview(Meeting meeting) {
     ...lines,
   ].firstOrNull;
   if (line == null || notes.isStale(meeting)) return null;
-  return line.text.replaceAll(_whiteSpace, ' ').trim();
+  final text = line.text.replaceAll(_whiteSpace, ' ').trim();
+  return line.kind == MeetingNoteKind.action ? 'To do: $text' : text;
 }

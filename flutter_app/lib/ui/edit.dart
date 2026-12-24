@@ -13,7 +13,7 @@ import '../engine/voices.dart' as voices;
 import '../sync/voice_sync.dart';
 import 'devices_help.dart';
 import 'paths.dart' show onMobile;
-import 'meeting_view.dart' show speakerColors;
+import 'meeting_view.dart' show speakerColor;
 
 /// app.rename_speaker: a typed or confirmed name is yours now (no longer a suggestion).
 String? renameSpeaker(String folder, int spk, String name) {
@@ -184,7 +184,7 @@ Future<(int?, String?)?> pickSpeaker(BuildContext context, Meeting m, List words
   }
   final c = TextEditingController();
   Widget dot(int s) =>
-      CircleAvatar(radius: 6, backgroundColor: speakerColors[order.indexOf(s).clamp(0, 99) % speakerColors.length]);
+      CircleAvatar(radius: 6, backgroundColor: speakerColor(context, order.indexOf(s).clamp(0, 99)));
   return showDialog<(int?, String?)>(
     context: context,
     builder: (ctx) => AlertDialog(

@@ -377,6 +377,8 @@ Future<MeetingNotes> generateLocalRecap(
     }.contains(item.kind)) {
       continue;
     }
+    // Without a person or a day it is a guess the model had good reason to leave out.
+    if (item.kind == MeetingNoteKind.action && item.owner == null && item.due == null) continue;
     if (generated.any(
       (e) =>
           e.kind == item.kind &&

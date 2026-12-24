@@ -39,7 +39,7 @@ Color speakerColor(BuildContext context, int index) =>
     (Theme.of(context).brightness == Brightness.dark ? speakerColorsDark : speakerColors)[index % speakerColors.length];
 
 enum _MeetingPage { summary, transcript, files }
-enum _MeetingAction { copyTranscript, shareTranscript, shareRecording, redoSpeakers, addRecording, related, openFolder, delete }
+enum _MeetingAction { rename, copyTranscript, shareTranscript, shareRecording, redoSpeakers, addRecording, related, openFolder, delete }
 enum _PassageAction { copy, copyQuote, followUp, decision, myNotes, someoneElse, partSomeoneElse, correct }
 
 /// A button's name, with the key that does the same on a computer.
@@ -63,6 +63,7 @@ class MeetingView extends StatefulWidget {
     required this.modelsFolder,
     this.onOpenSeries,
     this.onClose,
+    this.onBack,
     this.sourcePassage,
     this.find,
     this.libraryBusy = false,
@@ -76,6 +77,9 @@ class MeetingView extends StatefulWidget {
   final List<String> missingModels;
   final String modelsFolder;
   final VoidCallback? onOpenSeries, onClose;
+
+  /// Set when the meeting is a page of its own (phones): its first line then also has the way back.
+  final VoidCallback? onBack;
   final bool libraryBusy;
   final VoidCallback onTranscribe, onChanged, onDeleted, onLearn, onRespeak, onAddSecond;
   final ({double seconds, int serial})? sourcePassage;
@@ -712,6 +716,8 @@ class _MeetingViewState extends State<MeetingView> {
       tooltip: 'More meeting actions',
       onSelected: (action) {
         switch (action) {
+          case _MeetingAction.rename:
+            setState(() => editingTitle = true);
           case _MeetingAction.copyTranscript:
             Clipboard.setData(ClipboardData(text: asText()));
             toast('Transcript copied');
@@ -733,6 +739,8 @@ class _MeetingViewState extends State<MeetingView> {
         }
       },
       itemBuilder: (_) => [
+        if (widget.onBack != null)
+          PopupMenuItem(value: _MeetingAction.rename, enabled: canEditMeeting, child: const Text('Rename meeting')),
         if (m.ready)
           const PopupMenuItem(value: _MeetingAction.copyTranscript, child: Text('Copy transcript')),
         if (onMobile && m.ready)
@@ -768,24 +776,37 @@ class _MeetingViewState extends State<MeetingView> {
       pageButton('Transcript', _MeetingPage.transcript),
       pageButton('Files & links', _MeetingPage.files),
     ];
+    final page = widget.onBack != null, big = page ? theme.textTheme.titleLarge : theme.textTheme.headlineSmall;
+    final about = Text(
+      ['${longDate(m.started)}, ${hour12(m.started)}', clock(m.seconds), m.peopleText]
+          .where((s) => s.isNotEmpty)
+          .join(' · '),
+      maxLines: compact ? 1 : null,
+      overflow: compact ? TextOverflow.ellipsis : null,
+      style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+    );
     return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 14, 16, 6),
+      padding: page ? const EdgeInsets.fromLTRB(4, 6, 4, 6) : const EdgeInsets.fromLTRB(24, 14, 16, 6),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
+        Row(crossAxisAlignment: page ? CrossAxisAlignment.start : CrossAxisAlignment.center, children: [
+          if (page) BackButton(onPressed: widget.onBack),
           Expanded(
             child: editingTitle
                 ? TextField(
                     controller: title,
                     autofocus: true,
-                    style: theme.textTheme.headlineSmall,
+                    style: big,
                     onSubmitted: (_) => commitTitle(),
                     onTapOutside: (_) => commitTitle(),
                   )
-                : Text(m.title, style: theme.textTheme.headlineSmall, maxLines: compact ? 1 : 2, overflow: TextOverflow.ellipsis),
+                : Padding(
+                    padding: EdgeInsets.only(top: page ? 10 : 0),
+                    child: Text(m.title, style: big, maxLines: compact ? 1 : 2, overflow: TextOverflow.ellipsis),
+                  ),
           ),
           if (m.turns.isNotEmpty)
             IconButton(tooltip: _withKey('Find in transcript', Platform.isMacOS ? '⌘F' : 'Ctrl+F'), icon: const Icon(Icons.search), onPressed: findInTranscript),
-          if (!editingTitle)
+          if (!editingTitle && !page)
             IconButton(
               tooltip: 'Rename meeting',
               icon: const Icon(Icons.edit_outlined),
@@ -799,19 +820,14 @@ class _MeetingViewState extends State<MeetingView> {
               onPressed: widget.onClose,
             ),
         ]),
-        if (!tiny) Text(
-          ['${longDate(m.started)}, ${hour12(m.started)}', clock(m.seconds), m.peopleText]
-              .where((s) => s.isNotEmpty)
-              .join(' · '),
-          maxLines: compact ? 1 : null,
-          overflow: compact ? TextOverflow.ellipsis : null,
-          style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+        if (!tiny) Padding(padding: EdgeInsets.symmetric(horizontal: page ? 12 : 0), child: about),
+        SizedBox(height: page ? 6 : 10),
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: page ? 12 : 0),
+          child: tiny
+              ? SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(spacing: 8, children: pages))
+              : Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: pages),
         ),
-        const SizedBox(height: 10),
-        if (tiny)
-          SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(spacing: 8, children: pages))
-        else
-          Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: pages),
       ]),
     );
   }
