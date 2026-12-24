@@ -640,6 +640,9 @@ class _Checked {
         text = text[promise.end].toUpperCase() + text.substring(promise.end + 1);
         break;
       }
+      if (kind == asked && transcript.people.any((p) => text.contains('${p.split(' ').first} will ') || text.contains('$p will '))) {
+        kind = MeetingNoteKind.overview;
+      }
     }
     if (text.length < 8 || text.length > 300) return null;
     if (ids.any((id) => id is! int || id < draft.first || id > draft.last)) return null;
@@ -658,9 +661,11 @@ class _Checked {
     // Point at the records that really hold the words, not at a run of neighbors.
     double score(Set<String> stems) => found.where(stems.contains).fold(0.0, (sum, s) => sum + transcript.weight(s));
     final ranked = [for (final r in near) (record: r, score: score(r.stems))]..sort((a, b) => b.score.compareTo(a.score));
-    final best = ranked.first.score;
-    final right = [for (final r in ranked) if (cited.contains(r.record.number) && r.score >= best * .4) r.record];
-    final sources = right.isEmpty ? [ranked.first.record] : right;
+    final right = ranked.where((r) => cited.contains(r.record.number)).toList();
+    final best = right.first.score;
+    final sources = best < ranked.first.score * .3
+        ? [ranked.first.record]
+        : [for (final r in right) if (r.score >= best * .4) r.record];
     final quotes = [for (final r in sources) _quote(r, score)]..sort((a, b) => a.start.compareTo(b.start));
     final evidence = quotes.map((q) => q.text).join(' ');
 
@@ -772,7 +777,8 @@ const _plainWords = {
   'that', 'this', 'they', 'were', 'will', 'with', 'have', 'from', 'would', 'should', 'there', 'about', 'their', //
   'into', 'when', 'what', 'team', 'them', 'then', 'than', 'been', 'being', 'also', 'some', 'more', 'most', 'each',
   'which', 'while', 'where', 'these', 'those', 'does', 'over', 'only', 'very', 'such', 'group', 'meeting', 'someone',
-  'speaker', 'discussed', 'discussion', 'because', 'after', 'before', 'during', 'could', 'your', 'other', 'need', 'needs',
+  'asked', 'noted', 'said', 'says', 'offered', 'suggested', 'explained', 'mentioned', 'whether', 'agreed', 'confirmed',
+  'decided', 'chose', 'talked', 'described', 'speaker', 'discussed', 'discussion', 'because', 'after', 'before', 'during', 'could', 'your', 'other', 'need', 'needs',
 };
 
 /// The distinctive words of [text] without their endings, so "scheduling" matches "schedule".
