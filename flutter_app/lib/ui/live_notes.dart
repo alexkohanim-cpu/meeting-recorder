@@ -163,12 +163,12 @@ String get markKeys => _apple ? '⌘⇧M' : 'Ctrl+M';
 
 Map<ShortcutActivator, VoidCallback> markShortcuts(VoidCallback mark) => {
       if (_apple) ...{
-        const SingleActivator(LogicalKeyboardKey.keyM, meta: true, shift: true): mark,
-        const SingleActivator(LogicalKeyboardKey.keyM, control: true, shift: true): mark,
-        const SingleActivator(LogicalKeyboardKey.keyB, meta: true): mark, // what it was before
+        const SingleActivator(LogicalKeyboardKey.keyM, meta: true, shift: true, includeRepeats: false): mark,
+        const SingleActivator(LogicalKeyboardKey.keyM, control: true, shift: true, includeRepeats: false): mark,
+        const SingleActivator(LogicalKeyboardKey.keyB, meta: true, includeRepeats: false): mark, // what it was before
       } else ...{
-        const SingleActivator(LogicalKeyboardKey.keyM, control: true): mark,
-        const SingleActivator(LogicalKeyboardKey.keyB, control: true): mark, // what it was before
+        const SingleActivator(LogicalKeyboardKey.keyM, control: true, includeRepeats: false): mark,
+        const SingleActivator(LogicalKeyboardKey.keyB, control: true, includeRepeats: false): mark, // what it was before
       },
     };
 

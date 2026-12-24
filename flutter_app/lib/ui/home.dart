@@ -1040,8 +1040,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyR, control: true): toggleRecord,
-        const SingleActivator(LogicalKeyboardKey.keyR, meta: true): toggleRecord,
+        // Once per press: held down, it would start and stop recordings one after another.
+        const SingleActivator(LogicalKeyboardKey.keyR, control: true, includeRepeats: false): toggleRecord,
+        const SingleActivator(LogicalKeyboardKey.keyR, meta: true, includeRepeats: false): toggleRecord,
         // A meeting that can search its transcript takes Ctrl+F first; Ctrl+K is always the library.
         for (final key in [LogicalKeyboardKey.keyF, LogicalKeyboardKey.keyK]) ...{
           SingleActivator(key, control: true): _searchLibrary,
