@@ -785,6 +785,7 @@ class _MeetingViewState extends State<MeetingView> {
       pageButton('Files & links', _MeetingPage.files),
     ];
     final page = widget.onBack != null, big = page ? theme.textTheme.titleLarge : theme.textTheme.headlineSmall;
+    final large = page && MediaQuery.textScalerOf(context).scale(10) > 13;
     final about = Text(
       [page ? whenText(m.started) : '${longDate(m.started)}, ${hour12(m.started)}', lengthText(m.seconds), m.peopleText]
           .where((s) => s.isNotEmpty)
@@ -809,7 +810,11 @@ class _MeetingViewState extends State<MeetingView> {
                   )
                 : Padding(
                     padding: EdgeInsets.only(top: page ? 10 : 0),
-                    child: Text(m.title, style: big, maxLines: compact ? 1 : 2, overflow: TextOverflow.ellipsis),
+                    // With large text the title grows less than what is under it: its end says which meeting it is.
+                    child: MediaQuery.withClampedTextScaling(
+                      maxScaleFactor: 1.5,
+                      child: Text(m.title, style: big, maxLines: compact && !large ? 1 : 2, overflow: TextOverflow.ellipsis),
+                    ),
                   ),
           ),
           if (m.turns.isNotEmpty)

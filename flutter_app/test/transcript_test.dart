@@ -79,7 +79,7 @@ void main() {
 
   /// Show the meeting in [folder], read again after every change as the library does.
   Future<void> show(WidgetTester t, Directory folder,
-      {Size size = const Size(1100, 850), double text = 1, String? find, Brightness look = Brightness.light, bool busy = false}) async {
+      {Size size = const Size(1100, 850), double text = 1, String? find, Brightness look = Brightness.light, bool busy = false, bool page = false}) async {
     t.view.physicalSize = size;
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
@@ -101,7 +101,8 @@ void main() {
             onRespeak: noop,
             onAddSecond: noop,
             onOpenSeries: noop,
-            onClose: noop,
+            onClose: page ? null : noop,
+            onBack: page ? noop : null,
             missingModels: const [],
             modelsFolder: '',
           ),
@@ -450,6 +451,15 @@ void main() {
       await t.pump(const Duration(milliseconds: 200));
       expect(find.text('Not found'), findsOneWidget);
       expect(t.takeException(), isNull, reason: '$size $text');
+    }
+  });
+
+  testWidgets('with large text on a phone the title gets a second line instead of losing its end', (t) async {
+    final folder = _meeting(review);
+    for (final (text, lines) in [(1.0, 1), (2.0, 2)]) {
+      await show(t, folder, size: const Size(360, 520), text: text, page: true);
+      expect(t.widget<Text>(find.text('Synthetic review')).maxLines, lines);
+      expect(t.takeException(), isNull);
     }
   });
 
