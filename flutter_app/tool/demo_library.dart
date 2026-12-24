@@ -27,7 +27,8 @@ Kept _keep(String said, {String? owner, int? due, bool done = false}) => (said: 
 class DemoMeeting {
   const DemoMeeting(this.daysAgo, this.hour, this.minute, this.minutes, this.talk,
       {this.title, this.series = '', this.template = MeetingNotesTemplate.general, this.guessed = '', this.automatic = '',
-      this.asides = 0, this.summary = true, this.kept = const [], this.myNotes = '', this.moments = const {}});
+      this.asides = 0, this.summary = true, this.kept = const [], this.myNotes = '', this.moments = const {},
+      this.overview, this.topics = const {}});
 
   final int daysAgo, hour, minute, minutes;
   final String talk;
@@ -38,6 +39,8 @@ class DemoMeeting {
   final bool summary;
   final List<Kept> kept;
   final Map<String, String> moments; // words that were said -> the bookmark's note
+  final String? overview; // as if a language model on this computer had written the summary
+  final Map<String, (String, String)> topics; // words that were said -> the topic's title and summary
 }
 
 /// Not transcribed: the recording is all there is.
@@ -89,7 +92,13 @@ final demoMeetings = [
   DemoMeeting(66, 18, 0, 36, supplyDrive, title: 'School supply drive', kept: [
     _keep('order the notebooks', owner: 'Sam Park', due: -65, done: true),
     _keep('contact the hardware store', owner: 'Jordan Lee', done: true),
-  ]),
+  ], overview: 'The group planned school supplies for 140 children with 900 dollars in hand. They will buy the small things now '
+      'and wait with the backpacks until the school has counted who needs one. Packing is on Sunday, without wrapping.', topics: {
+    'school supplies': ('How much is needed', '140 children, up from 90. Backpacks for everyone would cost more than there is.'),
+    'And then the packing': ('Packing day', 'Sunday in the hall. Nothing gets wrapped this year.'),
+    'put a note in': ('A note in every backpack', 'Casey Morgan writes it and shows it to the school first.'),
+    'Who drives': ('Getting the boxes to the school', 'Nobody has a van yet.'),
+  }),
   const DemoMeeting(71, 19, 30, 38, bookClubOne, title: 'Book club: the lighthouse', series: 'Book club'),
   const DemoMeeting(110, 10, 30, 16, compostTalk, title: 'Compost for beginners', template: MeetingNotesTemplate.training),
 ];
@@ -182,6 +191,20 @@ void _notes(Meeting meeting, DemoMeeting demo, DateTime today) {
   }
   if (!demo.summary) return;
   saveMeetingNotes(meeting, generateMeetingNotes(meeting, template: demo.template));
+  if (demo.overview != null) {
+    editMeetingNotes(meeting, (notes) => MeetingNotes(
+          sourceDigest: notes!.sourceDigest,
+          template: notes.template,
+          suggestedTitle: notes.suggestedTitle,
+          excerpts: notes.excerpts,
+          overview: demo.overview,
+          topics: [
+            for (final MapEntry(key: words, value: (title, summary)) in demo.topics.entries)
+              MeetingTopic(title: title, summary: summary, start: _said(meeting, words).start),
+          ],
+          model: 'example-model:4b',
+        ));
+  }
   for (final kept in demo.kept) {
     final line = _said(meeting, kept.said);
     final due = kept.due == null ? null : DateTime(today.year, today.month, today.day + kept.due!);
