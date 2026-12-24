@@ -560,7 +560,7 @@ MeetingNotes addMeetingNote(
     sourceText: fromTranscript ? said : line,
     start: fromTranscript ? start : 0,
     speaker: speaker,
-    editedText: fromTranscript && line != said ? line : null,
+    editedText: line, // version 0.4 drops a line without it when it writes the summary again
     approved: kind == MeetingNoteKind.action,
     hasSource: fromTranscript,
     owner: owner,

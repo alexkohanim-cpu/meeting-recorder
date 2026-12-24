@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meeting_recorder/engine/library.dart';
 import 'package:meeting_recorder/engine/meeting_history.dart';
+import 'package:meeting_recorder/engine/meeting_metadata.dart';
 import 'package:meeting_recorder/engine/meeting_notes.dart';
 
 const said = [
@@ -115,5 +116,25 @@ void main() {
     final mine = read.shown.where((e) => e.added).single;
     expect((mine.text, mine.owner, mine.hasSource), ('Book the room', 'Sam Park', false));
     expect(read.excerpts.last == mine || read.ofKind(MeetingNoteKind.action).last.id == mine.id, isTrue);
+  });
+
+  test('a typed or picked line survives a visit to version 0.4, which knows only edited and tracked lines', () {
+    final meeting = write();
+    addMeetingNote(meeting, kind: MeetingNoteKind.decision, text: 'Buy a second shed');
+    addMeetingNote(meeting, kind: MeetingNoteKind.question, text: said[2], start: 20, sourceText: said[2]);
+    // 0.4 saves the lines without the fields it does not know, and without the revision.
+    editMeetingMetadata(folder.path, (metadata, save) {
+      final notes = metadata['recorderNotes'] as Map<String, dynamic>..remove('revision');
+      for (final line in notes['excerpts'] as List) {
+        (line as Map).removeWhere((key, _) => const {'added', 'removed', 'owner', 'due'}.contains(key));
+      }
+      save();
+    });
+    final back = readMeeting(folder)!, notes = readMeetingNotes(back);
+    expect(needsQuickSummary(back, notes), isTrue);
+    putMeetingNotes(back, generateMeetingNotes(back, previous: notes));
+    final now = readMeetingNotes(back)!;
+    expect(now.ofKind(MeetingNoteKind.decision).map((e) => e.text), contains('Buy a second shed'));
+    expect(now.ofKind(MeetingNoteKind.question).map((e) => e.text), [said[2]]);
   });
 }
