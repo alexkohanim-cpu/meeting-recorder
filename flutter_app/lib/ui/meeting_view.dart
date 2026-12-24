@@ -578,26 +578,42 @@ class _MeetingViewState extends State<MeetingView> {
     final expected = [for (final word in passageWords) word['w'] as String];
     final folder = m.folder;
     var replacement = expected.join(' ');
+    String? problem;
     final updated = await showDialog<String>(
       context: context,
-      builder: (dialog) => AlertDialog(
-        title: const Text('Correct transcript words'),
-        content: SizedBox(
-          width: 460,
-          child: TextFormField(
-            initialValue: replacement,
-            autofocus: true,
-            minLines: 2,
-            maxLines: 5,
-            decoration: const InputDecoration(helperText: 'Keep the same number of words for audio timing.'),
-            onChanged: (value) => replacement = value,
+      builder: (dialog) => StatefulBuilder(builder: (dialog, set) {
+        // What was typed stays in the window until it can be saved.
+        void save() {
+          final count = RegExp(r'\S+').allMatches(replacement).length;
+          if (count == expected.length) return Navigator.pop(dialog, replacement);
+          set(() => problem = 'This part needs ${expected.length} ${expected.length == 1 ? 'word' : 'words'}, to match the sound. Now it has $count.');
+        }
+
+        return AlertDialog(
+          title: const Text('Correct transcript words'),
+          content: SizedBox(
+            width: 460,
+            child: TextFormField(
+              initialValue: replacement,
+              autofocus: true,
+              minLines: 2,
+              maxLines: 5,
+              decoration: InputDecoration(
+                labelText: 'What was said',
+                helperText: 'Keep the same number of words, so they match the sound.',
+                helperMaxLines: 3,
+                errorText: problem,
+                errorMaxLines: 3,
+              ),
+              onChanged: (value) => replacement = value,
+            ),
           ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(dialog, replacement), child: const Text('Save')),
-        ],
-      ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('Cancel')),
+            FilledButton(onPressed: save, child: const Text('Save')),
+          ],
+        );
+      }),
     );
     if (updated == null || !canEditMeeting) return;
     try {

@@ -321,6 +321,27 @@ void main() {
     expect(t.widget<PopupMenuItem<Object?>>(find.ancestor(of: find.text('Correct words'), matching: find.bySubtype<PopupMenuItem<Object?>>())).enabled, isFalse);
   });
 
+  testWidgets('a correction with another number of words stays in the window until it fits', (t) async {
+    final folder = _meeting(['The budgie is on the table.', 'Thank you.']);
+    await show(t, folder, find: 'budgie');
+    await choose(t, 0, 'Correct words');
+    await t.enterText(find.byType(TextFormField), 'The new budget is on the table.');
+    await t.tap(find.text('Save'));
+    await t.pumpAndSettle();
+    expect(find.text('The new budget is on the table.'), findsOneWidget, reason: 'nothing typed is lost');
+    expect(find.text('This part needs 6 words, to match the sound. Now it has 7.'), findsOneWidget);
+    await t.enterText(find.byType(TextFormField), 'The budget is on the table.');
+    await t.tap(find.text('Save'));
+    await t.pumpAndSettle();
+    String saved() => readMeeting(folder)!.turns.first['text'] as String;
+    for (var i = 0; i < 50 && saved().contains('budgie'); i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await t.pump();
+    }
+    expect(saved(), 'The budget is on the table.');
+    await t.pumpAndSettle();
+  });
+
   testWidgets('part of a passage goes to someone else by tapping its first and last word', (t) async {
     final folder = _meeting(review);
     await show(t, folder, find: 'lunch');
