@@ -1,5 +1,6 @@
 // Which microphone Auto records, and what the list calls each one (capture.mic_kind, mic_label,
 // best_microphone).
+import 'dart:io' show Platform;
 import 'dart:math' show sqrt;
 
 enum MicKind { usb, bluetooth, builtin, jack, other }
@@ -20,10 +21,10 @@ MicKind micKind(String id, String name) {
   return MicKind.other;
 }
 
-String micLabel(String id, String name) {
+String micLabel(String id, String name, {bool? mobile}) {
   switch (micKind(id, name)) {
     case MicKind.builtin:
-      return 'Built-in mic (this computer)';
+      return (mobile ?? (Platform.isIOS || Platform.isAndroid)) ? 'Built-in mic' : 'Built-in mic (this computer)';
     case MicKind.jack:
       return 'Headset jack (silent unless one is plugged in)';
     case MicKind.bluetooth:
