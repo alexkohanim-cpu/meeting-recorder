@@ -152,7 +152,7 @@ class Recorder extends ChangeNotifier {
   }
 
   static const _headsetOff = "The headset's microphone did not turn on, so Auto is used. "
-      'To use the headset, connect it again and choose it here.';
+      'To use the headset, connect it again, then choose it in the list of microphones.';
 
   /// Give headsets their music quality back once nothing records from their mic (release_bluetooth).
   Future<void> releaseBluetooth() async {
@@ -225,15 +225,19 @@ class Recorder extends ChangeNotifier {
     await refreshMics();
     final now = DateTime.now();
     final dir = Directory(p.join(notes, folderStamp(now)));
-    dir.createSync(recursive: true);
-    File(p.join(dir.path, 'meeting.json')).writeAsStringSync(jsonEncode({
-      'started': localIso(now),
-      'started_utc': now.toUtc().toIso8601String(),
-      'source': source ?? Platform.operatingSystem,
-      'finished': false,
-    }));
+    try {
+      dir.createSync(recursive: true);
+      File(p.join(dir.path, 'meeting.json')).writeAsStringSync(jsonEncode({
+        'started': localIso(now),
+        'started_utc': now.toUtc().toIso8601String(),
+        'source': source ?? Platform.operatingSystem,
+        'finished': false,
+      }));
+      _wav = WavWriter(p.join(dir.path, 'audio.wav'));
+    } on FileSystemException catch (e) {
+      return plainError('Could not start recording.', e); // often no space left
+    }
     folder = dir.path;
-    _wav = WavWriter(p.join(dir.path, 'audio.wav'));
     elapsed.value = 0;
     interrupted = _full = _stopping = false;
     _checks = 0;

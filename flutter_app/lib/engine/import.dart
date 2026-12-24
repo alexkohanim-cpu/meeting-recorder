@@ -62,7 +62,7 @@ String audioIn(String path, String work, {String name = 'source'}) {
       for (final f in zip.files)
         if (f.isFile && audioExtensions.contains(p.extension(f.name).toLowerCase().replaceFirst('.', ''))) f
     ];
-    if (audio.isEmpty) throw PlainError('${p.basename(path)} has no recording in it. Choose a file with sound.');
+    if (audio.isEmpty) throw PlainError('This file has no recording in it. Choose one with sound.');
     audio.sort((a, b) => b.size.compareTo(a.size));
     final target = p.join(work, '$name${p.extension(audio.first.name).toLowerCase()}');
     final out = OutputFileStream(target);
@@ -138,7 +138,7 @@ Future<String> importRecording(String source, String notes, {NativeDecode? nativ
     if (audio != source) File(audio).deleteSync();
     final rawFile = File(raw);
     final bytes = rawFile.lengthSync() & ~1;
-    if (bytes == 0) throw PlainError('${p.basename(source)} has no sound in it. Choose another recording.');
+    if (bytes == 0) throw PlainError('This file has no sound in it. Choose another recording.');
     final wav = File(p.join(work.path, 'audio.wav'));
     final sink = wav.openWrite()..add(WavWriter.header(bytes, 16000));
     await sink.addStream(rawFile.openRead(0, bytes));

@@ -9,7 +9,8 @@ class PlainError extends StateError {
   PlainError(super.message);
 }
 
-/// [what] happened, then the reason and its remedy, or [next] when there is no better advice.
+/// [what] happened, then the reason and its remedy, or [next] when there is no better advice. [what] goes
+/// to the log too: no names of files or people in it.
 String plainError(String what, Object error, {String next = 'Try again.'}) {
   final code = error is FileSystemException ? error.osError?.errorCode : null;
   Zone.current.print('$what ${error.runtimeType}${code == null ? '' : ' $code'}'); // debugPrint without Flutter
@@ -22,7 +23,7 @@ String plainError(String what, Object error, {String next = 'Try again.'}) {
     return '$what Another program is using the file. Close it there, then try again.';
   }
   if (error is PathAccessException) {
-    return '$what The app may not use that file or folder. Allow it in the system settings, or choose another place.';
+    return '$what The app may not use that file or folder. Allow it in the system settings, then try again.';
   }
   if (error is SocketException || error is TlsException || error is ClientException || error is TimeoutException) {
     return '$what There is no connection right now. Check the internet, then try again.';

@@ -3,10 +3,14 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:meeting_recorder/engine/job.dart';
+import 'package:meeting_recorder/engine/library.dart' show readMeeting;
 import 'package:meeting_recorder/engine/plain_error.dart';
+import 'package:meeting_recorder/engine/wav_writer.dart';
+import 'package:meeting_recorder/record/player.dart';
 import 'package:meeting_recorder/ui/edit.dart';
-import 'package:meeting_recorder/ui/meeting_view.dart' show trash;
+import 'package:meeting_recorder/ui/meeting_view.dart' show MeetingView, trash;
 
 final programWords = RegExp(r'Exception|Error|Bad state|errno|made-up-folder|#0|/tmp|\$');
 
@@ -45,5 +49,36 @@ void main() {
       expect(sentence, isNot(matches(programWords)));
       expect('.'.allMatches(sentence!).length, greaterThanOrEqualTo(2), reason: sentence);
     }
+  });
+
+  testWidgets('a meeting without a transcript shows the reason as it is', (t) async {
+    final folder = Directory.systemTemp.createTempSync('made-up-folder-');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    File('${folder.path}/meeting.json').writeAsStringSync('{"started": "2026-12-23T09:00:00", "finished": true}');
+    File('${folder.path}/audio.wav').writeAsBytesSync([...WavWriter.header(3200, 16000), ...List.filled(3200, 0)]);
+    Player.startSound = () async => throw StateError('no sound here');
+    const reason = 'The transcript was not finished. The recording is safe. Try again.';
+    void noop() {}
+    await t.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: MeetingView(
+          meeting: readMeeting(folder)!,
+          player: Player(),
+          error: reason,
+          onTranscribe: noop,
+          onChanged: noop,
+          onDeleted: noop,
+          onLearn: noop,
+          onRespeak: noop,
+          onAddSecond: noop,
+          onOpenSeries: noop,
+          onClose: noop,
+          missingModels: const [],
+          modelsFolder: '',
+        ),
+      ),
+    ));
+    await t.pumpAndSettle();
+    expect(find.text(reason), findsOneWidget); // no "failed" in front of it
   });
 }
