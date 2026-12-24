@@ -13,7 +13,7 @@ import '../engine/voices.dart' as voices;
 import '../sync/voice_sync.dart';
 import 'devices_help.dart';
 import 'paths.dart' show onMobile;
-import 'meeting_view.dart' show speakerColors;
+import 'meeting_view.dart' show speakerColor;
 
 /// app.rename_speaker: a typed or confirmed name is yours now (no longer a suggestion).
 String? renameSpeaker(String folder, int spk, String name) {
@@ -136,7 +136,7 @@ Future<String?> askSpeakerName(BuildContext context, Meeting m, int spk, {void F
         content: SizedBox(
           width: 340,
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            NameField(controller: c, hint: 'Speaker ${m.speakerOrder.indexOf(spk) + 1}', onSubmit: done),
+            NameField(controller: c, hint: 'Type a name', onSubmit: done),
             if (play != null) ...[
               const SizedBox(height: 12),
               Text('Their longest passages: listen to tell who it is.', style: Theme.of(ctx).textTheme.labelMedium),
@@ -153,17 +153,17 @@ Future<String?> askSpeakerName(BuildContext context, Meeting m, int spk, {void F
             const SizedBox(height: 8),
             Text(
               automatic
-                  ? 'Matched automatically from multiple meetings. No confirmation needed. You can correct the name or teach this sample to the library.'
+                  ? 'The app knows this voice from earlier meetings. Type another name if it is wrong.'
                   : guessed
-                  ? 'Suggested by the voice library (match ${m.guessed['$spk']!.toStringAsFixed(2)}). Confirm teaches it this voice; type another name if it is wrong.'
-                  : 'The voice library learns the voice under this name for later meetings. Give two chips the same name if one person was split in two.',
+                  ? 'The app thinks it knows this voice. Press Confirm if it is right, or type another name.'
+                  : 'The app remembers this voice for later meetings. If one person shows up as two voices, give both the same name.',
               style: Theme.of(ctx).textTheme.bodySmall,
             ),
           ]),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          FilledButton(onPressed: done, child: Text(confirming ? (automatic ? 'Teach voice' : 'Confirm') : 'Rename')),
+          FilledButton(onPressed: done, child: Text(confirming ? (automatic ? 'Teach voice' : 'Confirm') : 'Save')),
         ],
       );
     }),
@@ -183,8 +183,7 @@ Future<(int?, String?)?> pickSpeaker(BuildContext context, Meeting m, List words
     }
   }
   final c = TextEditingController();
-  Widget dot(int s) =>
-      CircleAvatar(radius: 6, backgroundColor: speakerColors[order.indexOf(s).clamp(0, 99) % speakerColors.length]);
+  Widget dot(int s) => CircleAvatar(radius: 6, backgroundColor: speakerColor(context, order.indexOf(s).clamp(0, 99)));
   return showDialog<(int?, String?)>(
     context: context,
     builder: (ctx) => AlertDialog(

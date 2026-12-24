@@ -397,6 +397,23 @@ void main() {
     reader.dispose();
   });
 
+  testWidgets('asking who someone is: plain words, and the colors of the transcript, also in the dark', (t) async {
+    final folder = _meeting([for (var i = 0; i < 6; i++) 'one ' * 90 + '$i'], voices: 3);
+    await show(t, folder, find: 'one', look: Brightness.dark);
+    Set<Color?> dots(Finder where) =>
+        {for (final dot in t.widgetList<CircleAvatar>(find.descendant(of: where, matching: find.byType(CircleAvatar)))) dot.backgroundColor};
+    await choose(t, 0, 'Someone else said this');
+    expect(dots(find.byType(AlertDialog)), {speakerColorsDark[1], speakerColorsDark[2]});
+    await t.tap(find.text('Cancel'));
+    await t.pumpAndSettle();
+    await t.tap(find.textContaining('Speaker 2 · Name this voice'));
+    await t.pumpAndSettle();
+    expect(find.text('Who is Speaker 2?'), findsOneWidget);
+    expect(find.text('Type a name'), findsOneWidget);
+    expect(find.text('Save'), findsOneWidget);
+    expect(find.textContaining(RegExp('chips|library|match 0')), findsNothing);
+  });
+
   testWidgets('the speed is chosen from the bar and shown there', (t) async {
     await show(t, _meeting(review));
     await t.tap(find.byTooltip('Playback speed'));
