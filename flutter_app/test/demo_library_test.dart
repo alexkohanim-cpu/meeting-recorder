@@ -36,6 +36,13 @@ void main() {
     expect(previousSeriesMeetings(meetings.firstWhere((m) => m.title.contains('glacier')), meetings), hasLength(2));
   });
 
+  test('one summary looks written by a language model', () {
+    final written = [for (final m in meetings) ?readMeetingNotes(m)].singleWhere((n) => n.overview != null);
+    expect(written.model, isNotNull);
+    expect(written.topics, hasLength(4));
+    expect([for (final t in written.topics) t.start], [...[for (final t in written.topics) t.start]..sort()]);
+  });
+
   test('follow-ups are overdue, due soon, without a day and done', () {
     final all = [for (final m in meetings) ...readFollowUps(m).where((f) => f.line.approved)];
     final open = [for (final f in all) if (!f.done) f.line];
