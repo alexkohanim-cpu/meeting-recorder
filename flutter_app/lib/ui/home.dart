@@ -1098,6 +1098,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       },
       child: Focus(
         autofocus: true,
+        includeSemantics: false, // else a screen reader takes the whole window for one thing
         child: Scaffold(
           body: SafeArea(
             child: LayoutBuilder(builder: (context, size) {
