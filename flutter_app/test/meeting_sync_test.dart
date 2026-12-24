@@ -343,6 +343,23 @@ void main() {
     expect(readMeetingNotes(scanLibrary(a.path).single)!.overview, 'The garden budget is on its way.');
   });
 
+  test('the quick summary someone chose instead of a language model\'s is sent, and stays', () async {
+    _talk(a);
+    _open(a);
+    final meeting = scanLibrary(a.path).single, quick = readMeetingNotes(meeting)!;
+    putMeetingNotes(meeting, MeetingNotes(
+      sourceDigest: quick.sourceDigest, template: quick.template, excerpts: quick.excerpts,
+      overview: 'The garden budget is on its way.', model: 'a-model', revision: quickSummaryRevision,
+    ));
+    await syncMeetings(a.path, cloud);
+    await syncMeetings(b.path, cloud);
+    _open(b); // "Use the quick summary"
+    expect(readMeetingNotes(scanLibrary(b.path).single)!.model, isNull);
+    expect((await syncMeetings(b.path, cloud)).uploaded, 1);
+    expect((await syncMeetings(a.path, cloud)).downloaded, 1);
+    expect(readMeetingNotes(scanLibrary(a.path).single)!.model, isNull);
+  });
+
   test('a recording by the older desktop app: its first summary is not sent, and a change elsewhere replaces it', () async {
     _talk(a, metadata: false);
     await syncMeetings(a.path, cloud);
@@ -1030,6 +1047,33 @@ void main() {
     }
   });
 
+  test('a received meeting that loses a file on the way does not come without its recording', () async {
+    _meeting(a);
+    await syncMeetings(a.path, cloud);
+    final c = Directory(p.join(temp.path, 'c'))..createSync();
+    await syncMeetings(b.path, cloud);
+    setTitle(scanLibrary(a.path).single, 'Garden planning');
+    await syncMeetings(a.path, cloud);
+    for (final library in [b, c]) {
+      // The lock does not reach a second computer when a program like OneDrive keeps the library the same on
+      // both. It takes the files of this transfer for leftovers, and they go here too, one after another.
+      cloud.meanwhile = (key) async {
+        for (final path in _everywhere(library, 'audio.wav')) {
+          if (path.contains('transfer-')) File(p.join(library.path, path)).deleteSync();
+        }
+      };
+      final during = await syncMeetings(library.path, cloud);
+      cloud.meanwhile = null;
+      expect((during.downloaded, during.deferred), (0, 1));
+      expect(_meetings(library).every(_hasSound), isTrue);
+      expect((await syncMeetings(library.path, cloud)).downloaded, 1);
+      final received = _meetings(library).single;
+      expect(_bytes(received), _bytes(_meetings(a).single));
+      expect(scanLibrary(library.path).single.title, 'Garden planning');
+    }
+    expect((await syncMeetings(b.path, cloud)).uploaded, 0);
+  });
+
   test('an upload interruption or corrupt download cannot publish a partial meeting', () async {
     _meeting(a);
     cloud.failRevision = true;
@@ -1110,21 +1154,25 @@ void main() {
 
   test('files that cannot be removed after a transfer do not fail the sync, and go with the next one', () async {
     _meeting(a);
-    late Directory held;
-    void allow(bool all) => Process.runSync('chmod', [all ? '755' : '555', held.path]);
+    List<String> held() => _everywhere(a, 'held');
+    void allow(bool all) {
+      for (final file in held()) {
+        Process.runSync('chmod', [all ? '755' : '555', p.dirname(p.join(a.path, file))]);
+      }
+    }
+
     cloud.meanwhile = (_) async {
       cloud.meanwhile = null;
       final transfer = _workspace(a).listSync().singleWhere((e) => p.basename(e.path).startsWith('transfer-'));
-      held = Directory(p.join(transfer.path, 'held'))..createSync();
-      _write(held, 'blob', 'In use by another program');
+      _write(Directory(p.join(transfer.path, 'folder'))..createSync(), 'held', 'In use by another program');
       allow(false);
       addTearDown(() => allow(true));
     };
     expect((await syncMeetings(a.path, cloud)).uploaded, 1);
-    expect(held.existsSync(), isTrue);
+    expect(held(), hasLength(1));
     allow(true);
     expect((await syncMeetings(a.path, cloud)).uploaded, 0);
-    expect(held.parent.existsSync(), isFalse);
+    expect(held(), isEmpty);
   }, skip: Platform.isWindows || _isRoot);
 
   test('a sync that still runs keeps its files when the app looks for stopped ones', () async {

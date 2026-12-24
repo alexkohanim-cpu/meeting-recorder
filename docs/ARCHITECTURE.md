@@ -85,7 +85,7 @@ needs for this is in `.meeting-cloud-v1/`:
 | | |
 | --- | --- |
 | `transfer-*` | Files on their way. One that a stopped sync left is removed at the next start or sync: it holds only downloads and copies |
-| `swap/` | The folder a received version is replacing. A swap that was stopped is finished or taken back before anything else happens |
+| `swap/` | The folder a received version is replacing. A swap that was stopped is finished or taken back before anything is sent or received |
 | `previous-versions/` | The folder as it was before each received change, with what only this device had (voice prints, files sync does not know) |
 | `manifests/`, `seen/`, `hashes.json`, `previous-versions.json` | What was read, received, hashed and compared already |
 
@@ -97,7 +97,13 @@ needs for this is in `.meeting-cloud-v1/`:
   would replace whole meetings everywhere. It goes along with the next change. When a change from another
   device comes first, `.before-summary-<checksum>` in the meeting puts the file back as it was, so that the
   summary does not turn into a second copy of the meeting. A summary by a language model is sent, because a
-  phone cannot write one.
+  phone cannot write one, and so is the quick one when someone chooses it instead.
+- **A second computer may share the library** through a program like OneDrive or a network folder, where the
+  lock does not always reach. So a transfer is renamed before it is deleted, `swap/` is never deleted with a
+  meeting in it, and a received meeting is looked over once more right before it takes its place.
+
+`test/meeting_sync_trouble_test.dart` plays this with devices that are stopped at every step, go offline or
+run out of space, and checks that every recording and every edit is still there.
 
 ## Exactness
 
@@ -152,3 +158,4 @@ minute and at every event, so a recording that ends early can be explained after
   which moved 6 words. Both apps now use the same closed-form least squares.
 - A file lock to keep two syncs of one library apart: on Linux and macOS it stops other processes only,
   and a second call in the same app gets it too. `meeting_sync.dart` also names the folders it is using.
+  A second computer that shares the folder may not see the lock at all: see "Meeting sync".
