@@ -14,6 +14,7 @@ import 'follow_up_tile.dart';
 import 'paths.dart' show onMobile;
 import 'summary_model.dart';
 import 'summary_settings.dart';
+import 'summary_upkeep.dart' show quickSummary;
 
 class MeetingSummary extends StatefulWidget {
   const MeetingSummary({
@@ -41,9 +42,6 @@ class MeetingSummary extends StatefulWidget {
 
 typedef _Person = ({int spk, String name, bool sure, double seconds, double share});
 
-MeetingNotes _quickSummary((Meeting, MeetingNotesTemplate, MeetingNotes?) job) =>
-    generateMeetingNotes(job.$1, template: job.$2, previous: job.$3);
-
 class _MeetingSummaryState extends State<MeetingSummary> {
   MeetingNotes? notes;
   Set<String> done = const {};
@@ -53,6 +51,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
   bool writing = false; // the quick summary is being put together
   String? tried; // the transcript the quick summary was already tried on
   bool modelWasWriting = false;
+  bool modelsHere = false; // this computer has a language model, but none is chosen yet
   String? problem;
 
   final mine = TextEditingController();
@@ -73,6 +72,11 @@ class _MeetingSummaryState extends State<MeetingSummary> {
     models.addListener(onModel);
     modelWasWriting = run != null;
     ensureSummary();
+    if (!onMobile && models.writer() == null) {
+      models.installed().then((found) {
+        if (mounted && found.isNotEmpty) setState(() => modelsHere = true);
+      });
+    }
   }
 
   @override
@@ -162,7 +166,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
     writing = true;
     problem = null;
     try {
-      final written = long ? await compute(_quickSummary, job) : _quickSummary(job);
+      final written = long ? await compute(quickSummary, job) : quickSummary(job);
       if (workingOn(about.folder) != null) return;
       putMeetingNotes(about, written);
     } catch (_) {
@@ -723,10 +727,18 @@ class _MeetingSummaryState extends State<MeetingSummary> {
     ],
   );
 
-  Widget credit(BuildContext context, MeetingNotes current) => _Quiet(
-    current.model == null
-        ? 'Quick summary, made on this device. Tap a time to check the exact words.'
-        : 'Written by ${current.model} on this computer. Tap a time to check the exact words.',
+  Widget credit(BuildContext context, MeetingNotes current) => Wrap(
+    crossAxisAlignment: WrapCrossAlignment.center,
+    spacing: 8,
+    children: [
+      _Quiet(
+        current.model == null
+            ? 'Quick summary, made on this device. Tap a line to check the exact words.'
+            : 'Written by ${current.model} on this computer. Tap a line to check the exact words.',
+      ),
+      if (modelsHere && models.writer() == null)
+        TextButton(onPressed: () => showSummarySettings(context), child: const Text('Get better summaries')),
+    ],
   );
 }
 
