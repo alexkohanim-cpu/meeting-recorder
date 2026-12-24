@@ -429,7 +429,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     },
   );
 
-  Future<void> transcribeMeeting(Meeting m) => meetingJob(m, JobKind.transcribe, 'Starting');
+  /// Recorded or imported before the speech models were here: written as soon as they are.
+  final _waitingForModels = <String>{};
+
+  Future<void> transcribeMeeting(Meeting m) async {
+    _checkModels();
+    if (_missing.isNotEmpty) {
+      _waitingForModels.add(m.id); // an attempt could only fail; the meeting says what is missing
+      return;
+    }
+    await meetingJob(m, JobKind.transcribe, 'Starting');
+  }
+
   Future<void> respeakMeeting(Meeting m) => meetingJob(m, JobKind.respeak, 'Telling speakers apart');
 
   /// "Add 2nd recording…" (engine.combine): another device's recording of the same meeting (a phone
@@ -522,12 +533,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         }
       });
     } catch (e) {
-      modelError = 'The download did not finish: $e. Check the internet connection and press Download again; '
-          'it continues where it stopped.';
+      debugPrint('Speech models: $e');
+      modelError = 'The download did not finish. Check the internet connection and the free space on this device. '
+          'Then press Download models again: it continues where it stopped.';
     }
     await StayRunning.release('models');
     _checkModels();
-    if (mounted) setState(() => allJob = null);
+    if (!mounted) return;
+    setState(() => allJob = null);
+    if (_missing.isNotEmpty) return;
+    for (final id in _waitingForModels.toList()) {
+      _waitingForModels.remove(id);
+      final m = meetings.where((m) => m.id == id && !m.ready).firstOrNull;
+      if (m != null && mounted) await transcribeMeeting(m);
+    }
   }
 
   /// The app closed during a recording last time: say so, and that the sound is safe.
@@ -564,11 +583,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         child: Padding(
           padding: const EdgeInsets.all(12),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('Set up offline transcription', style: Theme.of(context).textTheme.titleSmall),
+            Text('Set up transcripts', style: Theme.of(context).textTheme.titleSmall),
             const SizedBox(height: 4),
             Text(
-                'Download the speech models once (1.1 GB). You can record during setup. '
-                'Transcription runs on this device. Cloud sync is optional.',
+                'The app writes transcripts on this device. It needs its speech models once for that (1.1 GB). '
+                'You can record while they download: the transcript then follows by itself.',
                 style: Theme.of(context).textTheme.bodySmall),
             if (modelError != null)
               Padding(
