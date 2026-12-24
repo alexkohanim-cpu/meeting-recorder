@@ -42,7 +42,7 @@ words from whichever device heard it louder, and groups speakers with both devic
 | `flutter_app/<platform>/runner`, `flutter_app/android/app/src/main/kotlin` | Native code per platform (decoders through `meeting_recorder/decode`, the iPad's background task) |
 | `flutter_app/test/` | Unit tests; `fixtures/` hold golden files written by the Python side |
 | `flutter_app/integration_test/` | Tests inside the running app (importing, recording, online call) |
-| `flutter_app/tool/` | Checks against real meetings with the models (run on copies) |
+| `flutter_app/tool/` | Checks against real meetings with the models (run on copies); `demo_library.dart` writes a library of made-up meetings for trying the app |
 | `*.py` (root) | The Python app: `app.py` (Qt window), `engine.py`, `speakers.py`, `voices.py`, `intros.py`, `tidy.py`, `combine.py`, `capture.py`, `library.py`, `portable.py` |
 | `tests/` | Python tests and the golden-file writers the Dart tests read |
 | `ios/` | The earlier native Swift iPad recorder (record and share; superseded by the Flutter iPad app) |
@@ -59,6 +59,20 @@ words from whichever device heard it louder, and groups speakers with both devic
 | Settings | Linux `~/.config/meeting-recorder/`, Windows `%APPDATA%\MeetingRecorder`, macOS with the models |
 
 Both apps read and write the same files, so a library made by one opens in the other.
+
+## Summaries by a local model
+
+The quick summary (`engine/meeting_notes.dart`) uses rules and works everywhere. On a computer with
+Ollama, `engine/ollama_recap.dart` can write a fuller one. It talks to loopback only, without a
+proxy or redirects, and asks `/api/tags` and `/api/show` before every request so that a cloud model
+is never sent a transcript. The transcript goes in as numbered records of one voice; a meeting too
+long for the model is split by time and merged. Every line comes back with a copied quote and record
+numbers. The app drops a line when fewer than half of its words were said close to those records
+(30% is enough when the quote is exact), or when a number, day or name in it was not said there. An
+owner must be a confirmed or automatic name, and the due day comes from the cited words
+(`due_days.dart`).
+`keepEdits` then puts back everything someone changed by hand. `engine/local_recap.dart` is the
+older route through a llama.cpp program named in the environment; it is used when no model is chosen.
 
 ## Exactness
 
@@ -95,6 +109,8 @@ minute and at every event, so a recording that ends early can be explained after
 
 ## Known dead ends
 
+- Asking gpt-oss in Ollama for `"think": false`: it still thinks, for 4,400 hidden tokens on a
+  two-minute meeting, and a length limit then cuts the answer. `"think": "low"` answers right away.
 - Pausing a recording on Linux by freezing `parecord` (what the record plugin does): the sound server
   keeps the sound for it and delivers it at Resume, so the pause ends up in the recording.
 - Ending the live preview with `Isolate.kill()` after a timeout: on a slow device it hits before the

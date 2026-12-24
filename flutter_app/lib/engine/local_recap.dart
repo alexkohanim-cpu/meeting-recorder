@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:path/path.dart' as p;
 
 import 'library.dart';
 import 'meeting_notes.dart';
@@ -82,7 +83,13 @@ class LocalRecap {
     if (_busy) throw StateError('Another recap is running.');
     _busy = true;
     try {
-      return await generateLocalRecap(meeting, previous, _infer, progress);
+      return await generateLocalRecap(
+        meeting,
+        previous,
+        _infer,
+        progress,
+        model: p.basenameWithoutExtension(model),
+      );
     } finally {
       _busy = false;
     }
@@ -240,8 +247,9 @@ Future<MeetingNotes> generateLocalRecap(
   Meeting meeting,
   MeetingNotes? previous,
   RecapInference infer,
-  void Function(int, int) progress,
-) async {
+  void Function(int, int) progress, {
+  String? model,
+}) async {
   final passages = _passages(meeting);
   final chunks = <Map<int, String>>[];
   var batch = <int, String>{};
@@ -262,14 +270,8 @@ Future<MeetingNotes> generateLocalRecap(
   if (batch.isNotEmpty) chunks.add(batch);
   final baseline = generateMeetingNotes(
     meeting,
-    previous: previous,
     template: previous?.template ?? MeetingNotesTemplate.general,
   );
-  final reviewed =
-      (previous != null && !previous.isStale(meeting) ? previous : baseline)
-          .excerpts
-          .where((e) => e.approved || e.editedText != null)
-          .toList();
   final generated = <MeetingNoteExcerpt>[];
   final seen = <String>{};
   String? title;
@@ -340,18 +342,6 @@ Future<MeetingNotes> generateLocalRecap(
           !evidence.contains(owner)) {
         continue;
       }
-      if (reviewed.any(
-        (e) =>
-            e.hasSource &&
-            cited.any(
-              (p) =>
-                  (p.start == e.start || e.relatedStarts.contains(p.start)) &&
-                  (p.text.contains(e.sourceText) ||
-                      e.sourceText.contains(p.text)),
-            ),
-      )) {
-        continue;
-      }
       final identity = '${kind.name}:${text.toLowerCase()}';
       if (!seen.add(identity)) continue;
       final first = cited.first;
@@ -380,16 +370,15 @@ Future<MeetingNotes> generateLocalRecap(
   // Rescue explicit promises and dates the model omitted. Do not promote
   // tentative dates just because a model removed their qualifiers.
   for (final item in baseline.excerpts) {
-    if (!item.hasSource ||
-        item.approved ||
-        item.editedText != null ||
-        !const {
-          MeetingNoteKind.action,
-          MeetingNoteKind.decision,
-          MeetingNoteKind.deferred,
-        }.contains(item.kind)) {
+    if (!const {
+      MeetingNoteKind.action,
+      MeetingNoteKind.decision,
+      MeetingNoteKind.deferred,
+    }.contains(item.kind)) {
       continue;
     }
+    // Without a person or a day it is a guess the model had good reason to leave out.
+    if (item.kind == MeetingNoteKind.action && item.owner == null && item.due == null) continue;
     if (generated.any(
       (e) =>
           e.kind == item.kind &&
@@ -431,12 +420,16 @@ Future<MeetingNotes> generateLocalRecap(
       selected.add(entry);
     }
   }
-  return MeetingNotes(
-    sourceDigest: baseline.sourceDigest,
-    template: baseline.template,
-    suggestedTitle: title ?? baseline.suggestedTitle,
-    personalNotes: baseline.personalNotes,
-    excerpts: [...reviewed, ...selected],
+  return keepEdits(
+    MeetingNotes(
+      sourceDigest: baseline.sourceDigest,
+      template: baseline.template,
+      suggestedTitle: title ?? baseline.suggestedTitle,
+      excerpts: selected,
+      model: model,
+    ),
+    previous,
+    meeting,
   );
 }
 

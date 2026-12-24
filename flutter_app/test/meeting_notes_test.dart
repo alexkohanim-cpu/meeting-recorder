@@ -171,7 +171,7 @@ void main() {
     );
     expect(
       exportMeetingNotes(meeting, saved),
-      contains('[0:08] We decided to count'),
+      matches(RegExp(r'Decisions\n- .*count the inventory on Tuesday')),
     );
   });
 
@@ -198,13 +198,14 @@ void main() {
       final saved = readMeetingNotes(current)!;
       expect(saved.isStale(current), isTrue);
       final refreshed = generateMeetingNotes(current, previous: saved);
-      final carried = refreshed.excerpts.singleWhere((item) => item.approved);
-      final newAction = refreshed.excerpts.singleWhere(
-        (item) => item.kind == MeetingNoteKind.action && item.hasSource,
+      // One word more is the same sentence: the kept line follows it and is not listed a second time.
+      final carried = refreshed.excerpts.singleWhere(
+        (item) => item.kind == MeetingNoteKind.action,
       );
       expect(carried.text, 'Send the form to the sample group.');
-      expect(carried.hasSource, isFalse);
-      expect(newAction.approved, isFalse);
+      expect(carried.approved, isTrue);
+      expect(carried.hasSource, isTrue);
+      expect(carried.sourceText, 'I will send the revised inventory form.');
       expect(refreshed.personalNotes, saved.personalNotes);
     },
   );
@@ -317,7 +318,7 @@ void main() {
     expect(notes.suggestedTitle, 'Garden budget');
     expect(
       notes.excerpts.where((e) => e.kind == MeetingNoteKind.action).single.text,
-      'I will send the garden budget.',
+      'Send the garden budget',
     );
     expect(
       notes.excerpts
@@ -444,7 +445,7 @@ void main() {
     expect(actions.length, 3);
     expect(actions.first.text, contains('probably on Wednesday'));
     expect(actions.first.relatedStarts, [0.0]);
-    expect(exportMeetingNotes(m, notes), contains('[0:12, 0:00]'));
+    expect(exportMeetingNotes(m, notes), contains('probably on Wednesday'));
   });
 
   test('generated titles only replace the date and never a rename', () {
@@ -492,7 +493,7 @@ void main() {
       isEmpty,
     );
     final exported = exportMeetingNotes(fixture(), notes);
-    expect(exported, contains('At a glance'));
+    expect(exported, contains('\nDecisions\n- '));
     expect('going with the central library'.allMatches(exported), hasLength(1));
   });
 

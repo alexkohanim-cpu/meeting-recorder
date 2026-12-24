@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../engine/bookmarks.dart';
 import '../engine/library.dart' show clock;
 import '../engine/meeting_attachments.dart';
+import '../engine/plain_error.dart';
 import 'paths.dart' show onMobile;
 
 Future<void> showMeetingAttachments(
@@ -41,7 +42,7 @@ class MeetingAttachmentsButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => OutlinedButton.icon(
     icon: const Icon(Icons.attach_file, size: 18),
-    label: const Text('Attachments'),
+    label: const Text('Add or open files'),
     onPressed: () => showMeetingAttachments(
       context,
       folder: folder,
@@ -80,7 +81,7 @@ class _AttachmentsDialogState extends State<_AttachmentsDialog> {
     });
     try {
       final picked = await FilePicker.pickFiles(
-        dialogTitle: 'Choose a meeting attachment',
+        dialogTitle: 'Choose a file for this meeting',
         type: FileType.custom,
         allowedExtensions: const ['pdf', 'png', 'jpg', 'jpeg', 'txt'],
       );
@@ -91,8 +92,8 @@ class _AttachmentsDialogState extends State<_AttachmentsDialog> {
         throw const FormatException('Choose a file available on this device.');
       }
       if (!widget.canEdit()) {
-        throw StateError(
-          'Wait until the meeting finishes processing before adding files.',
+        throw PlainError(
+          'This meeting is being worked on. Add the file when that is done.',
         );
       }
       await addMeetingAttachment(
@@ -105,12 +106,9 @@ class _AttachmentsDialogState extends State<_AttachmentsDialog> {
       if (mounted) widget.onChanged();
     } on FormatException catch (error) {
       if (mounted) setState(() => _message = error.message);
-    } on StateError catch (error) {
-      if (mounted) setState(() => _message = error.message);
-    } catch (_) {
-      if (mounted) {
-        setState(() => _message = 'Could not copy this file into the meeting.');
-      }
+    } catch (error) {
+      final problem = plainError('The file was not added.', error);
+      if (mounted) setState(() => _message = problem);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -122,7 +120,7 @@ class _AttachmentsDialogState extends State<_AttachmentsDialog> {
       if (!await verifyMeetingAttachment(file, attachment)) {
         if (mounted) {
           setState(
-            () => _message = 'The file could not be verified. Sync again or reattach the original.',
+            () => _message = 'This copy is damaged or incomplete. Sync again, or add the file once more.',
           );
         }
         return;
@@ -149,22 +147,20 @@ class _AttachmentsDialogState extends State<_AttachmentsDialog> {
         Uri.file(file.path),
         mode: LaunchMode.externalApplication,
       )) {
-        if (mounted) {
-          setState(() => _message = 'Could not open the file in another app.');
-        }
+        if (mounted) setState(() => _message = _notOpened);
       }
     } catch (_) {
-      if (mounted) {
-        setState(() => _message = 'Could not open the file in another app.');
-      }
+      if (mounted) setState(() => _message = _notOpened);
     }
   }
+
+  static const _notOpened = 'The file did not open. Install an app for this kind of file, then try again.';
 
   Future<void> _remove(MeetingAttachment item) async {
     final remove = await showDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
-        title: const Text('Remove attachment?'),
+        title: const Text('Remove this file?'),
         content: Text('Remove “${item.displayName}” from this meeting?'),
         actions: [
           TextButton(
@@ -183,8 +179,8 @@ class _AttachmentsDialogState extends State<_AttachmentsDialog> {
       removeMeetingAttachment(widget.folder, item.id);
       setState(() => _message = null);
       widget.onChanged();
-    } catch (_) {
-      setState(() => _message = 'Could not remove the attachment.');
+    } catch (error) {
+      setState(() => _message = plainError('The file was not removed.', error));
     }
   }
 
@@ -215,9 +211,7 @@ class _AttachmentsDialogState extends State<_AttachmentsDialog> {
     }
 
     return AlertDialog(
-      title: Text(
-        bookmark == null ? 'Meeting attachments' : 'Bookmark attachments',
-      ),
+      title: const Text('Files'),
       content: SizedBox(
         width: 500,
         child: SingleChildScrollView(
@@ -225,7 +219,8 @@ class _AttachmentsDialogState extends State<_AttachmentsDialog> {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (attachments.isEmpty) const Text('No attached files yet.'),
+              if (bookmarkTimes[bookmark] case final time?) Text('Note at $time'),
+              if (attachments.isEmpty) const Text('No files yet.'),
               for (final item in attachments)
                 Builder(
                   builder: (context) {
@@ -242,13 +237,13 @@ class _AttachmentsDialogState extends State<_AttachmentsDialog> {
                       subtitle: !available
                           ? const Text('Not downloaded on this device')
                           : bookmark == null && time != null
-                          ? Text('Bookmark at $time')
+                          ? Text('Note at $time')
                           : null,
                       onTap: available ? () => _open(item, context) : null,
                       trailing: canEdit
                           ? IconButton(
                               icon: const Icon(Icons.close),
-                              tooltip: 'Remove attachment',
+                              tooltip: 'Remove ${item.displayName}',
                               onPressed: () => _remove(item),
                             )
                           : null,
@@ -276,7 +271,7 @@ class _AttachmentsDialogState extends State<_AttachmentsDialog> {
         FilledButton.icon(
           onPressed: canEdit ? _add : null,
           icon: const Icon(Icons.add),
-          label: Text(_busy ? 'Copying…' : 'Attach a file'),
+          label: Text(_busy ? 'Copying…' : 'Add a file'),
         ),
       ],
     );

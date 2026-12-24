@@ -85,17 +85,15 @@ void main() {
       expect(find.text('Summary'), findsOneWidget);
       expect(find.text('Transcript'), findsOneWidget);
       expect(find.text('Files & links'), findsOneWidget);
-      await tester.tap(find.text('Generate summary'));
-      await tester.pumpAndSettle();
       expect(find.text('Synthetic weekly review'), findsWidgets);
       expect(find.text('Decisions'), findsOneWidget);
-      await tester.tap(find.widgetWithText(TextButton, '0:12'));
+      await tester.tap(find.textContaining('extend library opening hours').first);
       await tester.pumpAndSettle();
       expect(player.requested, 12);
-      expect(find.text('Correct transcript words'), findsNothing);
+      expect(find.text('Correct words'), findsNothing);
       await tester.tap(find.text('Files & links'));
       await tester.pumpAndSettle();
-      expect(find.text('Attachments'), findsOneWidget);
+      expect(find.text('Add or open files'), findsOneWidget);
       expect(find.text('Match event'), findsOneWidget);
 
       (Meeting, double)? selected;

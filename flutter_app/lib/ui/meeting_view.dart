@@ -1,6 +1,6 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
@@ -9,9 +9,12 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../engine/dates.dart';
+import '../engine/due_days.dart';
 import '../engine/job.dart';
 import '../engine/library.dart';
+import '../engine/meeting_notes.dart';
 import '../engine/naming.dart' show correctWords, render;
+import '../engine/plain_error.dart';
 import '../record/player.dart';
 import 'bookmarks.dart';
 import 'calendar_match.dart';
@@ -19,15 +22,41 @@ import 'edit.dart';
 import 'meeting_attachments.dart';
 import 'meeting_notes.dart';
 import 'paths.dart' show onMobile;
+import 'transcript_search.dart';
 
 
+/// Speaker names are written in these colors: every one reads at 4.5:1 or better on its background.
 const speakerColors = [
-  Color(0xFF1F5FA6), Color(0xFF00897B), Color(0xFFB4561E), Color(0xFF7B4BB0),
-  Color(0xFF2E7D32), Color(0xFFAD2E5A), Color(0xFF5D6B7A), Color(0xFF8D6E00),
+  Color(0xFF1F5FA6), Color(0xFF00695C), Color(0xFF9A4112), Color(0xFF7B4BB0),
+  Color(0xFF2E6B30), Color(0xFFAD2E5A), Color(0xFF52606E), Color(0xFF755B00),
+];
+const speakerColorsDark = [
+  Color(0xFF9CC4F5), Color(0xFF6FD3C4), Color(0xFFF5B08A), Color(0xFFCFB1F2),
+  Color(0xFF94D197), Color(0xFFF7A3BF), Color(0xFFB5C2CF), Color(0xFFDDC46C),
 ];
 
+/// The color of the [index]th voice of a meeting, in the light or dark theme in use.
+Color speakerColor(BuildContext context, int index) =>
+    (Theme.of(context).brightness == Brightness.dark ? speakerColorsDark : speakerColors)[index % speakerColors.length];
+
 enum _MeetingPage { summary, transcript, files }
-enum _MeetingAction { copyTranscript, shareTranscript, shareRecording, redoSpeakers, addRecording, openFolder, delete }
+enum _MeetingAction { rename, copyTranscript, shareTranscript, shareRecording, redoSpeakers, addRecording, related, openFolder, delete }
+enum _PassageAction { copy, copyQuote, followUp, decision, myNotes, someoneElse, partSomeoneElse, correct }
+
+/// A button's name, with the key that does the same on a computer.
+String _withKey(String label, String key) => onMobile ? label : '$label ($key)';
+
+/// Lines of text stay short enough to read on a wide screen.
+const _readingWidth = 760.0;
+
+/// Where someone is in the open meeting. The window keeps it while the meeting moves between its place
+/// beside the list and a page of its own.
+class MeetingPlace {
+  _MeetingPage _page = _MeetingPage.summary;
+  int _top = 0; // the first passage in sight, and how far down it is
+  double _topAt = 0;
+  bool _follow = true;
+}
 
 class MeetingView extends StatefulWidget {
   const MeetingView({
@@ -42,9 +71,14 @@ class MeetingView extends StatefulWidget {
     required this.onAddSecond,
     required this.missingModels,
     required this.modelsFolder,
+    this.getModels,
     this.onOpenSeries,
     this.onClose,
+    this.onBack,
+    this.place,
     this.sourcePassage,
+    this.find,
+    this.findSerial = 0,
     this.libraryBusy = false,
     this.job,
     this.error,
@@ -55,10 +89,22 @@ class MeetingView extends StatefulWidget {
   final String? error;
   final List<String> missingModels;
   final String modelsFolder;
+  final Widget? getModels; // while models are missing: the button that downloads them, then its progress
   final VoidCallback? onOpenSeries, onClose;
+
+  /// Set when the meeting is a page of its own (phones): its first line then also has the way back.
+  final VoidCallback? onBack;
+  final MeetingPlace? place;
   final bool libraryBusy;
   final VoidCallback onTranscribe, onChanged, onDeleted, onLearn, onRespeak, onAddSecond;
   final ({double seconds, int serial})? sourcePassage;
+
+  /// What the library search was looking for when this meeting was opened from its results.
+  final String? find;
+  final int findSerial; // another number: opened from the results again, perhaps for the same words
+
+  /// Ctrl+F for the whole window: look in the transcript that is open. False when there is none to look in.
+  static bool findInOpenTranscript() => _MeetingViewState._current?.findInTranscript() ?? false;
 
   @override
   State<MeetingView> createState() => _MeetingViewState();
@@ -67,13 +113,29 @@ class MeetingView extends StatefulWidget {
 class _MeetingViewState extends State<MeetingView> {
   final items = ItemScrollController();
   final positions = ItemPositionsListener.create();
-  late List<List<Map<String, dynamic>>> words;
-  late List<int> offsets; // index of each passage's first word in the meeting's word list
-  int? anchor; // first word of a "Who said these words" range
+  static _MeetingViewState? _current;
+
+  /// Gets the player's keys (Space, Left, Right) while no field or button has the focus.
+  final keys = FocusNode(debugLabel: 'meeting', skipTraversal: true);
+  late final search = TranscriptSearch(onShow: _showMatch);
+  final _matchText = GlobalKey(); // the words of the passage with the current match
+  bool _atMatch = false; // looking at a match: playback must not scroll away from it
+  List<List<Map<String, dynamic>>> words = const []; // empty until read: the text is on screen first
+  List<int> offsets = const []; // index of each passage's first word in the meeting's word list
+  List<String> _texts = const [];
+  Future<void> _reading = Future.value();
+  bool _elsewhere = false; // another app is working on this meeting
+  bool picking = false; // choosing the words someone else said
+  int? anchor; // the first of them
+  bool _allVoices = false;
   bool editingTitle = false;
+  bool _titleWaits = false; // a new title, entered while the app works on the meeting
   late final title = TextEditingController(text: widget.meeting.title);
-  bool follow = true;
-  _MeetingPage page = _MeetingPage.summary;
+  late final place = widget.place ?? MeetingPlace();
+  bool get follow => place._follow;
+  set follow(bool on) => place._follow = on;
+  _MeetingPage get page => place._page;
+  set page(_MeetingPage next) => place._page = next;
   int lastFollowed = -1;
 
   Meeting get m => widget.meeting;
@@ -82,10 +144,17 @@ class _MeetingViewState extends State<MeetingView> {
   @override
   void initState() {
     super.initState();
+    _current = this;
+    if (m.damaged) page = _MeetingPage.transcript; // which says so, and can write it again
+    _elsewhere = workingOn(m.folder) != null;
     _words();
     player.load(m.playable);
     player.addListener(_onPlayer);
+    positions.itemPositions.addListener(_keepPlace);
+    if (player.path != null && player.path == m.playable) _onPlayer(); // it plays on from where it was
     _openSourcePassage();
+    _findFromLibrary();
+    _takeKeys();
   }
 
   @override
@@ -94,22 +163,36 @@ class _MeetingViewState extends State<MeetingView> {
     if (!identical(old.meeting, m)) {
       _words();
       if (spot.value.passage >= 0) spot.value = spotAt(player.position);
+      if (old.meeting.playable != m.playable && !player.playing) player.load(m.playable);
     }
+    _elsewhere = workingOn(m.folder) != null;
     if (!editingTitle) title.text = m.title;
+    if (_titleWaits && canEditMeeting) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _titleWaits) commitTitle();
+      });
+    }
     if (old.sourcePassage != widget.sourcePassage) _openSourcePassage();
+    if (old.find != widget.find || old.findSerial != widget.findSerial) _findFromLibrary();
   }
 
   @override
   void dispose() {
+    if (identical(_current, this)) _current = null;
     player.removeListener(_onPlayer);
     title.dispose();
     spot.dispose();
+    search.dispose();
+    keys.dispose();
     super.dispose();
   }
 
   int get _header => 1;
 
+  /// Looks at the disk, for the moment something is changed. What is drawn uses [_canEdit].
   bool get canEditMeeting => mounted && !widget.libraryBusy && widget.job == null && m.working == null && workingOn(m.folder) == null;
+
+  bool get _canEdit => !widget.libraryBusy && widget.job == null && m.working == null && !_elsewhere;
 
   void _openSourcePassage() {
     final request = widget.sourcePassage;
@@ -123,7 +206,29 @@ class _MeetingViewState extends State<MeetingView> {
   }
 
   void _words() {
-    words = m.passageWords();
+    final meeting = m;
+    final texts = [for (final t in m.turns) t['text'] as String];
+    // The same text keeps the words it has until the new ones are read (a name changed, say).
+    if (!listEquals(texts, _texts)) {
+      words = const [];
+      offsets = const [];
+    }
+    _texts = texts;
+    search.passages = texts;
+    if (texts.fold(0, (n, text) => n + text.length) < 20000) {
+      _useWords(m.passageWords());
+      return;
+    }
+    final drawn = WidgetsBinding.instance.endOfFrame; // the text first, then the words behind it
+    _reading = drawn.then((_) => meeting.loadPassageWords()).then((read) {
+      if (!mounted || !identical(meeting, m)) return;
+      setState(() => _useWords(read));
+      if (spot.value.passage >= 0) spot.value = spotAt(player.position);
+    });
+  }
+
+  void _useWords(List<List<Map<String, dynamic>>> read) {
+    words = read;
     offsets = [];
     var n = 0;
     for (final w in words) {
@@ -134,14 +239,15 @@ class _MeetingViewState extends State<MeetingView> {
 
   List get allWords => [for (final w in words) ...w];
 
+  /// Ask who [spk] is and save the name.
   Future<void> nameSpeaker(int spk) async {
     final name = await askSpeakerName(context, m, spk, play: (i, start) {
       if (items.isAttached) items.scrollTo(index: i + _header, duration: const Duration(milliseconds: 300), alignment: 0.15);
       playFrom(start);
     });
-    if (name == null || !mounted) return;
+    if (name == null) return;
     final error = renameSpeaker(m.folder, spk, name);
-    if (error != null) return toast(error);
+    if (error != null) return mounted ? toast(error) : null;
     widget.onChanged();
     widget.onLearn();
   }
@@ -157,16 +263,129 @@ class _MeetingViewState extends State<MeetingView> {
     widget.onLearn();
   }
 
-  void wordMenu(int index) {
-    if (anchor == null) {
-      setState(() => anchor = index);
-      toast('Now right-click (or long-press) the last of the words someone else said.');
-      return;
-    }
-    final a = anchor!;
-    setState(() => anchor = null);
+  /// "Someone else said part of this": the first word they said, then the last.
+  void pickWord(int index) {
+    final a = anchor;
+    if (a == null) return setState(() => anchor = index);
+    stopPicking();
     final first = a < index ? a : index, last = a < index ? index : a;
     giveWords(first, last, first == last ? 'this word' : 'these words');
+  }
+
+  void stopPicking() => setState(() {
+    picking = false;
+    anchor = null;
+  });
+
+  /// Take the player's keys unless a field, a button or something on top of this page is using the keyboard.
+  void _takeKeys() {
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        if (!mounted || !_onTop) return;
+        final now = FocusManager.instance.primaryFocus;
+        if (now == null || keys.ancestors.contains(now)) keys.requestFocus();
+      })
+      ..scheduleFrame();
+  }
+
+  bool get _onTop => ModalRoute.of(context)?.isCurrent ?? true;
+
+  KeyEventResult _playerKeys(FocusNode node, KeyEvent event) {
+    final pressed = HardwareKeyboard.instance;
+    if (!keys.hasPrimaryFocus || m.playable == null || event is KeyUpEvent ||
+        pressed.isControlPressed || pressed.isMetaPressed || pressed.isAltPressed) {
+      return KeyEventResult.ignored;
+    }
+    switch (event.logicalKey) {
+      case LogicalKeyboardKey.space:
+        if (event is KeyDownEvent) togglePlay();
+      case LogicalKeyboardKey.arrowLeft:
+        skip(-10);
+      case LogicalKeyboardKey.arrowRight:
+        skip(10);
+      default:
+        return KeyEventResult.ignored;
+    }
+    return KeyEventResult.handled;
+  }
+
+  double get _length => player.length > 0 ? player.length : (m.seconds ?? 0);
+  void togglePlay() => player.playing ? player.toggle() : playFrom(player.position);
+  void skip(double seconds) => player.seek((player.position + seconds).clamp(0, _length).toDouble());
+
+  void show(_MeetingPage next) {
+    if (next == page) return;
+    lastFollowed = -1; // still playing: the transcript opens at the part being heard
+    setState(() => page = next);
+  }
+
+  void _keepPlace() {
+    final top = positions.itemPositions.value.where((p) => p.itemTrailingEdge > 0);
+    if (top.isEmpty) return;
+    final first = top.reduce((a, b) => a.index < b.index ? a : b);
+    place._top = first.index;
+    place._topAt = first.itemLeadingEdge;
+  }
+
+  /// Open the search over the transcript, from whichever page is shown.
+  bool findInTranscript() {
+    if (!mounted || !_onTop || m.turns.isEmpty) return false;
+    show(_MeetingPage.transcript);
+    setState(() => search.start(from: _readingFrom()));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) search.focus.requestFocus();
+    });
+    return true;
+  }
+
+  /// Opened from the library's search: start at the first place those words were said. A meeting
+  /// found by its title or summary opens as usual.
+  void _findFromLibrary() {
+    final find = widget.find?.trim() ?? '';
+    if (find.isEmpty || findPhrase(_texts, find).isEmpty) return;
+    page = _MeetingPage.transcript;
+    search
+      ..close() // the same words again go back to the first place
+      ..start(text: find);
+  }
+
+  void closeSearch() {
+    setState(search.close);
+    _atMatch = false;
+    keys.requestFocus();
+  }
+
+  int _readingFrom() {
+    final seen = positions.itemPositions.value.where((p) => p.itemTrailingEdge > 0).map((p) => p.index);
+    return seen.isEmpty ? 0 : (seen.reduce((a, b) => a < b ? a : b) - _header).clamp(0, m.turns.length);
+  }
+
+  void _showMatch(TranscriptMatch match) {
+    follow = false;
+    _atMatch = true;
+    if (items.isAttached) return _scrollToMatch(match);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToMatch(match));
+  }
+
+  void _scrollToMatch(TranscriptMatch match) {
+    if (!mounted || !items.isAttached || search.match != match) return;
+    final index = match.passage + _header;
+    final seen = positions.itemPositions.value.any((p) => p.index == index && p.itemLeadingEdge >= 0 && p.itemTrailingEdge <= 1);
+    if (!seen) items.jumpTo(index: index, alignment: 0.2);
+    // One person can talk for longer than the screen is tall: bring the words themselves into view.
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        final shown = _matchText.currentContext, text = shown?.findRenderObject();
+        if (search.match != match || shown == null || text is! RenderParagraph) return;
+        final boxes = text.getBoxesForSelection(TextSelection(baseOffset: match.start, extentOffset: match.end));
+        final scroll = Scrollable.of(shown), screen = scroll.context.findRenderObject() as RenderBox;
+        if (boxes.isEmpty) return;
+        final top = text.localToGlobal(boxes.first.toRect().topLeft, ancestor: screen).dy;
+        if (top >= 0 && top + boxes.first.toRect().height <= screen.size.height) return;
+        final position = scroll.position;
+        position.jumpTo((position.pixels + top - screen.size.height * .3).clamp(position.minScrollExtent, position.maxScrollExtent));
+      })
+      ..scheduleFrame();
   }
 
   int passageAt(double t) {
@@ -197,6 +416,7 @@ class _MeetingViewState extends State<MeetingView> {
     if (!player.playing) return;
     final i = spot.value.passage;
     if (!follow) {
+      if (_atMatch) return;
       // scrolled away: follow again once the part being played is back on screen
       final back = positions.itemPositions.value.any((p) => p.index == i + _header && p.itemLeadingEdge >= 0 && p.itemTrailingEdge <= 1);
       if (!back) return;
@@ -212,6 +432,7 @@ class _MeetingViewState extends State<MeetingView> {
 
   void playFrom(double t) {
     follow = true;
+    _atMatch = false;
     lastFollowed = -1;
     if (m.playable != null) {
       player.playFrom(t);
@@ -225,44 +446,221 @@ class _MeetingViewState extends State<MeetingView> {
 
   String asText() => exportMarkdown(m, longDate, hour12);
 
-  void toast(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  void toast(String text) => ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(text)));
+
+  Future<void> passageMenu(int i, Offset at) async {
+    final screen = Overlay.of(context).context.findRenderObject() as RenderBox;
+    final canEdit = _canEdit;
+    PopupMenuItem<_PassageAction> item(_PassageAction value, String label, {bool edits = true}) =>
+        PopupMenuItem(value: value, enabled: canEdit || !edits, child: Text(label));
+    final action = await showMenu<_PassageAction>(
+      context: context,
+      position: RelativeRect.fromRect(screen.globalToLocal(at) & Size.zero, Offset.zero & screen.size),
+      items: [
+        item(_PassageAction.copy, 'Copy text', edits: false),
+        item(_PassageAction.copyQuote, 'Copy with name and time', edits: false),
+        const PopupMenuDivider(),
+        item(_PassageAction.followUp, 'Add to follow-ups'),
+        item(_PassageAction.decision, 'Add to decisions'),
+        item(_PassageAction.myNotes, 'Add to my notes'),
+        const PopupMenuDivider(),
+        item(_PassageAction.someoneElse, 'Someone else said this'),
+        item(_PassageAction.partSomeoneElse, 'Someone else said part of this'),
+        item(_PassageAction.correct, 'Correct words'),
+      ],
+    );
+    if (action == null || !mounted || i >= m.turns.length) return;
+    final turn = m.turns[i], text = turn['text'] as String;
+    switch (action) {
+      case _PassageAction.copy:
+        Clipboard.setData(ClipboardData(text: text));
+        return toast('Text copied');
+      case _PassageAction.copyQuote:
+        Clipboard.setData(ClipboardData(text: _quote(i, text, (turn['start'] as num).toDouble())));
+        return toast('Text copied with name and time');
+      case _PassageAction.followUp:
+        return _addToSummary(i, MeetingNoteKind.action, 'follow-ups');
+      case _PassageAction.decision:
+        return _addToSummary(i, MeetingNoteKind.decision, 'decisions');
+      case _PassageAction.myNotes:
+        return _addToMyNotes(i);
+      case _PassageAction.someoneElse:
+      case _PassageAction.partSomeoneElse:
+      case _PassageAction.correct:
+        await _reading;
+        if (!mounted) return;
+        final ws = i < words.length ? words[i] : const <Map<String, dynamic>>[];
+        if (ws.isEmpty || !canEditMeeting) return toast('This passage cannot be changed right now. Try again in a moment.');
+        if (action == _PassageAction.correct) return editPassage(i, ws);
+        if (action == _PassageAction.partSomeoneElse) return setState(() => picking = true);
+        return giveWords(offsets[i], offsets[i] + ws.length - 1, 'this passage');
+    }
+  }
+
+  String _quote(int i, String text, double start) =>
+      '${m.nameOf((m.turns[i]['spk'] as num).toInt())} (${clock(start)}): $text';
+
+  /// The words to add, and when they were said: all of a short passage, or the sentence picked from a long one.
+  Future<(String, double)?> _partOf(int i) async {
+    final text = m.turns[i]['text'] as String, start = (m.turns[i]['start'] as num).toDouble();
+    final sentences = RegExp(r'\S.*?(?:[.!?]+(?=\s|$)|$)', dotAll: true).allMatches(text).toList();
+    if (text.length <= 240 || sentences.length < 2) return (text.trim(), start);
+    final at = await showDialog<int>(
+      context: context,
+      builder: (dialog) => SimpleDialog(title: const Text('Which part?'), children: [
+        SimpleDialogOption(onPressed: () => Navigator.pop(dialog, -1), child: const Text('All of it')),
+        for (final (n, sentence) in sentences.indexed)
+          SimpleDialogOption(onPressed: () => Navigator.pop(dialog, n), child: Text(sentence[0]!.trim())),
+      ]),
+    );
+    if (at == null) return null;
+    if (at < 0) return (text.trim(), start);
+    final word = ' '.allMatches(text.substring(0, sentences[at].start)).length;
+    final said = i < words.length && word < words[i].length ? (words[i][word]['t'] as num).toDouble() : start;
+    return (sentences[at][0]!.trim(), said);
+  }
+
+  Future<void> _addToSummary(int i, MeetingNoteKind kind, String where) async {
+    final meeting = m, key = '${(m.turns[i]['spk'] as num).toInt()}';
+    final part = await _partOf(i);
+    if (part == null) return;
+    final (text, start) = part;
+    // A name the app only suggests is not put on anything.
+    final known = !meeting.guessed.containsKey(key) || meeting.automatic.contains(key);
+    final name = known && (meeting.names[key]?.isNotEmpty ?? false) ? meeting.names[key] : null;
+    final followUp = kind == MeetingNoteKind.action;
+    late String id;
+    MeetingNoteExcerpt? before;
+    _change(
+      () {
+        final lines = readMeetingNotes(meeting)?.excerpts ?? const <MeetingNoteExcerpt>[];
+        if (lines.any((line) =>
+            line.start == start && line.sourceText == text && line.kind == kind && line.touched && !line.removed)) {
+          return false;
+        }
+        id = addMeetingNote(meeting,
+            kind: kind,
+            text: text,
+            start: start,
+            sourceText: text,
+            speaker: name,
+            owner: followUp && _speakingForSelf.hasMatch(text) ? name : null,
+            due: followUp ? dueDayIn(text, meeting.started) : null).excerpts.last.id;
+        before = lines.where((line) => line.id == id).firstOrNull;
+        return true;
+      },
+      done: 'Added to $where',
+      already: 'Already in $where',
+      undo: () => editMeetingNotes(meeting, (now) => now?.copyWith(excerpts: [
+        for (final line in now.excerpts)
+          if (line.id != id) line else ?before,
+      ])),
+    );
+  }
+
+  Future<void> _addToMyNotes(int i) async {
+    final meeting = m;
+    final part = await _partOf(i);
+    if (part == null) return;
+    final line = _quote(i, part.$1, part.$2);
+    _change(
+      () {
+        editMeetingNotes(meeting, (now) {
+          final notes = now ?? generateMeetingNotes(meeting);
+          return notes.copyWith(personalNotes: [notes.personalNotes.trimRight(), line].where((s) => s.isNotEmpty).join('\n'));
+        });
+        return true;
+      },
+      done: 'Added to my notes',
+      undo: () => editMeetingNotes(meeting, (now) {
+        final at = now?.personalNotes.lastIndexOf(line) ?? -1;
+        if (at < 0) return null; // changed by hand since: leave it alone
+        final notes = now!.personalNotes;
+        return now.copyWith(personalNotes: (notes.substring(0, at) + notes.substring(at + line.length)).trim());
+      }),
+    );
+  }
+
+  /// Save an addition and offer Undo. [save] returns false when there was nothing to add.
+  void _change(bool Function() save, {required String done, required void Function() undo, String already = ''}) {
+    if (!canEditMeeting) return toast('This meeting is being worked on. Try again when that is done.');
+    final changed = widget.onChanged, messenger = ScaffoldMessenger.of(context);
+    void failed() => messenger.showSnackBar(const SnackBar(content: Text('Could not save the change. Try again.')));
+    try {
+      if (!save()) return toast(already);
+    } catch (_) {
+      return failed();
+    }
+    changed();
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text(done),
+        persist: false,
+        duration: const Duration(seconds: 6),
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () {
+            try {
+              undo();
+            } catch (_) {
+              return failed();
+            }
+            changed();
+          },
+        ),
+      ));
+  }
 
   Future<void> editPassage(int i, List<Map<String, dynamic>> passageWords) async {
     final first = offsets[i];
     final expected = [for (final word in passageWords) word['w'] as String];
     final folder = m.folder;
     var replacement = expected.join(' ');
+    List<String> typed() => replacement.trim().split(RegExp(r'\s+'));
     final updated = await showDialog<String>(
       context: context,
-      builder: (dialog) => AlertDialog(
-        title: const Text('Correct transcript words'),
-        content: SizedBox(
-          width: 460,
-          child: TextFormField(
-            initialValue: replacement,
-            autofocus: true,
-            minLines: 2,
-            maxLines: 5,
-            decoration: const InputDecoration(helperText: 'Keep the same number of words for audio timing.'),
-            onChanged: (value) => replacement = value,
+      builder: (dialog) => StatefulBuilder(builder: (dialog, set) {
+        final now = typed().length, fits = now == expected.length;
+        return AlertDialog(
+          title: const Text('Correct words'),
+          scrollable: true,
+          content: SizedBox(
+            width: 460,
+            child: TextFormField(
+              initialValue: replacement,
+              autofocus: true,
+              minLines: 2,
+              maxLines: 8,
+              decoration: InputDecoration(
+                labelText: 'What was said',
+                helperText: 'Keep the same number of words, so each one still matches the recording.',
+                helperMaxLines: 4,
+                errorText: fits ? null : 'There were ${expected.length} words and now there are $now. Make them equal to save.',
+                errorMaxLines: 4,
+              ),
+              onChanged: (value) => set(() => replacement = value),
+            ),
           ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(dialog, replacement), child: const Text('Save')),
-        ],
-      ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('Cancel')),
+            FilledButton(onPressed: fits ? () => Navigator.pop(dialog, typed().join(' ')) : null, child: const Text('Save')),
+          ],
+        );
+      }),
     );
-    if (updated == null || !canEditMeeting) return;
+    if (updated == null || mounted && !canEditMeeting) return;
     try {
       await correctWords(folder, first, expected, updated);
-      if (!mounted) return;
       widget.onChanged();
-      toast('Transcript corrected');
+      if (mounted) toast('Transcript corrected');
     } on FormatException catch (error) {
       if (mounted) toast(error.message);
-    } on FileSystemException {
-      if (mounted) toast('Could not save the correction.');
+    } on FileSystemException catch (error) {
+      final problem = plainError('The correction was not saved.', error);
+      if (mounted) toast(problem);
     }
   }
 
@@ -288,12 +686,12 @@ class _MeetingViewState extends State<MeetingView> {
       await SharePlus.instance.share(ShareParams(
           files: files, text: recording ? null : text, subject: m.title, sharePositionOrigin: origin));
     } catch (e) {
-      toast('Could not share: $e');
+      toast(plainError('Nothing was shared.', e));
     }
   }
 
   Future<void> openFolder() async {
-    if (!await launchUrl(Uri.file(m.folder))) toast('Could not open the folder: ${m.folder}');
+    if (!await launchUrl(Uri.file(m.folder))) toast('The folder did not open. You can find it here: ${m.folder}');
   }
 
   Future<void> moveToTrash() async {
@@ -317,27 +715,35 @@ class _MeetingViewState extends State<MeetingView> {
     await player.unload();
     final error = await trash(m.folder);
     if (error != null) {
+      if (!mounted) return;
       toast(error);
+      player.load(m.playable); // still here: it can play again
     } else {
       widget.onDeleted();
     }
   }
 
   void commitTitle() {
-    setState(() => editingTitle = false);
-    final renamed = title.text.trim();
-    if (!canEditMeeting || renamed.isEmpty || renamed == m.title) return;
+    final renamed = title.text.trim(), changed = renamed.isNotEmpty && renamed != m.title;
+    if (changed && !canEditMeeting) {
+      return setState(() { // the field stays and says why
+        _elsewhere = workingOn(m.folder) != null;
+        _titleWaits = true;
+      });
+    }
+    setState(() => editingTitle = _titleWaits = false);
+    if (!changed) return;
     try {
       setTitle(m, renamed);
-      if (m.ready) render(m.folder);
+      if (File(pth.join(m.folder, 'transcript.json')).existsSync()) render(m.folder); // written since [m] was read, perhaps
       widget.onChanged();
-    } catch (_) {
-      toast('Could not save the title.');
+    } catch (e) {
+      toast(plainError('The title was not saved.', e));
     }
   }
 
   void openTranscriptFrom(double seconds) {
-    setState(() => page = _MeetingPage.transcript);
+    show(_MeetingPage.transcript);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || page != _MeetingPage.transcript) return;
       final index = passageAt(seconds);
@@ -353,6 +759,8 @@ class _MeetingViewState extends State<MeetingView> {
       tooltip: 'More meeting actions',
       onSelected: (action) {
         switch (action) {
+          case _MeetingAction.rename:
+            setState(() => editingTitle = true);
           case _MeetingAction.copyTranscript:
             Clipboard.setData(ClipboardData(text: asText()));
             toast('Transcript copied');
@@ -365,6 +773,8 @@ class _MeetingViewState extends State<MeetingView> {
             widget.onRespeak();
           case _MeetingAction.addRecording:
             widget.onAddSecond();
+          case _MeetingAction.related:
+            widget.onOpenSeries?.call();
           case _MeetingAction.openFolder:
             openFolder();
           case _MeetingAction.delete:
@@ -372,6 +782,8 @@ class _MeetingViewState extends State<MeetingView> {
         }
       },
       itemBuilder: (_) => [
+        if (widget.onBack != null)
+          PopupMenuItem(value: _MeetingAction.rename, enabled: canEditMeeting, child: const Text('Rename meeting')),
         if (m.ready)
           const PopupMenuItem(value: _MeetingAction.copyTranscript, child: Text('Copy transcript')),
         if (onMobile && m.ready)
@@ -385,6 +797,8 @@ class _MeetingViewState extends State<MeetingView> {
           PopupMenuItem(value: _MeetingAction.redoSpeakers, enabled: canEditMeeting, child: const Text('Redo speakers')),
           PopupMenuItem(value: _MeetingAction.addRecording, enabled: canEditMeeting, child: const Text('Add second recording')),
         ],
+        if (widget.onOpenSeries != null)
+          PopupMenuItem(value: _MeetingAction.related, enabled: canEditMeeting, child: const Text('Related meetings')),
         if (!onMobile)
           const PopupMenuItem(value: _MeetingAction.openFolder, child: Text('Open folder')),
         PopupMenuItem(value: _MeetingAction.delete, enabled: canEditMeeting, child: const Text('Delete meeting')),
@@ -392,34 +806,64 @@ class _MeetingViewState extends State<MeetingView> {
     );
   });
 
-  Widget meetingHeading(BuildContext context, _MeetingPage shown) {
+  Widget meetingHeading(BuildContext context, _MeetingPage shown, {required bool compact, required bool tiny}) {
     final theme = Theme.of(context);
     Widget pageButton(String label, _MeetingPage value) => ChoiceChip(
       label: Text(label),
       selected: value == shown,
       showCheckmark: false,
-      onSelected: (_) => setState(() => page = value),
+      onSelected: (_) => show(value),
+    );
+    final pages = [
+      if (m.ready) pageButton('Summary', _MeetingPage.summary),
+      pageButton('Transcript', _MeetingPage.transcript),
+      pageButton('Files & links', _MeetingPage.files),
+    ];
+    final page = widget.onBack != null, big = page ? theme.textTheme.titleLarge : theme.textTheme.headlineSmall;
+    final large = page && MediaQuery.textScalerOf(context).scale(10) > 13;
+    final about = Text(
+      [page ? whenText(m.started) : '${longDate(m.started)}, ${hour12(m.started)}', lengthText(m.seconds), m.peopleText]
+          .where((s) => s.isNotEmpty)
+          .join(' · '),
+      maxLines: compact ? 1 : null,
+      overflow: compact ? TextOverflow.ellipsis : null,
+      style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
     );
     return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 14, 16, 6),
+      padding: page ? const EdgeInsets.fromLTRB(4, 6, 4, 6) : const EdgeInsets.fromLTRB(24, 14, 16, 6),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
+        Row(crossAxisAlignment: page ? CrossAxisAlignment.start : CrossAxisAlignment.center, children: [
+          if (page) BackButton(onPressed: widget.onBack),
           Expanded(
             child: editingTitle
                 ? TextField(
                     controller: title,
                     autofocus: true,
-                    style: theme.textTheme.headlineSmall,
+                    style: big,
+                    decoration: InputDecoration(
+                      helperText: _canEdit ? null : 'The app is working on this meeting. The title is saved when that is done.',
+                      helperMaxLines: 3,
+                    ),
+                    onChanged: (_) => _titleWaits = false,
                     onSubmitted: (_) => commitTitle(),
                     onTapOutside: (_) => commitTitle(),
                   )
-                : Text(m.title, style: theme.textTheme.headlineSmall, maxLines: 2, overflow: TextOverflow.ellipsis),
+                : Padding(
+                    padding: EdgeInsets.only(top: page ? 10 : 0),
+                    // With large text the title grows less than what is under it: its end says which meeting it is.
+                    child: MediaQuery.withClampedTextScaling(
+                      maxScaleFactor: 1.5,
+                      child: Text(m.title, style: big, maxLines: compact && !large ? 1 : 2, overflow: TextOverflow.ellipsis),
+                    ),
+                  ),
           ),
-          if (!editingTitle)
+          if (m.turns.isNotEmpty)
+            IconButton(tooltip: _withKey('Find in transcript', Platform.isMacOS ? '⌘F' : 'Ctrl+F'), icon: const Icon(Icons.search), onPressed: findInTranscript),
+          if (!editingTitle && !page)
             IconButton(
               tooltip: 'Rename meeting',
               icon: const Icon(Icons.edit_outlined),
-              onPressed: canEditMeeting ? () => setState(() => editingTitle = true) : null,
+              onPressed: _canEdit ? () => setState(() => editingTitle = true) : null,
             ),
           meetingMenu(context),
           if (widget.onClose != null && !editingTitle)
@@ -429,126 +873,179 @@ class _MeetingViewState extends State<MeetingView> {
               onPressed: widget.onClose,
             ),
         ]),
-        Text(
-          ['${longDate(m.started)}, ${hour12(m.started)}', clock(m.seconds), m.peopleText]
-              .where((s) => s.isNotEmpty)
-              .join(' · '),
-          style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+        if (!tiny) Padding(padding: EdgeInsets.symmetric(horizontal: page ? 12 : 0), child: about),
+        SizedBox(height: page ? 6 : 10),
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: page ? 12 : 0),
+          child: tiny
+              ? SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(spacing: 8, children: pages))
+              : Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: pages),
         ),
-        const SizedBox(height: 10),
-        Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          if (m.ready) pageButton('Summary', _MeetingPage.summary),
-          pageButton('Transcript', _MeetingPage.transcript),
-          pageButton('Files & links', _MeetingPage.files),
-          if (widget.onOpenSeries != null)
-            TextButton(
-              onPressed: canEditMeeting ? widget.onOpenSeries : null,
-              child: const Text('Follow-ups'),
-            ),
-        ]),
       ]),
     );
   }
 
   Widget transcriptHeading(BuildContext context) {
-    final theme = Theme.of(context), order = m.speakerOrder, talk = m.talk;
+    final brief = [for (final s in m.speakerOrder) if (m.isBrief(s, m.talk)) s];
+    // Coughs and scraps can outnumber the people: a few are shown, more wait behind a button.
+    final folded = brief.length > 3 && !_allVoices;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      if (order.isNotEmpty)
+      if (m.speakerOrder.isNotEmpty)
         Wrap(spacing: 8, runSpacing: 8, children: [
-          for (final s in order)
-            Tooltip(
-              message: m.automatic.contains('$s')
-                  ? 'Automatically matched from multiple meetings. Tap to correct the name.'
-                  : m.guessed.containsKey('$s')
-                  ? 'The voice library suggests this name (match ${m.guessed['$s']!.toStringAsFixed(2)}).'
-                  : m.isBrief(s, talk)
-                      ? 'A brief voice: under 30 seconds of speech, often a cough or a scrap of someone else.'
-                      : '',
-              child: ActionChip(
-                onPressed: m.ready && widget.job == null && m.working == null ? () => nameSpeaker(s) : null,
-                avatar: CircleAvatar(backgroundColor: speakerColors[order.indexOf(s) % speakerColors.length], radius: 6),
-                label: Text(m.guessed.containsKey('$s') && !m.automatic.contains('$s')
-                    ? '${m.nameOf(s)} ?'
-                    : m.isBrief(s, talk)
-                        ? '${m.nameOf(s)} (${(talk[s] ?? 0).round()} s)'
-                        : m.nameOf(s)),
-                labelStyle: m.isBrief(s, talk) ? TextStyle(color: theme.colorScheme.onSurfaceVariant) : null,
-              ),
+          for (final s in m.speakerOrder)
+            if (!folded || !brief.contains(s)) speakerChip(context, s),
+          if (folded)
+            ActionChip(
+              tooltip: 'Voices heard for under 30 seconds',
+              label: Text('Show ${brief.length} brief voices'),
+              onPressed: () => setState(() => _allVoices = true),
             ),
         ]),
-      if (order.isNotEmpty) const Divider(height: 28),
+      if (m.speakerOrder.isNotEmpty) const Divider(height: 28),
       status(context),
+      if (m.damaged && widget.job == null) ...[
+        Text('The transcript of this meeting is damaged and cannot be read. '
+            '${m.playable == null && m.audioToTranscribe == null ? 'There is no recording here to write it again from.' : 'The recording is still here, so the app can write the transcript again. It keeps the damaged file too.'}'),
+        const SizedBox(height: 12),
+        if (m.playable != null || m.audioToTranscribe != null)
+          if (widget.missingModels.isNotEmpty)
+            ?widget.getModels
+          else
+            FilledButton.icon(
+                icon: const Icon(Icons.subtitles),
+                label: const Text('Write the transcript again'),
+                onPressed: _canEdit ? widget.onTranscribe : null),
+      ] else if (m.ready && m.turns.isEmpty) const Text('No speech was found in this recording.'),
     ]);
   }
 
-  Widget filesAndLinks() => ListView(
-    padding: const EdgeInsets.fromLTRB(24, 12, 24, 36),
-    children: [
-      ListTile(
-        contentPadding: EdgeInsets.zero,
-        title: const Text('Important moments'),
-        subtitle: const Text('Save a timestamp and a note.'),
-        trailing: BookmarksButton(
-          folder: m.folder,
-          position: () => player.path != null && player.path == m.playable ? player.position : null,
-          canEdit: () => canEditMeeting,
-          onJump: openTranscriptFrom,
-          onChanged: widget.onChanged,
+  Widget speakerChip(BuildContext context, int s) {
+    final seconds = m.talk[s] ?? 0, brief = m.isBrief(s, m.talk);
+    final automatic = m.automatic.contains('$s'), suggested = m.guessed.containsKey('$s') && !automatic;
+    final unnamed = m.names['$s']?.isEmpty ?? true;
+    return ActionChip(
+      tooltip: automatic
+          ? 'Matched by voice from earlier meetings. Change the name if it is wrong.'
+          : suggested
+          ? 'The app thinks this is ${m.nameOf(s)}. Confirm or change the name.'
+          : brief
+          ? 'Heard for under 30 seconds: often a cough or a few words.'
+          : unnamed
+          ? 'Say who this is'
+          : 'Change this name',
+      onPressed: m.ready && _canEdit ? () => nameSpeaker(s) : null,
+      avatar: CircleAvatar(backgroundColor: speakerColor(context, m.speakerOrder.indexOf(s)), radius: 6),
+      label: Text([
+        '${m.nameOf(s)}${suggested ? '?' : ''}',
+        if (unnamed && !brief) 'Name this voice',
+        seconds < 60 ? '${seconds.round()} s' : '${(seconds / 60).round()} min',
+      ].join(' · '), overflow: TextOverflow.ellipsis),
+      labelStyle: brief ? TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant) : null,
+    );
+  }
+
+  Widget filesAndLinks(BuildContext context) {
+    // The button goes under the text where they do not fit side by side.
+    Widget section(String title, String text, Widget button) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: 16, runSpacing: 8, children: [
+        Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          Text(title, style: Theme.of(context).textTheme.titleMedium),
+          Text(text, style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
+        ]),
+        button,
+      ]),
+    );
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(24, 12, 24, 36),
+      children: [
+        section(
+          'My notes',
+          'Notes and marked moments, with their time.',
+          BookmarksButton(
+            folder: m.folder,
+            position: () => player.path != null && player.path == m.playable ? player.position : null,
+            canEdit: () => canEditMeeting,
+            onJump: openTranscriptFrom,
+            onChanged: widget.onChanged,
+          ),
         ),
-      ),
-      const Divider(),
-      ListTile(
-        contentPadding: EdgeInsets.zero,
-        title: const Text('Meeting files'),
-        subtitle: const Text('Add an agenda, document, or image.'),
-        trailing: MeetingAttachmentsButton(
-          folder: m.folder,
-          canEdit: () => canEditMeeting,
-          onChanged: widget.onChanged,
+        const Divider(),
+        section(
+          'Files',
+          'Add an agenda, document, or image.',
+          MeetingAttachmentsButton(folder: m.folder, canEdit: () => canEditMeeting, onChanged: widget.onChanged),
         ),
-      ),
-      const Divider(),
-      ListTile(
-        contentPadding: EdgeInsets.zero,
-        title: const Text('Calendar event'),
-        subtitle: const Text('Match this recording to a calendar invitation.'),
-        trailing: OutlinedButton(
-          onPressed: canEditMeeting
-              ? () => showCalendarMatch(context, meeting: m, onChanged: () async => widget.onChanged())
-              : null,
-          child: const Text('Match event'),
+        const Divider(),
+        section(
+          'Calendar event',
+          'Match this recording to a calendar invitation.',
+          OutlinedButton(
+            onPressed: _canEdit
+                ? () => showCalendarMatch(context, meeting: m, onChanged: () async => widget.onChanged())
+                : null,
+            child: const Text('Match event'),
+          ),
         ),
-      ),
-    ],
-  );
+      ],
+    );
+  }
 
   Widget playBar(BuildContext context) {
-    final len = player.length > 0 ? player.length : (m.seconds ?? 0);
-    return Row(children: [
-      IconButton.filledTonal(
-        tooltip: player.playing ? 'Pause' : 'Play',
-        icon: Icon(player.playing ? Icons.pause : Icons.play_arrow),
-        onPressed: player.path == null ? null : () => player.playing ? player.toggle() : playFrom(player.position),
-      ),
-      IconButton(
-        tooltip: 'Back 10 seconds',
-        icon: const Icon(Icons.replay_10),
-        onPressed: player.path == null ? null : () => player.seek((player.position - 10).clamp(0, len <= 0 ? 0 : len).toDouble()),
-      ),
-      if (MediaQuery.sizeOf(context).width >= 480) IconButton(
-        tooltip: 'Forward 10 seconds',
-        icon: const Icon(Icons.forward_10),
-        onPressed: player.path == null ? null : () => player.seek((player.position + 10).clamp(0, len <= 0 ? 0 : len).toDouble()),
-      ),
-      Expanded(
+    final len = _length, ready = player.path != null, scheme = Theme.of(context).colorScheme;
+    const digits = TextStyle(fontFeatures: [FontFeature.tabularFigures()]);
+    String speed(double s) => '${s == s.roundToDouble() ? s.round() : s}x';
+    final slider = MergeSemantics(
+      child: Semantics(
+        label: 'Place in the recording',
         child: Slider(
           value: player.position.clamp(0, len <= 0 ? 1 : len).toDouble(),
           max: len <= 0 ? 1 : len,
-          onChanged: (v) => player.seek(v),
+          semanticFormatterCallback: (v) => '${clock(v)} of ${clock(len)}',
+          onChanged: ready ? player.seek : null,
         ),
       ),
-      Text('${clock(player.position)} / ${clock(len)}', style: const TextStyle(fontFeatures: [FontFeature.tabularFigures()])),
-      if (player.error != null) Padding(padding: const EdgeInsets.only(left: 8), child: Tooltip(message: player.error!, child: const Icon(Icons.error_outline))),
+    );
+    final buttons = [
+      IconButton(tooltip: _withKey('Back 10 seconds', 'Left'), icon: const Icon(Icons.replay_10), onPressed: ready ? () => skip(-10) : null),
+      IconButton.filled(
+        tooltip: _withKey(player.playing ? 'Pause' : 'Play', 'Space'),
+        iconSize: 32,
+        icon: Icon(player.playing ? Icons.pause : Icons.play_arrow),
+        onPressed: ready ? togglePlay : null,
+      ),
+      IconButton(tooltip: _withKey('Forward 10 seconds', 'Right'), icon: const Icon(Icons.forward_10), onPressed: ready ? () => skip(10) : null),
+    ];
+    final faster = PopupMenuButton<double>(
+      tooltip: 'Playback speed',
+      initialValue: player.speed,
+      onSelected: player.setSpeed,
+      itemBuilder: (_) => [for (final s in Player.speeds) PopupMenuItem(value: s, child: Text(speed(s)))],
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 48, minHeight: 44),
+        child: Center(widthFactor: 1, child: Text(speed(player.speed), style: TextStyle(color: scheme.primary, fontWeight: FontWeight.w600))),
+      ),
+    );
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      if (player.error != null)
+        Semantics(liveRegion: true, child: Text(player.error!, style: TextStyle(color: scheme.error))),
+      LayoutBuilder(builder: (context, size) {
+        // The slider says both times.
+        Widget time(double seconds) => ExcludeSemantics(child: Text(clock(seconds), style: digits));
+        final times = [time(player.position), Expanded(child: slider), time(len)];
+        if (size.maxWidth >= MediaQuery.textScalerOf(context).scale(560)) {
+          return Row(children: [...buttons, const SizedBox(width: 12), ...times, const SizedBox(width: 8), faster]);
+        }
+        return Column(mainAxisSize: MainAxisSize.min, children: [
+          Row(children: times),
+          // Play in the middle under the thumb, with the speed beside it.
+          Row(children: [
+            const Expanded(child: SizedBox()),
+            ...buttons,
+            Expanded(child: Align(alignment: Alignment.centerRight, child: faster)),
+          ]),
+        ]);
+      }),
     ]);
   }
 
@@ -577,13 +1074,13 @@ class _MeetingViewState extends State<MeetingView> {
     if (m.ready) return const SizedBox.shrink();
     final audio = m.audioToTranscribe;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(widget.error == null ? 'The transcript has not been written yet.' : 'The transcript failed: ${widget.error}',
+      Text(widget.error ?? 'The transcript has not been written yet.',
           style: widget.error == null ? null : TextStyle(color: theme.colorScheme.error)),
       const SizedBox(height: 12),
       if (audio == null)
         const Text("This meeting has no recording this app can read yet. Finish it in the desktop app.")
       else if (widget.missingModels.isNotEmpty)
-        Text('The speech models are not on this device yet: press Download models at the top of the list.')
+        widget.getModels ?? const Text('The speech models are not on this device yet.')
       else
         FilledButton.icon(
             icon: const Icon(Icons.subtitles),
@@ -593,49 +1090,62 @@ class _MeetingViewState extends State<MeetingView> {
     ]);
   }
 
-  Widget passage(BuildContext context, int i) {
+  Widget passage(BuildContext context, int i, bool canEdit) {
     final t = m.turns[i], spk = (t['spk'] as num).toInt();
-    final ws = i < words.length ? words[i] : const <Map<String, dynamic>>[];
     final first = i < offsets.length ? offsets[i] : 0;
-    final idle = m.ready && widget.job == null && m.working == null;
-    return Passage(
-      key: ValueKey(i),
-      index: i,
-      speaker: m.nameOf(spk),
-      color: speakerColors[m.speakerOrder.indexOf(spk) % speakerColors.length],
-      start: (t['start'] as num).toDouble(),
-      text: t['text'] as String,
-      words: ws,
-      spot: spot,
-      marked: anchor == null ? null : anchor! - first,
-      onPlay: playFrom,
-      onWordMenu: idle ? (k) => wordMenu(first + k) : null,
-      onGive: idle && ws.isNotEmpty ? () => giveWords(first, first + ws.length - 1, 'this passage') : null,
-      onEdit: canEditMeeting ? () => editPassage(i, ws) : null,
+    final match = search.match;
+    return Align(
+      alignment: Alignment.topLeft,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: _readingWidth),
+        child: Passage(
+          key: ValueKey(i),
+          index: i,
+          speaker: m.nameOf(spk),
+          color: speakerColor(context, m.speakerOrder.indexOf(spk)),
+          start: (t['start'] as num).toDouble(),
+          text: t['text'] as String,
+          words: i < words.length ? words[i] : const [],
+          spot: spot,
+          marked: anchor == null ? null : anchor! - first,
+          matches: search.inPassage(i),
+          match: match?.passage == i ? match : null,
+          textKey: match?.passage == i ? _matchText : null,
+          onPlay: playFrom,
+          onPick: picking && canEdit ? (k) => pickWord(first + k) : null,
+          onMenu: (at) => passageMenu(i, at),
+        ),
+      ),
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final shown = !m.ready && page == _MeetingPage.summary ? _MeetingPage.transcript : page;
-    return Column(children: [
-      if (m.playable != null)
-        Material(
-          elevation: 1,
-          child: Padding(padding: const EdgeInsets.fromLTRB(20, 6, 20, 6), child: ListenableBuilder(listenable: player, builder: (context, _) => playBar(context))),
-        ),
-      meetingHeading(context, shown),
-      const Divider(height: 1),
-      Expanded(
-        child: switch (shown) {
-          _MeetingPage.summary => MeetingSummary(
-            meeting: m,
-            canEdit: canEditMeeting,
-            onChanged: widget.onChanged,
-            onOpenSource: openTranscriptFrom,
+  /// Says what to tap while the words someone else said are being chosen.
+  Widget pickingStrip(BuildContext context) => ColoredBox(
+    color: Theme.of(context).colorScheme.secondaryContainer,
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(24, 4, 12, 4),
+      child: Row(children: [
+        Expanded(
+          child: Semantics(
+            liveRegion: true,
+            child: Text(anchor == null ? 'Tap the first word they said.' : 'Now tap the last word they said.',
+                style: TextStyle(color: Theme.of(context).colorScheme.onSecondaryContainer)),
           ),
-          _MeetingPage.files => filesAndLinks(),
-          _MeetingPage.transcript => NotificationListener<UserScrollNotification>(
+        ),
+        TextButton(onPressed: stopPicking, child: const Text('Cancel')),
+      ]),
+    ),
+  );
+
+  Widget transcript(BuildContext context) => ListenableBuilder(
+    listenable: search,
+    builder: (context, _) {
+      final canEdit = _canEdit; // once here, not once per row
+      return Column(children: [
+        if (search.open) TranscriptSearchBar(search: search, readingFrom: _readingFrom, onClose: closeSearch),
+        if (picking) pickingStrip(context),
+        Expanded(
+          child: NotificationListener<UserScrollNotification>(
             onNotification: (_) {
               follow = false;
               return false;
@@ -643,16 +1153,79 @@ class _MeetingViewState extends State<MeetingView> {
             child: ScrollablePositionedList.builder(
               itemScrollController: items,
               itemPositionsListener: positions,
+              initialScrollIndex: place._top.clamp(0, m.turns.length),
+              initialAlignment: place._topAt,
               padding: const EdgeInsets.fromLTRB(24, 14, 24, 36),
               itemCount: _header + m.turns.length,
-              itemBuilder: (context, i) => i < _header ? transcriptHeading(context) : passage(context, i - _header),
+              itemBuilder: (context, i) => i < _header ? transcriptHeading(context) : passage(context, i - _header, canEdit),
             ),
           ),
-        },
+        ),
+      ]);
+    },
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final shown = !m.ready && page == _MeetingPage.summary ? _MeetingPage.transcript : page;
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyF, control: true): findInTranscript,
+        const SingleActivator(LogicalKeyboardKey.keyF, meta: true): findInTranscript,
+      },
+      child: Focus(
+        focusNode: keys,
+        autofocus: widget.onBack != null, // a page just opened has no focus yet for _takeKeys to find
+        includeSemantics: false, // else a screen reader takes the whole page for one thing
+        onKeyEvent: _playerKeys,
+        child: Listener(
+          onPointerUp: (_) => _takeKeys(),
+          child: LayoutBuilder(builder: (context, size) {
+            // A phone on its side, large text or an open keyboard leaves little room: the words come first.
+            bool under(double height) => size.maxHeight < MediaQuery.textScalerOf(context).scale(height);
+            final finding = search.open && shown == _MeetingPage.transcript;
+            return Column(children: [
+              if (!finding || !under(560)) ...[
+                Semantics(container: true, child: meetingHeading(context, shown, compact: under(560), tiny: under(240))),
+                const Divider(height: 1),
+              ],
+              Expanded(
+                child: switch (shown) {
+                  _MeetingPage.summary => MeetingSummary(
+                    meeting: m,
+                    canEdit: _canEdit,
+                    onChanged: widget.onChanged,
+                    onOpenSource: openTranscriptFrom,
+                    onNameVoice: nameSpeaker,
+                  ),
+                  _MeetingPage.files => filesAndLinks(context),
+                  _MeetingPage.transcript => transcript(context),
+                },
+              ),
+              if (m.playable != null && !(finding && under(320)))
+                DecoratedBox(
+                  decoration: BoxDecoration(border: Border(top: BorderSide(color: Theme.of(context).colorScheme.outlineVariant))),
+                  child: SafeArea(
+                    top: false,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+                      child: ListenableBuilder(listenable: player, builder: (context, _) => playBar(context)),
+                    ),
+                  ),
+                ),
+            ]);
+          }),
+        ),
       ),
-    ]);
+    );
   }
 }
+
+/// "I'll send it", "Okay, so I can check": the speaker means themselves.
+final _speakingForSelf = RegExp(
+  r"^(?:(?:okay|ok|so|and|well|yes|yeah|sure|then|but|right|alright),? )*I\b",
+  caseSensitive: false,
+);
 
 /// Where playback is: the passage, and the word in it (-1 between words).
 typedef Spot = ({int passage, int word});
@@ -670,38 +1243,42 @@ class Passage extends StatefulWidget {
     required this.words,
     required this.spot,
     required this.onPlay,
+    required this.onMenu,
+    this.matches = const [],
+    this.match,
+    this.textKey,
     this.marked,
-    this.onWordMenu,
-    this.onGive,
-    this.onEdit,
+    this.onPick,
   });
   final int index;
   final String speaker, text;
   final Color color;
   final double start;
-  final List<Map<String, dynamic>> words;
+  final List<Map<String, dynamic>> words; // empty until they are read
   final ValueListenable<Spot> spot;
-  final int? marked; // first word of a "Who said these words" range, counted from this passage's first
+  final List<TranscriptMatch> matches; // what the search found here
+  final TranscriptMatch? match; // the one it is showing
+  final Key? textKey;
+  final int? marked; // first word of what someone else said, counted from this passage's first
   final void Function(double seconds) onPlay;
-  final void Function(int word)? onWordMenu;
-  final VoidCallback? onGive, onEdit;
+  final void Function(int word)? onPick;
+  final void Function(Offset at) onMenu;
 
   @override
   State<Passage> createState() => _PassageState();
 }
 
 class _PassageState extends State<Passage> {
-  final _taps = <TapGestureRecognizer>[]; // one per word, kept while the passage is on screen
   late int _lit = _word();
+  late BuildContext _text;
 
-  /// The word being played here: null when playback is in another passage, as -2.
+  /// The word being played here (-1 between words), or -2 when playback is in another passage.
   int _word() => widget.spot.value.passage == widget.index ? widget.spot.value.word : -2;
 
   @override
   void initState() {
     super.initState();
     widget.spot.addListener(_moved);
-    _makeTaps();
   }
 
   @override
@@ -712,7 +1289,6 @@ class _PassageState extends State<Passage> {
       widget.spot.addListener(_moved);
     }
     _lit = _word();
-    _makeTaps();
   }
 
   void _moved() {
@@ -720,86 +1296,144 @@ class _PassageState extends State<Passage> {
     if (now != _lit) setState(() => _lit = now);
   }
 
-  void _makeTaps() {
-    while (_taps.length > widget.words.length) {
-      _taps.removeLast().dispose();
-    }
-    while (_taps.length < widget.words.length) {
-      final k = _taps.length;
-      _taps.add(TapGestureRecognizer()..onTap = () => widget.onPlay((widget.words[k]['t'] as num).toDouble()));
-    }
-    for (var k = 0; k < _taps.length; k++) {
-      _taps[k].onSecondaryTap = widget.onWordMenu == null ? null : () => widget.onWordMenu?.call(k);
-    }
-  }
-
   @override
   void dispose() {
     widget.spot.removeListener(_moved);
-    for (final tap in _taps) {
-      tap.dispose();
-    }
     super.dispose();
+  }
+
+  /// Play from the word that was tapped, or pick it. One detector finds the word from where the tap
+  /// landed: a recognizer for each word cost most of the time a row took to build.
+  void _tapped(TapUpDetails tap) {
+    final paragraph = _text.findRenderObject() as RenderParagraph;
+    final at = paragraph.getPositionForOffset(tap.localPosition).offset.clamp(0, widget.text.length);
+    final word = ' '.allMatches(widget.text.substring(0, at)).length;
+    if (widget.onPick != null) return widget.onPick!(word);
+    widget.onPlay(word < widget.words.length ? (widget.words[word]['t'] as num).toDouble() : widget.start);
+  }
+
+  (int, int) _lettersOf(int word) {
+    final parts = widget.text.split(' ');
+    if (word >= parts.length) return (0, 0);
+    final from = parts.take(word).fold(0, (n, part) => n + part.length + 1);
+    return (from, from + parts[word].length);
+  }
+
+  /// The text, cut only where something in it is highlighted.
+  List<TextSpan> _spans(ColorScheme scheme) {
+    TextStyle on(Color back, Color letters) => TextStyle(backgroundColor: back, color: letters);
+    final match = widget.match, marks = <(int, int, TextStyle)>[
+      if (match != null) (match.start, match.end, on(scheme.tertiary, scheme.onTertiary)),
+      if (_lit >= 0)
+        if (_lettersOf(_lit) case (final from, final to)) (from, to, on(scheme.primaryContainer, scheme.onPrimaryContainer)),
+      if (widget.marked case final word? when word >= 0)
+        if (_lettersOf(word) case (final from, final to)) (from, to, on(scheme.secondaryContainer, scheme.onSecondaryContainer)),
+      for (final m in widget.matches) (m.start, m.end, on(scheme.tertiaryContainer, scheme.onTertiaryContainer)),
+    ];
+    if (marks.isEmpty) return [TextSpan(text: widget.text)];
+    final cuts = {0, widget.text.length, for (final (from, to, _) in marks) ...[from, to]}.toList()..sort();
+    return [
+      for (var i = 0; i + 1 < cuts.length; i++)
+        TextSpan(
+          text: widget.text.substring(cuts[i], cuts[i + 1]),
+          style: marks.where((mark) => mark.$1 <= cuts[i] && mark.$2 >= cuts[i + 1]).firstOrNull?.$3,
+        ),
+    ];
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context), scheme = theme.colorScheme, ws = widget.words;
+    final theme = Theme.of(context), scheme = theme.colorScheme, playing = _lit != -2;
+    final target = onMobile ? 44.0 : 36.0;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 18),
-      child: Container(
-        decoration: BoxDecoration(border: Border(left: BorderSide(color: _lit == -2 ? Colors.transparent : widget.color, width: 3))),
-        padding: const EdgeInsets.only(left: 10),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            Flexible(
-              child: InkWell(
-                onTap: widget.onGive,
-                child: Tooltip(
-                  message: 'Click to give this passage to someone else',
-                  child: Text(widget.speaker,
-                      maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w600, color: widget.color)),
+      padding: const EdgeInsets.only(bottom: 10),
+      child: GestureDetector(
+        excludeFromSemantics: true, // the More button does the same
+        onLongPressStart: (press) {
+          Feedback.forLongPress(context);
+          widget.onMenu(press.globalPosition);
+        },
+        onSecondaryTapUp: (tap) => widget.onMenu(tap.globalPosition),
+        child: Container(
+          decoration: BoxDecoration(
+            color: playing ? scheme.primary.withValues(alpha: .08) : null,
+            border: Border(left: BorderSide(color: playing ? widget.color : Colors.transparent, width: 4)),
+          ),
+          padding: const EdgeInsets.only(left: 10, bottom: 6),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Flexible(
+                child: Text(widget.speaker,
+                    maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w600, color: widget.color)),
+              ),
+              const SizedBox(width: 6),
+              Tooltip(
+                message: 'Play from here',
+                child: InkWell(
+                  onTap: () => widget.onPlay(widget.start),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minWidth: target, minHeight: target),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(Icons.play_arrow, size: 16, color: scheme.onSurfaceVariant),
+                      Text(clock(widget.start), style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+                    ]),
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(width: 10),
-            InkWell(
-              onTap: () => widget.onPlay(widget.start),
-              child: Tooltip(
-                message: 'Play from here',
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(Icons.play_arrow, size: 16, color: theme.colorScheme.onSurfaceVariant),
-                  Text(clock(widget.start), style: theme.textTheme.bodySmall),
-                ]),
+              Builder(
+                builder: (button) => Tooltip(
+                  message: 'More for this passage',
+                  child: InkResponse(
+                    radius: 20,
+                    onTap: () {
+                      final box = button.findRenderObject() as RenderBox;
+                      widget.onMenu(box.localToGlobal(box.size.bottomLeft(Offset.zero)));
+                    },
+                    child: SizedBox.square(dimension: target, child: Icon(Icons.more_horiz, size: 18, color: scheme.onSurfaceVariant)),
+                  ),
+                ),
+              ),
+            ]),
+            MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: GestureDetector(
+                excludeFromSemantics: true, // Play from here says it once, not once per word
+                onTapUp: _tapped,
+                child: Builder(builder: (context) {
+                  _text = context;
+                  return Text.rich(TextSpan(children: _spans(scheme)),
+                      key: widget.textKey, style: theme.textTheme.bodyLarge?.copyWith(height: 1.5));
+                }),
               ),
             ),
-            if (ws.isNotEmpty)
-              IconButton(
-                tooltip: 'Correct transcript words',
-                icon: const Icon(Icons.edit_outlined, size: 16),
-                onPressed: widget.onEdit,
-              ),
           ]),
-          const SizedBox(height: 2),
-          Text.rich(TextSpan(style: theme.textTheme.bodyLarge?.copyWith(height: 1.5), children: [
-            if (ws.isEmpty) TextSpan(text: widget.text),
-            for (var k = 0; k < ws.length; k++)
-              TextSpan(
-                text: '${ws[k]['w']}${k + 1 < ws.length ? ' ' : ''}',
-                style: widget.marked == k
-                    ? TextStyle(backgroundColor: scheme.tertiaryContainer, color: scheme.onTertiaryContainer)
-                    : _lit == k
-                        ? TextStyle(backgroundColor: scheme.primaryContainer, color: scheme.onPrimaryContainer)
-                        : null,
-                recognizer: _taps[k],
-                mouseCursor: SystemMouseCursors.click,
-              ),
-          ])),
-        ]),
+        ),
       ),
     );
   }
 }
+
+/// Before a damaged transcript is written again: it stays in the folder as transcript-damaged.json, with the
+/// readable copy that belongs to it. Returns an error or null.
+String? setDamagedAside(String folder) {
+  try {
+    if (readMeeting(Directory(folder))?.damaged != true) return 'This transcript can be read again.'; // sync brought it back
+    File at(String name) => File(pth.join(folder, name));
+    var kept = 'transcript-damaged';
+    for (var n = 2; at('$kept.json').existsSync() || at('$kept.md').existsSync(); n++) {
+      kept = 'transcript-damaged-$n';
+    }
+    if (at('transcript.md').existsSync()) at('transcript.md').copySync(at('$kept.md').path);
+    at('transcript.json').renameSync(at('$kept.json').path);
+    return null;
+  } on FileSystemException {
+    return 'Could not keep a copy of the damaged file, so nothing was changed. Check the free space and try again.';
+  }
+}
+
+/// [text] in single quotes for PowerShell, which also ends such a text at a curly quote ("Sam’s files").
+String powerShellText(String text) =>
+    "'${text.replaceAllMapped(RegExp("['\u2018\u2019\u201A\u201B]"), (quote) => quote[0]! * 2)}'";
 
 /// Move a folder to the system's Trash (desktop), or delete it (iPad, Android). Returns an error or null.
 Future<String?> trash(String path) async {
@@ -815,15 +1449,18 @@ Future<String?> trash(String path) async {
       final escaped = path.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
       r = await Process.run('osascript', ['-e', 'tell application "Finder" to delete POSIX file "$escaped"']);
     } else {
-      final escaped = path.replaceAll("'", "''");
       r = await Process.run('powershell', [
         '-NoProfile',
         '-Command',
-        "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory('$escaped','OnlyErrorDialogs','SendToRecycleBin')"
+        "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory(${powerShellText(path)},'OnlyErrorDialogs','SendToRecycleBin')"
       ]);
     }
-    return r.exitCode == 0 ? null : 'Could not move it to the Trash: ${r.stderr}'.trim();
+    if (r.exitCode == 0) return null;
+    throw ProcessException('trash', const [], '', r.exitCode);
   } catch (e) {
-    return 'Could not move it to the Trash: $e';
+    return onMobile
+        ? plainError('The meeting was not deleted.', e)
+        : plainError('The meeting was not moved to the Trash.', e,
+            next: 'Close other programs that use its files, then try again. You can also press Open folder and delete it there.');
   }
 }

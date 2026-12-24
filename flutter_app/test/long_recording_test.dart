@@ -207,6 +207,31 @@ void main() {
       expect(r.busy, isFalse);
     });
 
+    test('a folder that cannot be written says so when Record is pressed', () async {
+      final mic = _Mic(), r = Recorder(recorder: mic);
+      addTearDown(r.dispose);
+      final file = File('${notes.path}/not-a-folder')..writeAsStringSync('');
+      expect(await r.start(file.path), 'Could not start recording. Try again.');
+      expect((r.busy, r.folder, mic.opened), (false, null, 0));
+      expect(await r.start(notes.path), isNull); // and the next one starts
+      await r.stop();
+    });
+
+    test('a microphone that does not start says what to do, not what the system said', () async {
+      final mic = _Mic()..broken = true, r = Recorder(recorder: mic, closeToPause: true);
+      addTearDown(r.dispose);
+      expect(await r.start(notes.path),
+          'Could not start recording. Check that a microphone is connected and no other app is using it, then press Record again.');
+      expect((await r.testMic()).$2, startsWith('The microphone did not start. Connect it again'));
+      mic.broken = false;
+      await r.start(notes.path);
+      await r.pause();
+      mic.broken = true;
+      await r.resume();
+      expect(r.note, 'Could not start the microphone again. Press Resume to try once more, or Stop to keep what is recorded.');
+      await r.stop();
+    });
+
     test('a microphone stream that dies is opened again', () async {
       final mic = _Mic(), r = Recorder(recorder: mic, closeToPause: false);
       await r.start(notes.path);

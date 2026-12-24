@@ -1,8 +1,10 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
 import 'calendar_match.dart';
+import 'dates.dart';
 import 'library.dart';
 import 'meeting_metadata.dart';
 import 'meeting_notes.dart';
@@ -14,31 +16,29 @@ class MeetingHistory {
     this.series = '',
     this.completed = const {},
     this.carryovers = const [],
+    this.doneOn = const {},
   });
 
   final String series;
   final Set<String> completed;
+
+  /// The day a line was ticked. Older versions do not write it.
+  final Map<String, DateTime> doneOn;
+
+  /// Follow-ups of other meetings that an earlier version of the app linked to this one.
   final List<FollowUpSource> carryovers;
 
-  bool includes(FollowUpSource source, List<MeetingFollowUp> available) {
-    return carryovers.any((reference) {
-      if (reference.sameFolderAction(source)) return true;
-      // A cloud copy can land under a different folder name. Match a relocated copy only
-      // if the original folder is absent and the capture time and action identify one copy.
-      return reference.sameAction(source) &&
-          !available.any((item) => reference.sameFolderAction(item.source)) &&
-          available.where((item) => reference.sameAction(item.source)).length ==
-              1;
-    });
-  }
-
-  Map<String, Object> toJson() => {
-    'version': 1,
-    if (series.isNotEmpty) 'series': series,
-    if (completed.isNotEmpty) 'completed': completed.toList()..sort(),
-    if (carryovers.isNotEmpty)
-      'carryovers': carryovers.map((source) => source.toJson()).toList(),
-  };
+  bool includes(FollowUp item, Iterable<FollowUp> available) =>
+      carryovers.any((reference) {
+        final source = item.source;
+        if (reference.sameFolderAction(source)) return true;
+        // A cloud copy can land under a different folder name. Match a relocated copy only
+        // if the original folder is absent and the capture time and action identify one copy.
+        return reference.sameAction(source) &&
+            !available.any((other) => reference.sameFolderAction(other.source)) &&
+            available.where((other) => reference.sameAction(other.source)).length ==
+                1;
+      });
 }
 
 class FollowUpSource {
@@ -53,12 +53,6 @@ class FollowUpSource {
 
   bool sameAction(FollowUpSource other) =>
       started.isAtSameMomentAs(other.started) && actionId == other.actionId;
-
-  Map<String, Object> toJson() => {
-    'folder': folder,
-    'started': started.toUtc().toIso8601String(),
-    'action': actionId,
-  };
 
   static FollowUpSource? fromJson(Object? value) {
     if (value is! Map ||
@@ -77,26 +71,32 @@ class FollowUpSource {
   }
 }
 
-class MeetingFollowUp {
-  const MeetingFollowUp(
-    this.meeting,
-    this.excerpt,
-    this.completed,
-    this.sourceCurrent,
-  );
+/// A line from a meeting's summary about something to do.
+class FollowUp {
+  const FollowUp(this.meeting, this.line, {this.done = false, this.doneOn});
 
   final Meeting meeting;
-  final MeetingNoteExcerpt excerpt;
-  final bool completed;
-  final bool sourceCurrent;
+  final MeetingNoteExcerpt line;
+  final bool done;
+
+  /// The day it was ticked, when that is known.
+  final DateTime? doneOn;
+
+  /// Found by the app: nobody has kept, changed or ticked it yet.
+  bool get suggested => !done && !line.approved;
+  bool get open => !done && line.approved;
 
   FollowUpSource get source =>
-      FollowUpSource(meeting.id, meeting.started, excerpt.id);
+      FollowUpSource(meeting.id, meeting.started, line.id);
 }
 
-MeetingHistory readMeetingHistory(Meeting meeting) {
-  final data = readMeetingMetadata(meeting.folder)[_historyKey];
+MeetingHistory readMeetingHistory(Meeting meeting) =>
+    _history(readMeetingMetadata(meeting.folder));
+
+MeetingHistory _history(Map<String, dynamic> metadata) {
+  final data = metadata[_historyKey];
   if (data is! Map || data['version'] != 1) return const MeetingHistory();
+  final doneOn = data['doneOn'];
   return MeetingHistory(
     series: data['series'] is String ? (data['series'] as String).trim() : '',
     completed:
@@ -109,177 +109,294 @@ MeetingHistory readMeetingHistory(Meeting meeting) {
         if (FollowUpSource.fromJson(entry) case final FollowUpSource source)
           source,
     ],
+    doneOn: {
+      if (doneOn is Map)
+        for (final entry in doneOn.entries)
+          if (entry.value is String)
+            if (parseDay(entry.value as String) case final DateTime day)
+              '${entry.key}': day,
+    },
   );
 }
 
-void setMeetingSeries(Meeting meeting, String series) {
-  final existing = readMeetingHistory(meeting);
-  _save(
+void setMeetingSeries(Meeting meeting, String series) =>
+    _editHistory(meeting, (data) {
+      final name = series.trim();
+      name.isEmpty ? data.remove('series') : data['series'] = name;
+    });
+
+/// Check off or reopen a follow-up. Checking off one the app only suggested keeps it.
+void setActionDone(Meeting meeting, String id, bool done) {
+  if (meetingBusy(meeting) case final busy?) throw StateError(busy);
+  if (done) {
+    updateMeetingNote(
+      meeting,
+      id,
+      (entry) => entry.removed ? throw StateError(_changed) : entry.copyWith(approved: true),
+    );
+  }
+  _editHistory(meeting, (data) {
+    final ids = {...?data['completed'] as List?};
+    final days = {...?data['doneOn'] as Map?};
+    if (done ? ids.add(id) : ids.remove(id)) {
+      days.remove(id);
+      if (done) days[id] = isoDay(DateTime.now());
+    }
+    ids.isEmpty ? data.remove('completed') : data['completed'] = ids.toList();
+    days.isEmpty ? data.remove('doneOn') : data['doneOn'] = days;
+  });
+}
+
+const _changed = 'This follow-up changed. Open the list again to see it.';
+
+/// Put [next] in place of the line as it was [seen]. Throws a StateError when it changed since.
+void replaceFollowUp(Meeting meeting, MeetingNoteExcerpt seen, MeetingNoteExcerpt next) {
+  if (meetingBusy(meeting) case final busy?) throw StateError(busy);
+  updateMeetingNote(
     meeting,
-    MeetingHistory(
-      series: series.trim(),
-      completed: existing.completed,
-      carryovers: existing.carryovers,
-    ),
+    seen.id,
+    (now) => jsonEncode(now.toJson()) == jsonEncode(seen.toJson())
+        ? next
+        : throw StateError(_changed),
   );
 }
 
-void setFollowUpCompleted(MeetingFollowUp item, bool completed) {
-  final meeting = item.meeting;
-  // A newer recap may have changed or withdrawn a suggestion while the list was open.
-  final stillApproved = _approvedActions(meeting)
-      .any((action) => action.id == item.excerpt.id);
-  if (!stillApproved) {
-    throw StateError(
-      'This follow-up changed. Reopen the list to see the current recap.',
-    );
-  }
-  final existing = readMeetingHistory(meeting);
-  final ids = {...existing.completed};
-  if (completed) {
-    ids.add(item.excerpt.id);
-  } else {
-    ids.remove(item.excerpt.id);
-  }
-  _save(
-    meeting,
-    MeetingHistory(
-      series: existing.series,
-      completed: ids,
-      carryovers: existing.carryovers,
-    ),
-  );
-}
+/// Why this meeting's follow-ups cannot be changed now; null when they can.
+String? meetingBusy(Meeting meeting) =>
+    // The marker of this app's own work is not reported by workingOn, but it counts here.
+    workingOn(meeting.folder) != null ||
+        File(p.join(meeting.folder, workingFile)).existsSync()
+    ? 'This meeting is being transcribed. Try again when it finishes.'
+    : readMeetingMetadata(meeting.folder)['finished'] == false
+    ? 'This meeting is still being recorded. Try again when it ends.'
+    : null;
 
-void carryFollowUp(Meeting target, MeetingFollowUp item) {
-  if (target.folder == item.meeting.folder) return;
-  final sourceMeeting = readMeeting(Directory(item.meeting.folder));
-  final notes = sourceMeeting == null ? null : readMeetingNotes(sourceMeeting);
-  final approved = notes?.excerpts.any(
-    (action) =>
-        action.id == item.excerpt.id &&
-        _isApprovedAction(action) &&
-        action.hasSource,
-  );
-  if (sourceMeeting == null ||
-      notes == null ||
-      notes.isStale(sourceMeeting) ||
-      approved != true) {
-    throw StateError(
-      'Review the updated recap before carrying this follow-up.',
-    );
-  }
-  if (readMeetingHistory(sourceMeeting).completed.contains(item.excerpt.id)) {
-    return;
-  }
-  final existing = readMeetingHistory(target);
-  final source = FollowUpSource(
-    sourceMeeting.id,
-    sourceMeeting.started,
-    item.excerpt.id,
-  );
-  if (existing.carryovers.any(
-    (reference) => reference.sameFolderAction(source),
-  )) {
-    return;
-  }
-  _save(
-    target,
-    MeetingHistory(
-      series: existing.series,
-      completed: existing.completed,
-      carryovers: [...existing.carryovers, source],
-    ),
-  );
-}
-
-void _save(Meeting meeting, MeetingHistory history) {
-  final marker = File(p.join(meeting.folder, workingFile));
-  if (workingOn(meeting.folder) != null || marker.existsSync()) {
-    throw StateError(
-      'The meeting is being updated. Try again when it finishes.',
-    );
-  }
-  final metadata = readMeetingMetadata(meeting.folder);
-  if (metadata['finished'] == false) {
-    throw StateError('Finish recording before editing history.');
-  }
-  final existing = metadata[_historyKey];
-  if (existing != null && (existing is! Map || existing['version'] != 1)) {
-    throw StateError('This device cannot edit that meeting history format.');
-  }
-  // Keep this metadata inside a file version 1 device sync already recognizes.
-  writeMeetingMetadataValue(meeting.folder, _historyKey, history.toJson());
+/// Change the history in one locked step. Whatever a newer version stored next to it stays.
+void _editHistory(Meeting meeting, void Function(Map<String, dynamic> data) change) {
+  if (meetingBusy(meeting) case final busy?) throw StateError(busy);
+  editMeetingMetadata(meeting.folder, (metadata, save) {
+    final existing = metadata[_historyKey];
+    if (existing != null && (existing is! Map || existing['version'] != 1)) {
+      throw StateError('A newer version of the app wrote this. Update the app to change it.');
+    }
+    // Keep this metadata inside a file version 1 device sync already recognizes.
+    final data = {'version': 1, ...?existing as Map?}.cast<String, dynamic>();
+    change(data);
+    metadata[_historyKey] = data;
+    save();
+  });
 }
 
 String _seriesKey(String value) =>
     value.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
 
-String? _seriesIdentity(Meeting meeting) {
-  final manual = _seriesKey(readMeetingHistory(meeting).series);
-  if (manual.isNotEmpty) return 'manual:$manual';
-  final calendar = readCalendarLink(meeting)?.seriesKey;
-  return calendar == null ? null : 'calendar:$calendar';
+/// Two meetings belong together when they have the same [key]. [label] is the name to show.
+typedef MeetingSeries = ({String? key, String? label});
+
+/// The name someone gave the series comes before the one from the calendar.
+MeetingSeries readMeetingSeries(Meeting meeting) {
+  final metadata = readMeetingMetadata(meeting.folder);
+  final manual = _history(metadata).series;
+  if (manual.isNotEmpty) return (key: 'manual:${_seriesKey(manual)}', label: manual);
+  final calendar = calendarLinkIn(metadata);
+  final key = calendar?.seriesKey;
+  return (key: key == null ? null : 'calendar:$key', label: calendar?.seriesLabel);
 }
 
-String? meetingSeriesLabel(Meeting meeting) {
-  final manual = readMeetingHistory(meeting).series;
-  return manual.isNotEmpty ? manual : readCalendarLink(meeting)?.seriesLabel;
-}
+String? meetingSeriesLabel(Meeting meeting) => readMeetingSeries(meeting).label;
 
+/// [known] by folder, as the list read it off the UI thread; the file of any other meeting is read here.
 List<Meeting> previousSeriesMeetings(
   Meeting current,
-  Iterable<Meeting> meetings,
-) {
-  final target = _seriesIdentity(current);
+  Iterable<Meeting> meetings, {
+  Map<String, MeetingSeries> known = const {},
+}) {
+  final target = readMeetingSeries(current).key;
   if (target == null) return [];
   return meetings
       .where(
         (meeting) =>
             meeting.folder != current.folder &&
             meeting.started.isBefore(current.started) &&
-            _seriesIdentity(meeting) == target,
+            (known[meeting.folder] ?? readMeetingSeries(meeting)).key == target,
       )
       .toList()
     ..sort((left, right) => right.started.compareTo(left.started));
 }
 
-Iterable<MeetingNoteExcerpt> _approvedActions(Meeting meeting) =>
-    (readMeetingNotes(meeting)?.excerpts ?? const <MeetingNoteExcerpt>[]).where(
-      _isApprovedAction,
-    );
-
-bool _isApprovedAction(MeetingNoteExcerpt excerpt) =>
-    excerpt.kind == MeetingNoteKind.action && excerpt.approved;
-
-List<MeetingFollowUp> meetingFollowUps(Iterable<Meeting> meetings) {
-  final result = <MeetingFollowUp>[];
+/// The series names in use, for picking one instead of typing it again.
+List<String> meetingSeriesNames(
+  Iterable<Meeting> meetings, {
+  Map<String, MeetingSeries> known = const {},
+}) {
+  final names = <String, String>{};
   for (final meeting in meetings) {
-    final history = readMeetingHistory(meeting);
-    final notes = readMeetingNotes(meeting);
-    if (notes == null) continue;
-    final current = !notes.isStale(meeting);
-    for (final action in notes.excerpts.where(_isApprovedAction)) {
-      result.add(
-        MeetingFollowUp(
-          meeting,
-          action,
-          history.completed.contains(action.id),
-          current && action.hasSource,
-        ),
-      );
-    }
+    final label = (known[meeting.folder] ?? readMeetingSeries(meeting)).label?.trim() ?? '';
+    if (label.isNotEmpty) names.putIfAbsent(_seriesKey(label), () => label);
   }
-  // Sort with the exact folder as a tie-break. Conflict copies keep their own task state.
-  return result..sort((left, right) {
-    if (left.completed != right.completed) return left.completed ? 1 : -1;
-    final byDate = right.meeting.started.compareTo(left.meeting.started);
-    if (byDate != 0) return byDate;
-    final byFolder = left.meeting.folder.compareTo(right.meeting.folder);
-    return byFolder == 0
-        ? left.excerpt.start.compareTo(right.excerpt.start)
-        : byFolder;
-  });
+  return names.values.toList()
+    ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+}
+
+/// One meeting's follow-ups in the order of the summary, without the removed ones.
+List<FollowUp> readFollowUps(Meeting meeting) {
+  // One read of the file for both: a list over all meetings asks this of every one of them.
+  final metadata = readMeetingMetadata(meeting.folder);
+  final history = _history(metadata);
+  return [
+    for (final line
+        in _notes(metadata)?.ofKind(MeetingNoteKind.action) ??
+            const <MeetingNoteExcerpt>[])
+      FollowUp(
+        meeting,
+        line,
+        done: history.completed.contains(line.id),
+        doneOn: history.doneOn[line.id],
+      ),
+  ];
+}
+
+MeetingNotes? _notes(Map<String, dynamic> metadata) {
+  try {
+    return notesIn(metadata);
+  } catch (_) {
+    return null; // none yet, or a format this version cannot read
+  }
+}
+
+/// Follow-ups still to do in one meeting: kept by someone, not checked off.
+int openFollowUpCount(Meeting meeting) =>
+    readFollowUps(meeting).where((item) => item.open).length;
+
+enum FollowUpGroup {
+  overdue('Overdue'),
+  thisWeek('This week'),
+  later('Later'),
+  noDate('No date'),
+  suggested('Suggested'),
+  done('Done');
+
+  const FollowUpGroup(this.label);
+  final String label;
+}
+
+/// How long a suggestion nobody kept, and a finished follow-up, stay on the list.
+const followUpDays = 30;
+
+/// Making a local date asks the system for the time zone, on Linux with a look at the disk. For the
+/// lines of a whole library that took longer than a frame, so the days are worked out once per [today].
+({DateTime today, DateTime start, DateTime oldest, DateTime monday})? _days;
+
+/// The group [item] is listed under, or null when it is too old to list. The week ends on Sunday.
+FollowUpGroup? followUpGroup(FollowUp item, DateTime today) {
+  var days = _days;
+  if (days == null || days.today != today) {
+    final start = DateTime(today.year, today.month, today.day);
+    days = _days = (
+      today: today,
+      start: start,
+      oldest: DateTime(start.year, start.month, start.day - followUpDays),
+      monday: DateTime(start.year, start.month, start.day + 8 - start.weekday),
+    );
+  }
+  if (item.done || item.suggested) {
+    final since = item.done
+        ? item.doneOn ?? item.meeting.started
+        : item.meeting.started;
+    if (since.isBefore(days.oldest)) return null;
+    return item.done ? FollowUpGroup.done : FollowUpGroup.suggested;
+  }
+  final due = item.line.due;
+  if (due == null) return FollowUpGroup.noDate;
+  if (due.isBefore(days.start)) return FollowUpGroup.overdue;
+  return due.isBefore(days.monday) ? FollowUpGroup.thisWeek : FollowUpGroup.later;
+}
+
+/// [items] by group, in the order to work through them. [owner] and [text] narrow the list.
+Map<FollowUpGroup, List<FollowUp>> groupFollowUps(
+  Iterable<FollowUp> items,
+  DateTime today, {
+  String? owner,
+  String text = '',
+}) {
+  final person = owner?.toLowerCase();
+  final words = text.toLowerCase().split(RegExp(r'\s+'))..remove('');
+  final groups = {
+    for (final group in FollowUpGroup.values) group: <FollowUp>[],
+  };
+  for (final item in items) {
+    if (person != null && item.line.owner?.toLowerCase() != person) continue;
+    if (words.isNotEmpty) {
+      final all = '${item.line.text} ${item.line.owner ?? ''} ${item.meeting.title}'
+          .toLowerCase();
+      if (!words.every(all.contains)) continue;
+    }
+    groups[followUpGroup(item, today)]?.add(item);
+  }
+  int newest(FollowUp a, FollowUp b) {
+    final byMeeting = b.meeting.started.compareTo(a.meeting.started);
+    if (byMeeting != 0) return byMeeting;
+    // Conflict copies start at the same time: keep each copy's lines together.
+    final byFolder = a.meeting.folder.compareTo(b.meeting.folder);
+    return byFolder == 0 ? a.line.start.compareTo(b.line.start) : byFolder;
+  }
+
+  for (final MapEntry(key: group, value: list) in groups.entries) {
+    DateTime finished(FollowUp item) => item.doneOn ?? item.meeting.started;
+    list.sort((a, b) {
+      final first = switch (group) {
+        FollowUpGroup.done => finished(b).compareTo(finished(a)),
+        _ when a.line.due != null && b.line.due != null && group != FollowUpGroup.suggested =>
+          a.line.due!.compareTo(b.line.due!),
+        _ => 0,
+      };
+      return first == 0 ? newest(a, b) : first;
+    });
+  }
+  return groups;
+}
+
+/// Everyone who has a follow-up in [items], by name.
+List<String> followUpOwners(Iterable<FollowUp> items) {
+  final names = <String, String>{};
+  for (final item in items) {
+    final owner = item.line.owner?.trim() ?? '';
+    if (owner.isEmpty) continue;
+    // Of "sam park" and "Sam Park" show the one with capitals, which sorts first.
+    names.update(
+      owner.toLowerCase(),
+      (other) => owner.compareTo(other) < 0 ? owner : other,
+      ifAbsent: () => owner,
+    );
+  }
+  return names.values.toList()
+    ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+}
+
+/// The list to paste in an e-mail: each person's follow-ups with the day they are due.
+/// Days are dates, not "tomorrow": the reader may open it later.
+String followUpsText(Iterable<FollowUp> items, DateTime today) {
+  final start = DateTime(today.year, today.month, today.day);
+  String line(FollowUp item) {
+    final due = item.line.due;
+    final text = item.line.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (due == null) return '- $text';
+    final day = '${longDate(due).substring(0, 3)}, ${shortDate(due, year: due.year != today.year)}';
+    return '- $text (${due.isBefore(start) ? 'was due' : 'due'} $day)';
+  }
+
+  String section(String name, Iterable<FollowUp> own) =>
+      '$name\n${own.map(line).join('\n')}';
+  final unowned = items.where((item) => (item.line.owner?.trim() ?? '').isEmpty);
+  return [
+    'Follow-ups',
+    for (final name in followUpOwners(items))
+      section(
+        name,
+        items.where((item) => item.line.owner?.trim().toLowerCase() == name.toLowerCase()),
+      ),
+    if (unowned.isNotEmpty) section('No owner', unowned),
+  ].join('\n\n');
 }
 
 class TranscriptReference {

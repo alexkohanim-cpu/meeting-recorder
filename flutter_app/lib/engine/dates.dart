@@ -14,12 +14,33 @@ String shortDate(DateTime d, {bool year = true}) =>
 int _daysBetween(DateTime a, DateTime b) =>
     DateTime.utc(b.year, b.month, b.day).difference(DateTime.utc(a.year, a.month, a.day)).inDays;
 
-/// library.group_of
+/// The heading a meeting stands under. Flutter only: library.group_of stops at "Earlier", which put
+/// months of meetings in one heap. Weeks start on Monday.
 String groupOf(DateTime started, [DateTime? now]) {
-  final days = _daysBetween(started, now ?? DateTime.now());
+  now ??= DateTime.now();
+  final days = _daysBetween(started, now);
   if (days <= 0) return 'Today';
-  if (days < 7) return 'This week';
-  return 'Earlier';
+  if (days == 1) return 'Yesterday';
+  if (days < now.weekday) return 'This week';
+  if (days < now.weekday + 7) return 'Last week';
+  return '${_months[started.month - 1]} ${started.year}';
+}
+
+/// When a meeting was, without repeating what its heading ([groupOf]) already says.
+String whenInGroup(DateTime started, [DateTime? now]) {
+  now ??= DateTime.now();
+  final days = _daysBetween(started, now), t = hour12(started);
+  if (days == 0 || days == 1) return t;
+  if (days > 0 && days < now.weekday + 7) return '${_days[started.weekday - 1]}, $t';
+  return '${shortDate(started, year: false)}, $t';
+}
+
+/// 40 sec  /  25 min  /  1 hr 5 min
+String lengthText(double? seconds) {
+  if (seconds == null) return '';
+  if (seconds < 60) return '${seconds.floor()} sec';
+  final minutes = (seconds / 60).round(), h = minutes ~/ 60, m = minutes % 60;
+  return [if (h > 0) '$h hr', if (m > 0) '$m min'].join(' ');
 }
 
 /// library.when_text

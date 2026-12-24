@@ -16,6 +16,7 @@ import 'meeting_metadata.dart';
 import 'naming.dart';
 import 'numerics.dart';
 import 'pipeline.dart';
+import 'plain_error.dart';
 import 'recognizer.dart';
 import 'speakers.dart' as spk;
 import 'transcript.dart';
@@ -354,8 +355,8 @@ void combineMeeting(String folder, String raw, String name, String models, {int 
   File(raw).deleteSync();
   final (offset, rate_, conf) = align(a, b);
   if (conf < minConfidence) {
-    throw StateError('The second recording does not seem to be the same meeting (its sound does not line up '
-        'with this one: match ${conf.toStringAsFixed(2)}).');
+    throw PlainError('The second recording does not sound like this meeting, so nothing was changed. '
+        'Choose the recording the other device made of the same meeting.');
   }
   final b2 = warp(b, offset, rate_, a.length);
   final q2 = Int16List(b2.length);

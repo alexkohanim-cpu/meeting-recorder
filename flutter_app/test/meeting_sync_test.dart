@@ -7,12 +7,15 @@ import 'package:meeting_recorder/engine/library_index.dart';
 import 'package:meeting_recorder/ui/library_welcome.dart';
 import 'package:meeting_recorder/engine/voices.dart' show Places;
 import 'package:meeting_recorder/sync/google_auth.dart';
+import 'package:meeting_recorder/sync/google_drive.dart' show DriveException;
 import 'package:meeting_recorder/ui/meeting_sync_dialog.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:meeting_recorder/engine/library.dart' show scanLibrary, setTitle;
+import 'package:meeting_recorder/engine/meeting_history.dart';
 import 'package:meeting_recorder/engine/meeting_notes.dart';
 import 'package:meeting_recorder/sync/meeting_sync_controller.dart';
+import 'package:meeting_recorder/ui/summary_upkeep.dart';
 import 'package:meeting_recorder/ui/settings.dart';
 import 'package:meeting_recorder/engine/meeting_attachments.dart';
 import 'package:meeting_recorder/engine/meeting_metadata.dart';
@@ -173,6 +176,96 @@ void main() {
     expect(prefs.data['meeting_sync_activity'], isNull);
   });
 
+  test('the background summaries wait for what other devices wrote, so nobody gets a second copy', () async {
+    final day = DateTime(2026, 2, 27);
+    final source = Directory(p.join(a.path, '2026-02-27_090000'))..createSync();
+    _write(source, 'meeting.json', '{"started":"2026-02-27T09:00:00"}');
+    _write(source, 'transcript.json', jsonEncode({'names': {'0': 'Jordan Lee'}, 'turns': [
+      {'start': 0.0, 'end': 5.0, 'spk': 0, 'text': 'I will send the garden budget on Friday.'},
+    ]}));
+    await syncMeetings(a.path, cloud);
+    await syncMeetings(b.path, cloud);
+    // The first device gets the new version, and someone ticks a follow-up there.
+    Future<int> refresh(Directory library, bool Function() idle) =>
+        refreshQuickSummaries(scanLibrary(library.path), idle: idle, now: day);
+    expect(await refresh(a, () => true), 1);
+    final here = scanLibrary(a.path).single;
+    setActionDone(here, readFollowUps(here).single.line.id, true);
+    await syncMeetings(a.path, cloud);
+
+    final sync = MeetingSyncController(b.path, _Preferences(), (_) => false, (_) => false,
+        () async {}, connect: (_) async => cloud);
+    addTearDown(sync.dispose);
+    expect(await refresh(b, () => sync.caughtUp), 0);
+    final checking = sync.syncNow();
+    expect(sync.caughtUp, isFalse);
+    await checking;
+    expect(sync.caughtUp, isTrue);
+    expect(await refresh(b, () => sync.caughtUp), 0, reason: 'it came with the sync');
+    expect(sync.conflicts, 0);
+    expect(readFollowUps(scanLibrary(b.path).single).single.done, isTrue);
+    sync.disable();
+    expect(sync.caughtUp, isTrue);
+  });
+
+  test('a meeting opened before the first sync takes what another device changed, not a second copy', () async {
+    final source = Directory(p.join(a.path, '2026-02-27_090000'))..createSync();
+    _write(source, 'meeting.json', '{"started":"2026-02-27T09:00:00"}');
+    _write(source, 'transcript.json', jsonEncode({'names': {'0': 'Jordan Lee'}, 'turns': [
+      {'start': 0.0, 'end': 5.0, 'spk': 0, 'text': 'I will send the garden budget on Friday.'},
+    ]}));
+    await syncMeetings(a.path, cloud);
+    await syncMeetings(b.path, cloud);
+    // What MeetingSummary does when a meeting is opened.
+    void open(Directory library, {bool automatic = true}) {
+      final meeting = scanLibrary(library.path).single;
+      putMeetingNotes(meeting, generateMeetingNotes(meeting, previous: readMeetingNotes(meeting)), automatic: automatic);
+    }
+    void tick(Directory library, bool done) {
+      final here = scanLibrary(library.path).single;
+      setActionDone(here, readFollowUps(here).single.line.id, done);
+    }
+    open(a);
+    tick(a, true);
+    await syncMeetings(a.path, cloud);
+    open(b);
+    // Still on the screen: nothing moves, and nothing is sent.
+    var synced = await syncMeetings(b.path, cloud, protectReplacement: (_) => true);
+    expect((synced.uploaded, synced.conflicts, synced.deferred > 0), (0, 0, true));
+    expect(readMeetingNotes(scanLibrary(b.path).single)!.revision, quickSummaryRevision);
+    synced = await syncMeetings(b.path, cloud);
+    expect((synced.uploaded, synced.downloaded, synced.conflicts), (0, 1, 0));
+    expect(readFollowUps(scanLibrary(b.path).single).single.done, isTrue);
+    expect(_meetings(b).single.listSync().map((f) => p.basename(f.path)), isNot(contains(startsWith('.before-summary-'))));
+
+    // Nothing newer elsewhere: the summary written here is sent like any other change.
+    void older(Directory library) {
+      final folder = _meetings(library).single;
+      final metadata = readMeetingMetadata(folder.path)..remove('recorderNotes')..remove('recorderNotesBeside');
+      _write(folder, 'meeting.json', jsonEncode(metadata));
+    }
+    older(a);
+    await syncMeetings(a.path, cloud);
+    await syncMeetings(b.path, cloud);
+    open(b);
+    synced = await syncMeetings(b.path, cloud);
+    expect((synced.uploaded, synced.conflicts), (1, 0));
+    await syncMeetings(a.path, cloud);
+
+    // Something changed by hand here as well: both versions stay.
+    older(a);
+    await syncMeetings(a.path, cloud);
+    await syncMeetings(b.path, cloud);
+    open(a);
+    tick(a, false);
+    await syncMeetings(a.path, cloud);
+    open(b);
+    setTitle(scanLibrary(b.path).single, 'Named on the second device');
+    synced = await syncMeetings(b.path, cloud);
+    expect((synced.uploaded, synced.conflicts), (1, 1));
+    expect(scanLibrary(b.path).map((m) => m.title), contains('Named on the second device'));
+  });
+
   test('overlapping requests queue one follow-up and a failed manifest is not an upload', () async {
     final prefs = _Preferences();
     _meeting(a);
@@ -192,6 +285,26 @@ void main() {
     expect(sync.pending, isFalse);
     expect(sync.activity.sent!.meetings, 1);
     expect(sync.error, isNull);
+  });
+
+  test('a sync that cannot finish says why in plain words', () async {
+    late Object problem;
+    final sync = MeetingSyncController(a.path, _Preferences(), (_) => false, (_) => false,
+        () async {}, connect: (_) async => throw problem);
+    addTearDown(sync.dispose);
+    Future<String?> say(Object error) async {
+      problem = error;
+      await sync.syncNow();
+      return sync.error;
+    }
+
+    expect(await say(DriveException("Google Drive answered 403: The user's Drive storage quota has been exceeded.", 403)),
+        'Not all meetings were synced. Your cloud storage is full. Free some space there, then try again.');
+    expect(await say(DriveException('Google Drive answered 403: Request had insufficient authentication scopes.', 403)), noDriveAccess);
+    expect(await say(const FormatException('Invalid meeting object key.')),
+        'Not all meetings were synced. Check the internet, then press Sync now.');
+    const changed = 'Google accounts changed. Start meeting sync again.';
+    expect(await say(const FormatException(changed)), changed);
   });
 
   testWidgets('a quiet check shows transfer history on a narrow screen', (tester) async {
@@ -232,14 +345,14 @@ void main() {
     ]}));
     final notes = generateMeetingNotes(scanLibrary(a.path).single);
     _write(folder, 'meeting.json', jsonEncode({'recorderNotes': notes.toJson()}));
-    final scan = LibraryIndex(a.path, previewOf: recapPreview);
+    final scan = LibraryIndex(a.path);
     await scan.refresh();
     expect(scan.meetings.single.title, notes.suggestedTitle);
-    expect(scan.previews[_folder], contains('Tuesday'));
+    expect(scan.entries.single.preview, contains('Tuesday'));
     expect(readMeetingMetadata(folder.path).containsKey('recapTitle'), isFalse);
     _write(folder, 'transcript.json', '{"title":"Manual","turns":[{"spk":0,"text":"Changed"}]}');
     expect(await scan.refresh(), isTrue);
-    expect(scan.previews, isEmpty);
+    expect(scan.entries.single.preview, isNull);
     expect(scan.meetings.single.title, 'Manual');
   });
 
@@ -284,7 +397,7 @@ void main() {
         empty: true, onImport: () => imports++, onSync: () => syncs++,
       )),
     )));
-    await tester.tap(find.text('Import audio'));
+    await tester.tap(find.text('Transcribe a file'));
     await tester.tap(find.text('Sync meetings'));
     expect(imports, 1);
     expect(syncs, 1);

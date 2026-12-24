@@ -3,28 +3,39 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../engine/dates.dart';
 import '../engine/library.dart';
 import '../engine/meeting_answers.dart';
 import '../engine/meeting_history.dart';
 import '../engine/meeting_notes.dart';
+import 'follow_up_tile.dart';
+import 'follow_ups.dart';
 
+/// The series a meeting belongs to, and what is still open from the earlier meetings in it.
 Future<void> showMeetingHistory(
   BuildContext context, {
   required Meeting current,
   required List<Meeting> meetings,
+  Map<String, MeetingSeries> series = const {}, // by folder, for the meetings already read
   required Future<void> Function() onChanged,
   required void Function(Meeting, double?) openMeeting,
 }) async {
-  final result = await showDialog<(Meeting, double?)>(
+  final result = await showDialog<(Meeting?, double?)>(
     context: context,
     builder: (_) => _HistoryDialog(
       current: current,
       meetings: meetings,
+      series: series,
       onChanged: onChanged,
     ),
   );
-  if (result != null && context.mounted) openMeeting(result.$1, result.$2);
+  if (result == null || !context.mounted) return;
+  if (result.$1 case final meeting?) return openMeeting(meeting, result.$2);
+  await showFollowUps(
+    context,
+    meetings: () => meetings,
+    onChanged: onChanged,
+    openMeeting: openMeeting,
+  );
 }
 
 Future<void> showLibraryReference(
@@ -45,11 +56,13 @@ class _HistoryDialog extends StatefulWidget {
   const _HistoryDialog({
     required this.current,
     required this.meetings,
+    required this.series,
     required this.onChanged,
   });
 
   final Meeting current;
   final List<Meeting> meetings;
+  final Map<String, MeetingSeries> series;
   final Future<void> Function() onChanged;
 
   @override
@@ -57,16 +70,24 @@ class _HistoryDialog extends StatefulWidget {
 }
 
 class _HistoryDialogState extends State<_HistoryDialog> {
+  static const _shown = 10;
+
   late final TextEditingController _series;
-  bool _showLibrary = false;
+  late final List<String> _names = meetingSeriesNames(widget.meetings, known: widget.series);
+  String _saved = '';
+  String? _label;
+  List<(Meeting, List<FollowUp>)> _earlier = const [];
+  List<FollowUp> _carried = const [];
+  String? _preview;
+  final _ticked = <(String, String)>{}; // stay on the list, so a wrong tick can be taken back
+  bool _all = false;
   String? _error;
 
   @override
   void initState() {
     super.initState();
-    _series = TextEditingController(
-      text: readMeetingHistory(widget.current).series,
-    );
+    _read();
+    _series = TextEditingController(text: _saved);
   }
 
   @override
@@ -75,143 +96,110 @@ class _HistoryDialogState extends State<_HistoryDialog> {
     super.dispose();
   }
 
-  Future<void> _update(void Function() write) async {
+  /// Read what the dialog shows, once and after a change.
+  void _read() {
+    final history = readMeetingHistory(widget.current);
+    _saved = history.series;
+    _label = meetingSeriesLabel(widget.current);
+    final previous = previousSeriesMeetings(widget.current, widget.meetings, known: widget.series);
+    _earlier = [
+      for (final (i, meeting) in previous.indexed)
+        (meeting, _all || i < _shown ? readFollowUps(meeting) : const []),
+    ];
+    _preview = previous.isEmpty ? null : recapPreview(previous.first);
+    if (history.carryovers.isEmpty) {
+      _carried = const [];
+      return;
+    }
+    final series = {for (final meeting in previous) meeting.folder};
+    // Only a meeting one of them names can have it, under its own folder or as a copy.
+    bool named(Meeting meeting) => history.carryovers.any(
+      (from) => from.folder == meeting.id || from.started.isAtSameMomentAs(meeting.started),
+    );
+    final all = [
+      for (final meeting in widget.meetings)
+        if (named(meeting)) ...readFollowUps(meeting),
+    ];
+    _carried = [
+      for (final item in all)
+        if (!series.contains(item.meeting.folder) && !item.suggested && history.includes(item, all)) item,
+    ];
+  }
+
+  void _update(Meeting meeting, void Function() write) {
+    String? error;
     try {
       write();
-      setState(() => _error = null);
-      await widget.onChanged();
+    } on StateError {
+      error = meetingBusy(meeting) ?? 'This changed meanwhile. The list now shows how it is.';
     } on Exception {
-      if (mounted) {
-        setState(
-          () => _error =
-              'The meeting could not be saved. Reopen the list and try again.',
-        );
-      }
-    } on StateError catch (error) {
-      if (mounted) setState(() => _error = error.message);
+      error = 'This could not be saved. Close this and try again.';
     }
+    setState(() {
+      _error = error;
+      _read();
+    });
+    if (error == null) unawaited(widget.onChanged());
+  }
+
+  void _saveSeries() {
+    if (_series.text.trim() == _saved) return;
+    _update(widget.current, () => setMeetingSeries(widget.current, _series.text));
   }
 
   @override
   Widget build(BuildContext context) {
-    final history = readMeetingHistory(widget.current);
-    final seriesLabel = meetingSeriesLabel(widget.current);
-    final previous = previousSeriesMeetings(widget.current, widget.meetings);
-    final seriesMeetings = [widget.current, ...previous];
-    final candidates = meetingFollowUps(
-      _showLibrary || history.carryovers.isNotEmpty
-          ? widget.meetings
-          : seriesMeetings,
-    );
-    final seriesFolders = seriesMeetings
-        .map((meeting) => meeting.folder)
-        .toSet();
-    final items = _showLibrary
-        ? candidates
-        : candidates.where(
-            (item) =>
-                seriesFolders.contains(item.meeting.folder) ||
-                history.includes(item.source, candidates),
-          );
-    final hasItems = items.isNotEmpty;
-    final last = previous.firstOrNull;
-    final lastRecap = last == null ? null : readMeetingNotes(last);
-    final overview =
-        last == null || lastRecap == null || lastRecap.isStale(last)
-        ? null
-        : lastRecap.excerpts
-              .where((entry) => entry.kind == MeetingNoteKind.overview)
-              .firstOrNull;
+    final theme = Theme.of(context);
+    final earlier = _all ? _earlier : _earlier.take(_shown);
     return AlertDialog(
-      title: const Text('Meeting series and follow-ups'),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      title: const Text('Related meetings'),
       content: SizedBox(
         width: 620,
         child: SingleChildScrollView(
           child: Column(
-            mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _series,
-                      decoration: const InputDecoration(
-                        labelText: 'Meeting series',
-                        helperText:
-                            'Use the same series name for recurring meetings.',
-                      ),
-                      onSubmitted: (_) => unawaited(
-                        _update(
-                          () => setMeetingSeries(widget.current, _series.text),
-                        ),
-                      ),
-                    ),
+              _seriesField(),
+              if (_error case final error?)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(error, style: TextStyle(color: theme.colorScheme.error)),
                   ),
-                  const SizedBox(width: 12),
-                  TextButton(
-                    onPressed: () => _update(
-                      () => setMeetingSeries(widget.current, _series.text),
-                    ),
-                    child: const Text('Save series'),
-                  ),
-                ],
-              ),
-              if (history.series.isEmpty && seriesLabel != null)
-                Text('Linked calendar series: $seriesLabel'),
-              if (last != null) ...[
-                const SizedBox(height: 16),
-                Text(
-                  'Last meeting',
-                  style: Theme.of(context).textTheme.titleMedium,
                 ),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(last.title),
-                  subtitle: Text(
-                    overview == null
-                        ? shortDate(last.started)
-                        : '${shortDate(last.started)}\n${overview.text}',
-                  ),
-                  trailing: const Icon(Icons.arrow_forward),
-                  onTap: () => Navigator.pop(context, (
-                    last,
-                    overview?.hasSource == true ? overview?.start : null,
-                  )),
-                ),
-              ] else if (seriesLabel != null) ...[
-                const SizedBox(height: 16),
-                const Text('No earlier meetings in this series.'),
-              ],
-              if (_error case final error?) ...[
-                const SizedBox(height: 8),
-                Text(
-                  error,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              ],
               const SizedBox(height: 16),
-              Text(
-                'Follow-ups',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Show follow-ups from all meetings'),
-                value: _showLibrary,
-                onChanged: (value) => setState(() => _showLibrary = value),
-              ),
-              if (!hasItems)
-                const Text(
-                  'Approved follow-ups from meeting recaps will appear here.',
+              if (_label != null) ...[
+                Text('Earlier meetings', style: theme.textTheme.titleMedium),
+                if (_earlier.isEmpty) const Text('None yet. Give an earlier meeting the same series name.'),
+              ],
+              for (final (meeting, items) in earlier) ..._meeting(meeting, items),
+              if (!_all && _earlier.length > _shown)
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton(
+                    onPressed: () => setState(() {
+                      _all = true;
+                      _read();
+                    }),
+                    child: Text('Show all ${_earlier.length} meetings'),
+                  ),
                 ),
-              for (final item in items) _followUp(item, history, candidates),
+              if (_carried.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                Text('From other meetings', style: theme.textTheme.titleMedium),
+                for (final item in _carried) _followUp(item, from: true),
+              ],
             ],
           ),
         ),
       ),
       actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, (null, null)),
+          child: const Text('All follow-ups'),
+        ),
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: const Text('Close'),
@@ -220,58 +208,89 @@ class _HistoryDialogState extends State<_HistoryDialog> {
     );
   }
 
-  Widget _followUp(
-    MeetingFollowUp item,
-    MeetingHistory current,
-    List<MeetingFollowUp> all,
-  ) {
-    final carried = current.includes(item.source, all);
-    final canCarry =
-        !item.completed &&
-        item.sourceCurrent &&
-        !carried &&
-        item.meeting.started.isBefore(widget.current.started);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        CheckboxListTile(
-          value: item.completed,
-          contentPadding: EdgeInsets.zero,
-          controlAffinity: ListTileControlAffinity.leading,
-          onChanged: (value) =>
-              _update(() => setFollowUpCompleted(item, value ?? false)),
-          title: Text(item.excerpt.text),
-          subtitle: Text(_sourceLabel(item.meeting)),
-        ),
-        Wrap(
-          spacing: 8,
-          children: [
-            if (item.sourceCurrent)
-              TextButton.icon(
-                onPressed: () =>
-                    Navigator.pop(context, (item.meeting, item.excerpt.start)),
-                icon: const Icon(Icons.play_arrow),
-                label: Text('Source ${clock(item.excerpt.start)}'),
-              )
-            else
-              TextButton(
-                onPressed: () =>
-                    Navigator.pop(context, (item.meeting, null as double?)),
-                child: const Text('Open meeting to review source'),
-              ),
-            if (canCarry)
-              TextButton(
-                onPressed: () =>
-                    _update(() => carryFollowUp(widget.current, item)),
-                child: const Text('Carry into this meeting'),
-              ),
-            if (carried) const Chip(label: Text('Carried into this meeting')),
+  Widget _seriesField() => ListenableBuilder(
+    listenable: _series,
+    builder: (_, _) {
+      final typed = _series.text.trim();
+      final changed = typed != _saved;
+      final names = [
+        if (changed || typed.isEmpty)
+          for (final name in _names)
+            if (name != typed && name.toLowerCase().contains(typed.toLowerCase())) name,
+      ];
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            controller: _series,
+            textInputAction: TextInputAction.done,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: InputDecoration(
+              labelText: 'Series',
+              helperText: _saved.isEmpty && _label != null
+                  ? 'From your calendar: $_label'
+                  : 'Give meetings that repeat the same name.',
+              helperMaxLines: 3,
+              suffixIcon: changed ? TextButton(onPressed: _saveSeries, child: const Text('Save')) : null,
+            ),
+            onSubmitted: (_) => _saveSeries(),
+          ),
+          if (names.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                for (final name in names.take(6))
+                  ActionChip(
+                    label: Text(name),
+                    onPressed: () {
+                      _series.text = name;
+                      _saveSeries();
+                    },
+                  ),
+              ],
+            ),
           ],
-        ),
-        const Divider(),
-      ],
+        ],
+      );
+    },
+  );
+
+  List<Widget> _meeting(Meeting meeting, List<FollowUp> items) {
+    final open = items.where(
+      (item) => item.open || _ticked.contains((item.meeting.folder, item.line.id)),
     );
+    // The main point of the latest one, unless it is a follow-up listed right below.
+    final latest = meeting == _earlier.first.$1 && !open.any((item) => item.line.text == _preview)
+        ? _preview
+        : null;
+    return [
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        title: Text(meetingLabel(meeting)),
+        subtitle: latest == null && open.isNotEmpty
+            ? null
+            : Text([?latest, if (open.isEmpty) 'No open follow-ups'].join('\n')),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => Navigator.pop(context, (meeting, null)),
+      ),
+      for (final item in open) _followUp(item),
+    ];
   }
+
+  Widget _followUp(FollowUp item, {bool from = false}) => FollowUpTile(
+    key: ValueKey((item.meeting.folder, item.line.id)),
+    line: item.line,
+    done: item.done,
+    today: DateTime.now(),
+    from: from ? meetingLabel(item.meeting) : null,
+    onDone: (done) {
+      _ticked.add((item.meeting.folder, item.line.id));
+      _update(item.meeting, () => setActionDone(item.meeting, item.line.id, done));
+    },
+    onOpen: () => Navigator.pop(context, (item.meeting, item.line.hasSource ? item.line.start : null)),
+  );
 }
 
 class _ReferenceDialog extends StatefulWidget {
@@ -315,14 +334,13 @@ class _ReferenceDialogState extends State<_ReferenceDialog> {
   }
 
   String _answerHeading(MeetingAnswerKind kind) => switch (kind) {
-    MeetingAnswerKind.decision => 'Decisions recorded in the transcript',
+    MeetingAnswerKind.decision => 'What was decided',
     MeetingAnswerKind.decisionDate =>
       'Meetings where the decision was recorded',
-    MeetingAnswerKind.deadline => 'Timing stated in the transcript',
-    MeetingAnswerKind.followUp => 'Follow-ups stated in the transcript',
-    MeetingAnswerKind.attribution =>
-      'Confirmed speakers who mentioned the topic',
-    MeetingAnswerKind.discussion => 'What the transcripts say',
+    MeetingAnswerKind.deadline => 'When it is due',
+    MeetingAnswerKind.followUp => 'Who said they would do what',
+    MeetingAnswerKind.attribution => 'Who talked about it',
+    MeetingAnswerKind.discussion => 'What was said',
   };
 
   Widget _relatedPassage(TranscriptReference hit) {
@@ -330,14 +348,14 @@ class _ReferenceDialogState extends State<_ReferenceDialog> {
       contentPadding: EdgeInsets.zero,
       title: Text(hit.quote, maxLines: 4, overflow: TextOverflow.ellipsis),
       subtitle: Text(
-        '${_sourceLabel(hit.meeting)} · ${hit.speaker} · ${clock(hit.start)}',
+        '${hit.speaker} · ${meetingLabel(hit.meeting)} · ${clock(hit.start)}',
       ),
-      trailing: const Icon(Icons.play_arrow),
+      trailing: const Icon(Icons.play_arrow, semanticLabel: 'Open the meeting here'),
       onTap: () => Navigator.pop(context, hit),
     );
   }
 
-  Widget _citation(MeetingAnswerCitation citation, int index) {
+  Widget _citation(MeetingAnswerCitation citation) {
     final hit = citation.reference;
     final speaker = citation.confirmedSpeaker;
     final excerpt = '“${citation.excerpt}”';
@@ -346,15 +364,20 @@ class _ReferenceDialogState extends State<_ReferenceDialog> {
       contentPadding: EdgeInsets.zero,
       title: Text(label),
       subtitle: Text(
-        '[$index] ${_sourceLabel(hit.meeting)} · ${clock(hit.start)}',
+        '${meetingLabel(hit.meeting)} · ${clock(hit.start)}',
       ),
-      trailing: const Icon(Icons.play_arrow),
+      trailing: const Icon(Icons.play_arrow, semanticLabel: 'Open the meeting here'),
       onTap: () => Navigator.pop(context, hit),
     );
   }
 
   Widget _results(MeetingQuestionAnswer result) {
     final hasAnswer = result.citations.isNotEmpty;
+    final cited = {for (final c in result.citations) (c.reference.meeting.id, c.reference.start)};
+    final related = [
+      for (final hit in result.related)
+        if (!cited.contains((hit.meeting.id, hit.start))) hit,
+    ];
     return ListView(
       children: [
         if (hasAnswer) ...[
@@ -362,30 +385,29 @@ class _ReferenceDialogState extends State<_ReferenceDialog> {
             _answerHeading(result.kind!),
             style: Theme.of(context).textTheme.titleSmall,
           ),
-          for (final (index, citation) in result.citations.indexed)
-            _citation(citation, index + 1),
+          for (final citation in result.citations) _citation(citation),
           if (result.citations.length > 1 &&
               result.kind != MeetingAnswerKind.attribution &&
               result.kind != MeetingAnswerKind.discussion)
             const Text(
-              'These passages may reflect different points in the discussion. Check the sources for later changes.',
+              'People may have changed their minds later. Open the newest one to check.',
             ),
-          const Divider(),
         ] else if (result.isQuestion)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 12),
             child: Text(
-              'There is not enough direct transcript evidence to answer this question.',
+              'No clear answer in your transcripts.',
             ),
           ),
-        if (result.related.isNotEmpty) ...[
+        if (related.isNotEmpty) ...[
+          if (hasAnswer) const Divider(),
           Text(
-            'Related passages',
+            hasAnswer ? 'Also about this' : 'These parts may help',
             style: Theme.of(context).textTheme.titleSmall,
           ),
-          for (final hit in result.related) _relatedPassage(hit),
+          for (final hit in related) _relatedPassage(hit),
         ] else if (!hasAnswer)
-          const Text('No matching passages. Try a topic, phrase or name.'),
+          const Text('Nothing found. Try a name or another word.'),
       ],
     );
   }
@@ -394,7 +416,8 @@ class _ReferenceDialogState extends State<_ReferenceDialog> {
   Widget build(BuildContext context) {
     final result = _result;
     return AlertDialog(
-      title: const Text('Ask your meeting library'),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      title: const Text('Ask meetings'),
       content: SizedBox(
         width: 620,
         height: 420,
@@ -404,7 +427,9 @@ class _ReferenceDialogState extends State<_ReferenceDialog> {
               autofocus: true,
               controller: _query,
               decoration: const InputDecoration(
-                labelText: 'Question or keywords',
+                labelText: 'Question or words',
+                helperText: 'Answers come from your transcripts, on this device.',
+                helperMaxLines: 2,
               ),
               textInputAction: TextInputAction.search,
               onSubmitted: (_) => unawaited(_search()),
@@ -426,7 +451,7 @@ class _ReferenceDialogState extends State<_ReferenceDialog> {
                   : result == null
                   ? const Center(
                       child: Text(
-                        'Try “What did we decide about the inventory check?” or search for a phrase.',
+                        'For example: What did we decide about the inventory check?',
                       ),
                     )
                   : _results(result),
@@ -443,10 +468,6 @@ class _ReferenceDialogState extends State<_ReferenceDialog> {
     );
   }
 }
-
-String _sourceLabel(Meeting meeting) =>
-    '${meeting.title} · ${shortDate(meeting.started)}'
-    '${meeting.id.contains('-conflict-') ? ' · Conflicting copy' : ''}';
 
 MeetingQuestionAnswer _answerQuestion((List<Meeting>, String) request) =>
     answerMeetingQuestion(request.$1, request.$2);

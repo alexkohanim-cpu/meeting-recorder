@@ -4,10 +4,10 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart' show ChangeNotifier;
 
 import '../engine/meeting_sync.dart';
+import '../engine/plain_error.dart';
 import '../ui/settings.dart';
 import 'google_auth.dart';
 import 'meeting_activity.dart';
-import 'google_drive.dart' show DriveException;
 import 'google_meetings.dart';
 
 /// Google authentication is shared with voice sync. Consent to send meeting content is
@@ -31,6 +31,8 @@ class MeetingSyncController extends ChangeNotifier {
   bool _queued = false;
   bool get pending => _queued || (_soon?.isActive ?? false);
   bool get current => enabled && !busy && !pending && !waiting && !needsAttention && checkedAt != null;
+  /// What other devices changed is here: sync is off, or it got through since the app started.
+  bool get caughtUp => !enabled || !busy && checkedAt != null;
   bool get waiting => (last?.deferred ?? 0) + (last?.attachmentsPending ?? 0) > 0;
   int conflicts = 0;
   bool get needsAttention => error != null || conflicts > 0 || (last?.attachmentsUnverified ?? 0) > 0;
@@ -104,7 +106,9 @@ class MeetingSyncController extends ChangeNotifier {
     try {
       if (!await GoogleAuth.instance.signedIn()) await GoogleAuth.instance.signIn();
     } catch (e) {
-      error = _message(e);
+      error = '$e'.contains(noDriveAccess)
+          ? noDriveAccess
+          : plainError('You are not signed in to Google Drive.', e, next: 'Try again, and allow what the sign-in page asks for.');
     } finally {
       busy = false;
       if (enabled && error == null) {
@@ -217,15 +221,16 @@ class MeetingSyncController extends ChangeNotifier {
   }
 
   String _message(Object error) {
-    if (error is FormatException) return error.message;
+    if ('$error'.contains('insufficient authentication scopes')) return noDriveAccess;
+    if (error is FormatException && error.message.contains('Google account')) return error.message;
     if (error is StateError && error.message.contains('sign in')) {
       return 'Sign in to Google Drive again to continue syncing.';
     }
-    if (error is DriveException) return error.message;
     if (error is TimeoutException) return 'The transfer timed out. Keep Meeting Recorder open and try Sync now.';
     if (error is FileSystemException) {
-      return 'A local meeting file is unavailable. Free space or close other Recorder windows, then retry.';
+      return plainError('A meeting on this device could not be read or saved.', error,
+          next: 'Close other Recorder windows, then press Sync now.');
     }
-    return 'Meeting sync could not finish. Check the connection and Google Drive access, then retry.';
+    return plainError('Not all meetings were synced.', error, next: 'Check the internet, then press Sync now.');
   }
 }

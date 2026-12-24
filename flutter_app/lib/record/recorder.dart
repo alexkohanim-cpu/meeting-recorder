@@ -13,6 +13,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import '../engine/meeting_metadata.dart';
 import '../engine/mics.dart';
 import '../engine/mix.dart';
+import '../engine/plain_error.dart';
 import '../engine/wav_writer.dart';
 import 'bluetooth.dart';
 import 'computer_sound.dart';
@@ -144,11 +145,14 @@ class Recorder extends ChangeNotifier {
         onBluetoothInUse?.call(Map.of(btInUse));
       }
       await refreshMics();
-      return _headsetMic(card) == null ? "Could not turn on the headset's microphone, so Auto is used." : null;
-    } on StateError catch (e) {
-      return "Could not turn on the headset's microphone (${e.message}), so Auto is used.";
+      return _headsetMic(card) == null ? _headsetOff : null;
+    } on StateError {
+      return _headsetOff;
     }
   }
+
+  static const _headsetOff = "The headset's microphone did not turn on, so Auto is used. "
+      'To use the headset, connect it again, then choose it in the list of microphones.';
 
   /// Give headsets their music quality back once nothing records from their mic (release_bluetooth).
   Future<void> releaseBluetooth() async {
@@ -221,15 +225,19 @@ class Recorder extends ChangeNotifier {
     await refreshMics();
     final now = DateTime.now();
     final dir = Directory(p.join(notes, folderStamp(now)));
-    dir.createSync(recursive: true);
-    File(p.join(dir.path, 'meeting.json')).writeAsStringSync(jsonEncode({
-      'started': localIso(now),
-      'started_utc': now.toUtc().toIso8601String(),
-      'source': source ?? Platform.operatingSystem,
-      'finished': false,
-    }));
+    try {
+      dir.createSync(recursive: true);
+      File(p.join(dir.path, 'meeting.json')).writeAsStringSync(jsonEncode({
+        'started': localIso(now),
+        'started_utc': now.toUtc().toIso8601String(),
+        'source': source ?? Platform.operatingSystem,
+        'finished': false,
+      }));
+      _wav = WavWriter(p.join(dir.path, 'audio.wav'));
+    } on FileSystemException catch (e) {
+      return plainError('Could not start recording.', e); // often no space left
+    }
     folder = dir.path;
-    _wav = WavWriter(p.join(dir.path, 'audio.wav'));
     elapsed.value = 0;
     interrupted = _full = _stopping = false;
     _checks = 0;
@@ -250,7 +258,8 @@ class Recorder extends ChangeNotifier {
       } on FileSystemException {
         // left as an empty meeting
       }
-      return 'Could not start recording: $e';
+      return plainError('Could not start recording.', e,
+          next: 'Check that a microphone is connected and no other app is using it, then press Record again.');
     }
     _noSound = '';
     if (online) {
@@ -436,11 +445,12 @@ class Recorder extends ChangeNotifier {
         return;
       }
       _lastSound = DateTime.now();
-      note = '$because: now recording from ${nameOf(activeId)}.';
+      note = '$because${because.endsWith('.') ? ' Now' : ': now'} recording from ${nameOf(activeId)}.';
       _noteUntil = DateTime.now().add(const Duration(seconds: 30));
     } catch (e) {
       _streamOver = true;
-      note = 'Could not switch microphones: $e';
+      note = plainError('That microphone did not start, so nothing is recorded right now.', e,
+          next: 'The app tries again by itself. You can also choose another microphone.');
     } finally {
       interrupted = false;
       _lastChunk = DateTime.now(); // give it time before trying again
@@ -492,7 +502,7 @@ class Recorder extends ChangeNotifier {
     _resuming = false;
     if (failed == null) return; // stopped meanwhile
     if (failed.isNotEmpty) {
-      note = 'Could not start the microphone again: $failed. Press Resume to try once more, or Stop to keep what is recorded.';
+      note = failed;
       notifyListeners();
       return;
     }
@@ -517,7 +527,8 @@ class Recorder extends ChangeNotifier {
       await _close();
       return null;
     } catch (e) {
-      return '$e';
+      return plainError('Could not start the microphone again.', e,
+          next: 'Press Resume to try once more, or Stop to keep what is recorded.');
     }
   }
 
@@ -570,12 +581,16 @@ class Recorder extends ChangeNotifier {
   /// Record a few seconds into memory for Test: (samples, error).
   Future<(List<double>, String?)> testMic({Duration length = const Duration(seconds: 5), void Function(double)? onLevel}) async {
     if (busy) return (<double>[], 'Stop the recording first.');
-    if (!await _rec.hasPermission()) return (<double>[], 'Meeting Recorder may not use the microphone.');
+    if (!await _rec.hasPermission()) {
+      return (<double>[], 'Meeting Recorder may not use the microphone. Allow it in the system settings, then test again.');
+    }
     _testing = true;
     final problem = await _headsetOn();
     try {
       final (samples, error) = await _test(length, onLevel);
       return (samples, error ?? problem);
+    } catch (e) {
+      return (<double>[], plainError('The microphone did not start.', e, next: 'Connect it again or choose another one, then test again.'));
     } finally {
       _testing = false;
       // The test plays back next: the headset keeps its mic profile until that has finished.
