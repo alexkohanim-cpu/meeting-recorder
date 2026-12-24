@@ -171,7 +171,7 @@ void main() {
     );
     expect(
       exportMeetingNotes(meeting, saved),
-      contains('[0:08] We decided to count'),
+      matches(RegExp(r'Decisions\n- .*count the inventory on Tuesday.*\(0:08\)')),
     );
   });
 
@@ -444,7 +444,7 @@ void main() {
     expect(actions.length, 3);
     expect(actions.first.text, contains('probably on Wednesday'));
     expect(actions.first.relatedStarts, [0.0]);
-    expect(exportMeetingNotes(m, notes), contains('[0:12, 0:00]'));
+    expect(exportMeetingNotes(m, notes), contains('(0:12)'));
   });
 
   test('generated titles only replace the date and never a rename', () {
@@ -492,7 +492,7 @@ void main() {
       isEmpty,
     );
     final exported = exportMeetingNotes(fixture(), notes);
-    expect(exported, contains('At a glance'));
+    expect(exported, contains('\nDecisions\n- '));
     expect('going with the central library'.allMatches(exported), hasLength(1));
   });
 

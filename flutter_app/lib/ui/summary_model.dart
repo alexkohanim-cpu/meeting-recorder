@@ -96,8 +96,7 @@ class SummaryModel extends ChangeNotifier {
       if (now == null || now.working != null || workingOn(now.folder) != null || written.isStale(now)) {
         return 'The transcript changed while the summary was being written. Write it again.';
       }
-      final latest = readMeetingNotes(now);
-      saveMeetingNotes(now, keepEdits(written, latest, now), checkPrevious: true, previous: latest);
+      putMeetingNotes(now, written);
       return null;
     } catch (_) {
       return _run != run ? null : 'The model could not write this summary. What you had is unchanged.';

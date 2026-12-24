@@ -1,43 +1,104 @@
-// The summary as text, to paste into a message or a document.
+// The summary as plain text, ready to paste into an e-mail, a chat or a document.
+import 'bookmarks.dart';
+import 'dates.dart';
 import 'library.dart';
 import 'meeting_notes.dart';
 
-String exportMeetingNotes(Meeting meeting, MeetingNotes notes) {
-  final lines = <String>['# ${meeting.title}', ''];
-  if (notes.isStale(meeting)) {
-    lines.addAll(['Transcript changed since these notes were generated.', '']);
-  }
-  final highlights = notes.highlights;
-  void writeEntry(MeetingNoteExcerpt excerpt, {bool lead = false}) {
-    final source = excerpt.hasSource
-        ? [excerpt.start, ...excerpt.relatedStarts].map(clock).join(', ')
-        : 'source changed';
-    final label = lead ? '**${excerpt.kind.label}** · ' : '';
-    lines.add('- $label[$source] ${excerpt.text}');
+/// What the summary screen shows, in the same order. [done] holds the ids of finished follow-ups and
+/// [marks] the notes typed while recording.
+String exportMeetingNotes(
+  Meeting meeting,
+  MeetingNotes notes, {
+  Set<String> done = const {},
+  List<MeetingBookmark> marks = const [],
+}) {
+  final lines = <String>[
+    meeting.title,
+    [
+      '${longDate(meeting.started)}, ${hour12(meeting.started)}',
+      if (meeting.seconds != null) clock(meeting.seconds),
+      ?_who(meeting),
+    ].join(' · '),
+  ];
+  void section(String title, Iterable<String> entries) {
+    if (entries.isNotEmpty) lines.addAll(['', title, ...entries]);
   }
 
-  if (highlights.isNotEmpty) {
-    lines.add('## At a glance');
-    for (final entry in highlights) {
-      writeEntry(entry, lead: true);
-    }
-    lines.add('');
+  String at(MeetingNoteExcerpt line) =>
+      line.hasSource ? ' (${clock(line.start)})' : '';
+
+  final overview = notes.overview?.trim() ?? '';
+  if (overview.isNotEmpty) lines.addAll(['', overview]);
+
+  final (kept, suggested) = sortFollowUps(notes, done);
+  String task(MeetingNoteExcerpt line) {
+    final due = line.due;
+    final facts = [
+      ?line.owner,
+      if (due != null) 'due ${shortDate(due, year: due.year != meeting.started.year)}',
+    ].join(', ');
+    return '[${done.contains(line.id) ? 'x' : ' '}] ${line.text}'
+        '${facts.isEmpty ? '' : ' - $facts'}${at(line)}';
   }
+
+  section('Follow-ups', kept.map(task));
+  section(
+    kept.isEmpty ? 'Follow-ups' : 'Possible follow-ups',
+    suggested.map(task),
+  );
   for (final kind in MeetingNoteKind.values) {
-    final entries = notes.excerpts
-        .where(
-          (excerpt) => excerpt.kind == kind && !highlights.contains(excerpt),
-        )
-        .toList();
-    if (entries.isEmpty) continue;
-    lines.add('## ${kind.label}');
-    for (final excerpt in entries) {
-      writeEntry(excerpt);
+    if (kind == MeetingNoteKind.action) continue;
+    section(kind.label, [
+      for (final line in notes.ofKind(kind)) '- ${line.text}${at(line)}',
+    ]);
+  }
+  section('Topics', [
+    for (final topic in notes.topics)
+      '${clock(topic.start)} ${topic.title}'
+          '${(topic.summary ?? '').isEmpty ? '' : ': ${topic.summary}'}',
+  ]);
+  section('My notes', [
+    if (notes.personalNotes.trim().isNotEmpty) notes.personalNotes.trim(),
+    for (final mark in marks)
+      if (mark.note.isNotEmpty) '${clock(mark.seconds)} ${mark.note}',
+  ]);
+  return '${lines.join('\n')}\n';
+}
+
+/// The follow-ups someone kept (open ones first, soonest due day first), then those only suggested.
+(List<MeetingNoteExcerpt>, List<MeetingNoteExcerpt>) sortFollowUps(
+  MeetingNotes notes,
+  Set<String> done,
+) {
+  final all = notes.ofKind(MeetingNoteKind.action).toList();
+  final kept = [
+    for (final (i, line) in all.indexed)
+      if (line.approved) (i, line),
+  ];
+  kept.sort((a, b) {
+    final finished = (done.contains(a.$2.id) ? 1 : 0) - (done.contains(b.$2.id) ? 1 : 0);
+    if (finished != 0) return finished;
+    final (dueA, dueB) = (a.$2.due, b.$2.due);
+    if (dueA != dueB) {
+      if (dueA == null) return 1;
+      if (dueB == null) return -1;
+      return dueA.compareTo(dueB);
     }
-    lines.add('');
-  }
-  if (notes.personalNotes.trim().isNotEmpty) {
-    lines.addAll(['## My notes', notes.personalNotes.trim(), '']);
-  }
-  return lines.join('\n');
+    return a.$1 - b.$1;
+  });
+  return (
+    [for (final (_, line) in kept) line],
+    [for (final line in all) if (!line.approved) line],
+  );
+}
+
+/// The people whose names are sure. "Speaker 3" would tell a reader nothing.
+String? _who(Meeting meeting) {
+  final names = {
+    for (final spk in meeting.speakerOrder)
+      if ((meeting.names['$spk'] ?? '').isNotEmpty &&
+          (!meeting.guessed.containsKey('$spk') || meeting.automatic.contains('$spk')))
+        meeting.names['$spk']!,
+  };
+  return names.isEmpty ? null : names.join(', ');
 }

@@ -21,8 +21,8 @@ enum MeetingNotesTemplate {
 
 enum MeetingNoteKind {
   decision('Decisions'),
-  action('Commitments'),
-  deferred('Deferred'),
+  action('Follow-ups'),
+  deferred('Put off for later'),
   recommendation('Recommendations'),
   overview('Key points'),
   question('Open questions'),
@@ -37,6 +37,10 @@ enum MeetingNoteKind {
 }
 
 const _notesKey = 'recorderNotes';
+
+/// Raise this when the quick summary gets better: meetings written by an earlier one are written again
+/// when they are opened, keeping every hand edit.
+const quickSummaryRevision = 2;
 const _keep = Object();
 
 class MeetingNoteExcerpt {
@@ -216,6 +220,7 @@ class MeetingNotes {
     this.overview,
     this.topics = const [],
     this.model,
+    this.revision = 1,
   });
 
   final String sourceDigest;
@@ -232,6 +237,9 @@ class MeetingNotes {
 
   /// The local language model that wrote this; null for the app's own quick summary.
   final String? model;
+
+  /// Which [quickSummaryRevision] wrote this.
+  final int revision;
 
   /// What the summary shows: everything except lines someone removed.
   Iterable<MeetingNoteExcerpt> get shown =>
@@ -283,6 +291,7 @@ class MeetingNotes {
     overview: overview,
     topics: topics,
     model: model,
+    revision: revision,
   );
 
   Map<String, Object?> toJson() => {
@@ -296,6 +305,7 @@ class MeetingNotes {
     if (topics.isNotEmpty)
       'topics': [for (final topic in topics) topic.toJson()],
     if (model != null) 'model': model,
+    if (revision != 1) 'revision': revision,
   };
 
   factory MeetingNotes.fromJson(Map<String, dynamic> json) {
@@ -317,6 +327,7 @@ class MeetingNotes {
           ?MeetingTopic.fromJson(topic),
       ],
       model: json['model'] is String ? json['model'] as String : null,
+      revision: json['revision'] is int ? json['revision'] as int : 1,
     );
   }
 }
@@ -350,18 +361,38 @@ void saveMeetingNotes(
         jsonEncode(saved?.toJson()) != jsonEncode(previous?.toJson())) {
       throw RecapChanged();
     }
-    metadata[_notesKey] = notes.toJson();
-    if (!notes.isStale(meeting)) {
-      final title = notes.suggestedTitle?.trim();
-      if (title == null || title.isEmpty) {
-        metadata.remove('recapTitle');
-      } else {
-        metadata['recapTitle'] = title;
-      }
-    }
+    _store(metadata, meeting, notes);
     save();
   });
 }
+
+void _store(Map<String, dynamic> metadata, Meeting meeting, MeetingNotes notes) {
+  metadata[_notesKey] = notes.toJson();
+  if (notes.isStale(meeting)) return;
+  final title = notes.suggestedTitle?.trim();
+  if (title == null || title.isEmpty) {
+    metadata.remove('recapTitle');
+  } else {
+    metadata['recapTitle'] = title;
+  }
+}
+
+/// Save a newly written summary over the old one in one locked step, so a hand edit is kept even
+/// when it was made while the new one was being written.
+MeetingNotes putMeetingNotes(Meeting meeting, MeetingNotes written) =>
+    editMeetingMetadata(meeting.folder, (metadata, save) {
+      final existing = metadata[_notesKey];
+      final notes = keepEdits(
+        written,
+        existing == null
+            ? null
+            : MeetingNotes.fromJson(existing as Map<String, dynamic>),
+        meeting,
+      );
+      _store(metadata, meeting, notes);
+      save();
+      return notes;
+    });
 
 String _digest(Object? parts) =>
     sha256.convert(utf8.encode(jsonEncode(parts))).toString();
@@ -978,6 +1009,7 @@ MeetingNotes generateMeetingNotes(
       template: template,
       suggestedTitle: title,
       excerpts: excerpts,
+      revision: quickSummaryRevision,
     ),
     previous,
     meeting,
