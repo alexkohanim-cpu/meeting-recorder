@@ -393,7 +393,7 @@ String? _keySentence(List<_Source> sources, int from, int to, Map<String, int> f
     final source = sources[i];
     if (source.text.length > 160 || !about.any(source.terms.contains)) continue;
     final (score, line) = _standing(source, frequency);
-    if (score > most && score >= _worthReading * .6 && (_namesSubject.hasMatch(line) || _outcome.hasMatch(line))) (best, most) = (line, score);
+    if (score > most && score >= _worthReading * .4 && (_namesSubject.hasMatch(line) || _outcome.hasMatch(line))) (best, most) = (line, score);
   }
   return best;
 }

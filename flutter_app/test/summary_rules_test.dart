@@ -332,6 +332,15 @@ void main() {
     expect(generateMeetingNotes(meeting(said, step: 5)).topics, isEmpty);
   });
 
+  test('a part keeps a plain sentence about it', () {
+    const plain = {
+      'The volunteer schedule has two shifts on Saturday.': 'The volunteer schedule is on the kitchen wall.',
+      'Every volunteer schedule goes out by email in the spring.': 'Every volunteer schedule is by the kitchen door.',
+    };
+    final notes = generateMeetingNotes(meeting([for (final (who, text) in long()) (who, plain[text] ?? text)], step: 20));
+    expect(notes.topics[1].summary, contains('volunteer schedule'));
+  });
+
   test('a side remark never names a part', () {
     final notes = generateMeetingNotes(meeting([
       ...long(),
