@@ -152,7 +152,7 @@ class Recorder extends ChangeNotifier {
   }
 
   static const _headsetOff = "The headset's microphone did not turn on, so Auto is used. "
-      'To use the headset, connect it again and choose it here.';
+      'To use the headset, connect it again, then choose it in the list of microphones.';
 
   /// Give headsets their music quality back once nothing records from their mic (release_bluetooth).
   Future<void> releaseBluetooth() async {

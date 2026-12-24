@@ -24,7 +24,7 @@ Int16List loadAudio16(String folder) {
     for (final name in ['mic.pcm', 'computer.pcm'])
       if (File(p.join(folder, name)).existsSync()) readPcm(p.join(folder, name))
   ];
-  if (tracks.isEmpty) throw PlainError('This meeting has no recording to write a transcript from. Look in its folder.');
+  if (tracks.isEmpty) throw PlainError('This meeting has no recording, so it cannot get a transcript. If another device recorded it, share the recording from there.');
   final n = tracks.map((t) => t.length).reduce((a, b) => a > b ? a : b);
   final mix = Int16List(n);
   for (var i = 0; i < n; i++) {

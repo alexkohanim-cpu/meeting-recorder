@@ -7,6 +7,7 @@ import 'package:meeting_recorder/engine/library_index.dart';
 import 'package:meeting_recorder/ui/library_welcome.dart';
 import 'package:meeting_recorder/engine/voices.dart' show Places;
 import 'package:meeting_recorder/sync/google_auth.dart';
+import 'package:meeting_recorder/sync/google_drive.dart' show DriveException;
 import 'package:meeting_recorder/ui/meeting_sync_dialog.dart';
 import 'package:path/path.dart' as p;
 
@@ -226,6 +227,26 @@ void main() {
     expect(sync.pending, isFalse);
     expect(sync.activity.sent!.meetings, 1);
     expect(sync.error, isNull);
+  });
+
+  test('a sync that cannot finish says why in plain words', () async {
+    late Object problem;
+    final sync = MeetingSyncController(a.path, _Preferences(), (_) => false, (_) => false,
+        () async {}, connect: (_) async => throw problem);
+    addTearDown(sync.dispose);
+    Future<String?> say(Object error) async {
+      problem = error;
+      await sync.syncNow();
+      return sync.error;
+    }
+
+    expect(await say(DriveException("Google Drive answered 403: The user's Drive storage quota has been exceeded.", 403)),
+        'Not all meetings were synced. Your cloud storage is full. Free some space there, then try again.');
+    expect(await say(DriveException('Google Drive answered 403: Request had insufficient authentication scopes.', 403)), noDriveAccess);
+    expect(await say(const FormatException('Invalid meeting object key.')),
+        'Not all meetings were synced. Check the internet, then press Sync now.');
+    const changed = 'Google accounts changed. Start meeting sync again.';
+    expect(await say(const FormatException(changed)), changed);
   });
 
   testWidgets('a quiet check shows transfer history on a narrow screen', (tester) async {

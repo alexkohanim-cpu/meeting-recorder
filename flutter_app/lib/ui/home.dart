@@ -476,7 +476,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       setState(() {
         jobs.remove(m.id);
       });
-      toast(plainError('${pth.basename(source)} could not be read.', e, next: _playsElsewhere));
+      toast('${pth.basename(source)}: ${plainError('The file could not be read.', e, next: _playsElsewhere)}');
       return;
     }
     if (!mounted) return;
@@ -632,7 +632,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       try {
         added.add(await importRecording(source, p.notes, native: systemDecode));
       } catch (e) {
-        failed.add(plainError('${pth.basename(source)} could not be read.', e, next: _playsElsewhere));
+        failed.add('${pth.basename(source)}: ${plainError('The file could not be read.', e, next: _playsElsewhere)}');
       }
       if (!mounted) return;
     }

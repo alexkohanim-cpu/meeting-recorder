@@ -106,7 +106,9 @@ class MeetingSyncController extends ChangeNotifier {
     try {
       if (!await GoogleAuth.instance.signedIn()) await GoogleAuth.instance.signIn();
     } catch (e) {
-      error = _message(e);
+      error = '$e'.contains(noDriveAccess)
+          ? noDriveAccess
+          : plainError('You are not signed in to Google Drive.', e, next: 'Try again, and allow what the sign-in page asks for.');
     } finally {
       busy = false;
       if (enabled && error == null) {
@@ -219,6 +221,7 @@ class MeetingSyncController extends ChangeNotifier {
   }
 
   String _message(Object error) {
+    if ('$error'.contains('insufficient authentication scopes')) return noDriveAccess;
     if (error is FormatException && error.message.contains('Google account')) return error.message;
     if (error is StateError && error.message.contains('sign in')) {
       return 'Sign in to Google Drive again to continue syncing.';

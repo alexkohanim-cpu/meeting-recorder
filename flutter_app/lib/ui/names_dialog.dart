@@ -38,7 +38,7 @@ class _NamesDialogState extends State<NamesDialog> {
         final fresh = addNames(names, p.basename(path));
         notes.add('${p.basename(path)}: ${names.length} name${names.length == 1 ? '' : 's'}, $fresh new');
       } catch (e) {
-        notes.add(plainError('No names were added from ${p.basename(path)}.', e, next: 'Save the list as a .txt or .csv file, then add it again.'));
+        notes.add('${p.basename(path)}: ${plainError('No names were added.', e, next: 'Save the list as a .txt or .csv file, then add it again.')}');
       }
     }
     setState(() => message = notes.join('\n'));
