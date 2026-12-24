@@ -85,6 +85,7 @@ void main() {
         expect(find.text('Waiting for the microphone'), findsOneWidget);
         expect(find.textContaining('A call or another app'), findsOneWidget);
         await t.ensureVisible(find.text('Stop and transcribe'));
+        await t.pump();
         expect(find.text('Stop and transcribe').hitTestable(), findsOneWidget);
         expect(t.takeException(), isNull);
         await t.pumpWidget(const SizedBox());
