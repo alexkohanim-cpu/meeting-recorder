@@ -97,7 +97,9 @@ class MeetingNoteExcerpt {
   /// [owner] and [due] take null to clear them; leave them out to keep what is there.
   MeetingNoteExcerpt copyWith({
     MeetingNoteKind? kind,
+    String? sourceText,
     String? editedText,
+    String? summary,
     bool? approved,
     bool? hasSource,
     bool? removed,
@@ -106,11 +108,11 @@ class MeetingNoteExcerpt {
   }) => MeetingNoteExcerpt(
     id: id,
     kind: kind ?? this.kind,
-    sourceText: sourceText,
+    sourceText: sourceText ?? this.sourceText,
     start: start,
     speaker: speaker,
     editedText: editedText ?? this.editedText,
-    summary: summary,
+    summary: summary ?? this.summary,
     relatedStarts: relatedStarts,
     approved: approved ?? this.approved,
     hasSource: hasSource ?? this.hasSource,
@@ -440,7 +442,9 @@ MeetingNotes keepEdits(MeetingNotes fresh, MeetingNotes? before, Meeting meeting
       if (line.touched)
         same || line.added && !line.hasSource
             ? line
-            : line.copyWith(hasSource: _stillSaid(meeting, line)),
+            : _stillSaid(meeting, line)
+            ? line.copyWith(hasSource: true)
+            : _corrected(meeting, line, fresh) ?? line.copyWith(hasSource: false),
   ];
   bool covered(MeetingNoteExcerpt line) => edited.any(
     (e) =>
@@ -482,6 +486,35 @@ bool _stillSaid(Meeting meeting, MeetingNoteExcerpt line) {
     return plain('${turn['text']}').contains(said);
   }
   return false;
+}
+
+/// [line] with its sentence as it reads now that a word in it was corrected; null when something else
+/// was said there. A correction keeps the number of words and their times. The line keeps its id, so
+/// a tick stays with it.
+MeetingNoteExcerpt? _corrected(Meeting meeting, MeetingNoteExcerpt line, MeetingNotes fresh) {
+  final [first, ...more] = line.sourceText.split('\n'); // a language model can cite several sentences
+  final before = first.trim().split(_whiteSpace);
+  bool corrected(double start, String text) {
+    final words = text.split(_whiteSpace);
+    if ((start - line.start).abs() > .05 || words.length != before.length) return false;
+    return words.indexed.where((e) => e.$2 == before[e.$1]).length * 2 >= words.length;
+  }
+
+  final now = {
+    for (final source in _sources(meeting))
+      if (corrected(source.start, source.text)) source.text,
+    for (final turn in meeting.turns)
+      if ('${turn['text']}'.trim() case final text when corrected((turn['start'] as num).toDouble(), text)) text,
+  };
+  if (now.length != 1) return null; // without word times several sentences share a start
+  final text = [now.single, ...more].join('\n');
+  final again = fresh.excerpts.where((e) => e.start == line.start && e.sourceText == text).firstOrNull;
+  return line.copyWith(
+    hasSource: true,
+    sourceText: text,
+    summary: again?.summary,
+    editedText: line.editedText == line.sourceText ? text : null, // added as it was said
+  );
 }
 
 /// Change one line of the summary. Throws a StateError when it is not there any more.

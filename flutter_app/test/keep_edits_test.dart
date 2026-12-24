@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meeting_recorder/engine/library.dart';
+import 'package:meeting_recorder/engine/meeting_history.dart';
 import 'package:meeting_recorder/engine/meeting_notes.dart';
 
 const said = [
@@ -74,6 +75,35 @@ void main() {
     final changed = write([said[0], said[1], 'Something else was said here.']);
     final kept = keepEdits(notes(changed, const []), before, changed);
     expect([for (final e in kept.excerpts) (e.start, e.hasSource)], [(0.0, true), (20.0, false)]);
+  });
+
+  test('correcting a misheard word keeps a ticked, removed or edited line, and does not list it twice', () {
+    const heard = [
+      'I will send the garden budgit to everyone by Friday.',
+      'We decided to open the green howse in April.',
+      'I will call the printer about the postirs tomorrow.',
+    ];
+    final meeting = write(heard);
+    putMeetingNotes(meeting, generateMeetingNotes(meeting));
+    final [house, budget, posters] = readMeetingNotes(meeting)!.excerpts;
+    setActionDone(meeting, budget.id, true);
+    updateMeetingNote(meeting, house.id, (e) => e.copyWith(editedText: 'Greenhouse opens in April'));
+    updateMeetingNote(meeting, posters.id, (e) => e.copyWith(removed: true));
+
+    final corrected = write([
+      for (final text in heard)
+        text.replaceAll('budgit', 'budget').replaceAll('howse', 'house').replaceAll('postirs', 'posters'),
+    ]);
+    putMeetingNotes(corrected, generateMeetingNotes(corrected, previous: readMeetingNotes(corrected)));
+
+    final now = readMeetingNotes(corrected)!;
+    expect([for (final e in now.shown) (e.text, e.hasSource)], [
+      ('Greenhouse opens in April', true),
+      ('Send the garden budget to everyone by Friday', true),
+    ]);
+    expect(readFollowUps(corrected).single.done, isTrue);
+    // And again, as another device or a later version does.
+    expect(generateMeetingNotes(corrected, previous: now).toJson(), now.toJson());
   });
 
   test('a line typed by hand survives and is saved with the meeting', () {
