@@ -418,7 +418,9 @@ class _MeetingSummaryState extends State<MeetingSummary> {
                 problem != null ? const SizedBox.shrink() : Padding(
                   padding: _inset.copyWith(top: 16),
                   child: Text(
-                    meeting.turns.isEmpty
+                    meeting.damaged
+                        ? 'The transcript of this meeting is damaged, so there is nothing to summarize.'
+                        : meeting.turns.isEmpty
                         ? 'No speech was found in this recording, so there is nothing to summarize.'
                         : writing
                         ? 'Writing the summary…'

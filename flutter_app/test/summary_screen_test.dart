@@ -315,6 +315,19 @@ void main() {
     expect(find.textContaining('newer version'), findsOneWidget);
   });
 
+  testWidgets('a damaged transcript is not called silence', (tester) async {
+    final file = File('${folder.path}/transcript.json');
+    for (final (text, sentence) in [
+      ('{"title":"Garden","seconds":60.0,"turns":[{"start":0.0,"en', 'damaged'),
+      ('{"title":"Garden","seconds":60.0,"turns":[]}', 'No speech was found'),
+    ]) {
+      file.writeAsStringSync(text);
+      await show(tester);
+      expect(find.textContaining(sentence), findsOneWidget);
+      expect(file.readAsStringSync(), text);
+    }
+  });
+
   testWidgets('notes typed while recording are listed with their time', (tester) async {
     save(write());
     addMeetingBookmark(folder.path, 125, note: 'Check the shed');

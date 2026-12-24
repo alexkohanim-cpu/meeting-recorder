@@ -825,7 +825,9 @@ class _MeetingViewState extends State<MeetingView> {
         ]),
       if (m.speakerOrder.isNotEmpty) const Divider(height: 28),
       status(context),
-      if (m.ready && m.turns.isEmpty) const Text('No speech was found in this recording.'),
+      if (m.damaged)
+        const Text('The transcript of this meeting is damaged and cannot be read. The recording itself was not touched.')
+      else if (m.ready && m.turns.isEmpty) const Text('No speech was found in this recording.'),
     ]);
   }
 
