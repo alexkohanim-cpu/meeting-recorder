@@ -10,6 +10,7 @@ import '../engine/bookmarks.dart';
 import '../engine/library.dart';
 import '../engine/meeting_history.dart';
 import '../engine/meeting_notes.dart';
+import '../engine/ollama_recap.dart' show modelLabel;
 import 'follow_up_tile.dart';
 import 'paths.dart' show onMobile;
 import 'summary_model.dart';
@@ -511,9 +512,12 @@ class _MeetingSummaryState extends State<MeetingSummary> {
           Row(
             children: [
               Expanded(
-                child: Semantics(
-                  liveRegion: true,
-                  child: Text('${going.writer.label} is writing the summary. You can keep working.'),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('${going.writer.label} is writing the summary. You can keep working.'),
+                    Semantics(liveRegion: true, child: _Quiet('${going.doing}…')),
+                  ],
                 ),
               ),
               TextButton(onPressed: models.stop, child: const Text('Stop')),
@@ -753,7 +757,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
       _Quiet(
         current.model == null
             ? 'Quick summary, made on this device. Tap a line to check the exact words.'
-            : 'Written by ${current.model} on this computer. Tap a line to check the exact words.',
+            : 'Written by ${modelLabel(current.model!)} on this computer. Tap a line to check the exact words.',
       ),
       if (modelsHere && models.writer() == null)
         TextButton(onPressed: () => showSummarySettings(context), child: const Text('Get better summaries')),
