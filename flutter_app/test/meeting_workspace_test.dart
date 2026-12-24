@@ -90,7 +90,7 @@ void main() {
       await tester.tap(find.textContaining('extend library opening hours').first);
       await tester.pumpAndSettle();
       expect(player.requested, 12);
-      expect(find.text('Correct transcript words'), findsNothing);
+      expect(find.text('Correct words'), findsNothing);
       await tester.tap(find.text('Files & links'));
       await tester.pumpAndSettle();
       expect(find.text('Attachments'), findsOneWidget);

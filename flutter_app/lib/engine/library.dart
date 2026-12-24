@@ -93,7 +93,7 @@ class Meeting {
 List<List<Map<String, dynamic>>> _passageWords(String folder, List<int> counts) {
   try {
     final j = jsonDecode(File(p.join(folder, 'transcript.json')).readAsStringSync()) as Map<String, dynamic>;
-    final words = (j['words'] as List? ?? []).cast<Map<String, dynamic>>().toList();
+    final words = [for (final w in (j['words'] as List? ?? [])) w as Map<String, dynamic>];
     final out = <List<Map<String, dynamic>>>[];
     var n = 0;
     for (final count in counts) {
