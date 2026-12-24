@@ -10,6 +10,7 @@ import 'plain_error.dart';
 import 'recognizer.dart';
 import 'speakers.dart';
 import 'transcript.dart';
+import 'voice_check.dart' show forgetCheckCopies;
 import 'voices.dart' as voices;
 
 typedef Report = void Function(String stage, double fraction);
@@ -56,11 +57,13 @@ voices.Prints printsOf(Speakers s) {
 List<Map<String, dynamic>> wordMaps(List<Word> words) =>
     [for (final w in words) {'t': w.t, 'end': w.end, 'w': w.w, 'spk': w.spk}];
 
-/// engine.save: keep what is there (title etc.), replace the reading.
-void saveReading(String folder, double seconds, List words, List segments, Map names, String model, Map guessed, [Map<String, String> automatic = const {}]) {
+/// engine.save: keep what is there (title etc.), replace the reading. [voiceCheck]: from voiceCheckJson, when these
+/// speakers were checked. An earlier check was about the speakers that are replaced here, and so was its Undo.
+void saveReading(String folder, double seconds, List words, List segments, Map names, String model, Map guessed, [Map<String, String> automatic = const {}, Map<String, dynamic>? voiceCheck]) {
   final path = p.join(folder, 'transcript.json');
   final data = File(path).existsSync() ? readTranscript(folder) : <String, dynamic>{};
   data.remove('automaticNames');
+  data.remove('voiceCheck');
   data.addAll({
     if (automatic.isNotEmpty) 'automaticNames': automatic,
     'seconds': seconds,
@@ -71,8 +74,10 @@ void saveReading(String folder, double seconds, List words, List segments, Map n
     'segments': segments,
     'words': words,
     'tidied': data['tidied'] ?? 0,
+    'voiceCheck': ?voiceCheck,
   });
   writeTranscript(folder, data);
+  forgetCheckCopies(folder);
 }
 
 /// The naming half of engine.tell_apart after the speakers are set: tidy short bits, save the voice

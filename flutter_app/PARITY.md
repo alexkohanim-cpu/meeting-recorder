@@ -119,7 +119,11 @@ Drive folder and does not change the Python reference transcription engine.
 
 ### Automatic voice labels (Flutter only)
 
-The installed app can use a recurring voice without asking for confirmation. This is a presentation and recap policy on top of the unchanged Python-compatible scores. A match needs 30 seconds over three stretches, two other confirmed meetings with similarity at least 0.78 each, a top-two mean of 0.84 and a 0.12 lead over alternatives, including speakers already named. These are similarity thresholds, not calibrated probabilities. The optional automaticNames field is additive. The guessed score remains so older clients and both learning paths cannot treat predictions as human training data. A correction clears the automatic label.
+The installed app can use a recurring voice without asking for confirmation. This is a presentation and recap policy on top of the unchanged Python-compatible scores. A match needs 30 seconds over three stretches, two other confirmed meetings with similarity at least 0.78 each, a top-two mean of 0.84 and a 0.12 lead over alternatives, including speakers already named. These are similarity thresholds, not calibrated probabilities. The optional automaticNames field is additive. The guessed score remains so older clients and both learning paths cannot treat predictions as human training data. Naming a voice clears its automatic label. Giving a passage to someone else leaves the labels of the voices that still have words, so one correction does not turn every name of the meeting into a suggestion; `reassign` itself clears them all, as in Python, and the app puts them back (`giveWords`).
+
+### Checking who said what (Flutter only)
+
+A second look at the voices of a finished transcript, with questions for somebody who was there. The Python engine gets none and keeps its own listening window. What it leaves in `transcript.json` is additive (docs/ARCHITECTURE.md, "Who said what, checked again"): Python keeps `voiceCheck` and the `hand` marks on words and acts on neither, so tidying, Redo speakers or a correction there can move a marked word. Short bits a person gave to someone stay there when the Flutter app tidies; adding a second recording drops the marks, because everybody is told apart anew.
 
 The optional language models (Ollama or llama.cpp) run after transcription, on computers only. They
 write only the summary in the meeting's metadata. They do not alter engine output, audio, speaker

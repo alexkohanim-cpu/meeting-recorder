@@ -290,7 +290,7 @@ List<Map<String, dynamic>> fuseWords(List<Map<String, dynamic>> wordsA, List<Map
 
   final out = [
     for (final w in wordsA)
-      if (!pick(w)) Map<String, dynamic>.of(w),
+      if (!pick(w)) Map<String, dynamic>.of(w)..remove('hand'), // everybody is told apart anew (see voice_check.dart)
     for (final w in wordsB)
       if (pick(w)) Map<String, dynamic>.of(w),
   ];

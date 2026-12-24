@@ -13,6 +13,7 @@ import '../engine/pyjson.dart' show pyEquals;
 import 'package:path/path.dart' as pth;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import '../engine/voice_check.dart' show giveWords;
 import '../engine/voice_export.dart';
 import '../engine/voices.dart' as voices;
 import '../sync/voice_sync.dart';
@@ -46,7 +47,7 @@ String? renameSpeaker(String folder, int spk, String name) {
 String? moveWords(String folder, int first, int last, {int? spk, String? name}) {
   try {
     final data = readTranscript(folder);
-    reassign(data, first, last, spk: spk, name: name);
+    giveWords(data, first, last, spk: spk, name: name);
     writeTranscript(folder, data);
     render(folder);
     return null;
