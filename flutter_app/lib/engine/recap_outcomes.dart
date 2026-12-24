@@ -282,9 +282,9 @@ _Task? _judge(_Source source, String text, _Talk talk, RegExpMatch match) {
   if (reply != null && source.rest <= 6 && _accepts.hasMatch(reply)) score += request ? 1.4 : 1;
 
   if (_showing.hasMatch(text)) score -= 2.5;
-  // "Let me give you the worst case", "I'm about to get the ball": happening while it is said.
+  // "Let me give you a tour", "I'm about to open the box": happening while it is said.
   if (due == null && (lead.startsWith("i'm about to") || lead.startsWith('let me') && _tellsNow.hasMatch(verb))) score -= 1.5;
-  // "When they come in, I'll give them the form": what always happens.
+  // "When the guests come in, I'll share the menu": what always happens.
   if (due == null && _eachTime.hasMatch(before)) score -= 2.5;
   if (words.length <= 3 && due == null && !person && verb.startsWith('get ')) score -= .5;
   if (ours && due == null && _pattern(r'^(?:pay|buy|purchase)$').hasMatch(verb)) score -= 1.2;
