@@ -275,8 +275,8 @@ List<(MeetingTopic, _Phrase)> _outline(List<_Source> sources, List<_Phrase> phra
             from,
             i + 1 < named.length ? named[i + 1].$1 : sources.length,
             frequency,
-            about: phrase.words,
-          )?.$2,
+            phrase.words,
+          ),
         ),
         phrase,
       ),
@@ -352,22 +352,16 @@ double _reads(_Source source, String line, Map<String, int> frequency, bool shor
   return weight / (1 + 2.5 * _loose.allMatches(line).length / length) * (length > 28 ? .7 : 1);
 }
 
-/// The sentence between two places that says most on its own, as (source, line to show).
-(_Source, String)? _keySentence(
-  List<_Source> sources,
-  int from,
-  int to,
-  Map<String, int> frequency, {
-  List<String> about = const [],
-}) {
-  (_Source, String)? best;
+/// The best short sentence [about] a part, between two places. Null when none reads well alone: the
+/// title says enough then.
+String? _keySentence(List<_Source> sources, int from, int to, Map<String, int> frequency, List<String> about) {
+  String? best;
   var most = 0.0;
   for (var i = from; i < to; i++) {
     final source = sources[i];
-    final (alone, line) = _standing(source, frequency);
-    if (alone == 0) continue;
-    final score = alone * (about.any(source.terms.contains) ? 1.5 : 1);
-    if (score > most && (_namesSubject.hasMatch(line) || _outcome.hasMatch(line))) (best, most) = ((source, line), score);
+    if (source.text.length > 160 || !about.any(source.terms.contains)) continue;
+    final (score, line) = _standing(source, frequency);
+    if (score > most && (_namesSubject.hasMatch(line) || _outcome.hasMatch(line))) (best, most) = (line, score);
   }
   return best;
 }

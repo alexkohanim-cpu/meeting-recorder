@@ -262,6 +262,11 @@ void main() {
     final notes = generateMeetingNotes(meeting(said, step: 20));
     expect([for (final topic in notes.topics) topic.title], ['Food trucks', 'Volunteer schedule', 'Parking permits']);
     expect(notes.topics.first.start, 0);
+    for (final topic in notes.topics) {
+      // One sentence about that part, or none.
+      expect(topic.summary?.toLowerCase() ?? '', anyOf(isEmpty, contains(topic.title.toLowerCase().split(' ').first)));
+    }
+    expect(notes.topics.first.summary, contains('food trucks'));
     expect(notes.topics[1].start, closeTo(500, 90));
     expect(notes.topics[2].start, closeTo(980, 90));
     expect(notes.suggestedTitle, 'The spring garden fair');
