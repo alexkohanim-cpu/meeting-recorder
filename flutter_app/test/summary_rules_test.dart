@@ -257,6 +257,23 @@ void main() {
     expect(points.last.start, greaterThan(960));
   });
 
+  test('two lines worth reading are better than six', () {
+    final said = [
+      'We had a ferry captain with a parrot on the harbor back then.',
+      'The harbor and the ferry and the lighthouse on the poster.',
+      'The harbor tour costs twelve dollars per person.',
+      'Having the harbor posters by the ferry window looked nice.',
+      "We're going to look at the harbor map and the ferry list.",
+      'The harbor was like wow and the ferry captain waved.',
+      'The ferry captain paints the harbor and the lighthouse.',
+      'The ferry company no longer takes cash because the booth was robbed.',
+      'Click the harbor tab and the ferry list opens on the left.',
+      'The ferry hat sits by the harbor map It was the lighthouse.',
+    ];
+    final notes = generateMeetingNotes(meeting([for (final (i, text) in said.indexed) (i % 2, text)], step: 90));
+    expect([for (final e in notes.ofKind(MeetingNoteKind.overview)) e.text], [said[2], said[7]]);
+  });
+
   test('a long meeting is split into parts named after what was said', () {
     final said = long();
     final notes = generateMeetingNotes(meeting(said, step: 20));
