@@ -240,6 +240,49 @@ void main() {
     }
   });
 
+  testWidgets('"me" typed before the app knows who that is asks for the name, once', (tester) async {
+    addTearDown(() => You.instance = You());
+    ({String text, String? owner, DateTime? due})? answer;
+    await show(
+      tester,
+      Builder(
+        builder: (context) => TextButton(
+          onPressed: () async =>
+              answer = await askFollowUp(context, text: 'Call the office', people: const ['Jordan Lee', 'Sam Park'], today: today),
+          child: const Text('Ask'),
+        ),
+      ),
+    );
+    Future<void> me() async {
+      answer = null;
+      await tester.tap(find.text('Ask'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(TextField, 'Owner'), 'Me');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+    }
+
+    You.instance = You()..load(ask: false); // "Don't ask again"
+    await me();
+    expect(answer!.owner, 'Me');
+
+    You.instance = You()..load();
+    await me();
+    expect(find.text('Your name'), findsOneWidget);
+    await tester.tap(find.text('Cancel').last);
+    await tester.pumpAndSettle();
+    expect((answer!.owner, You.instance.name), ('Me', null));
+
+    await me();
+    await tester.tap(find.text('Jordan Lee').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save').last);
+    await tester.pumpAndSettle();
+    expect((answer!.owner, You.instance.name), ('Jordan Lee', 'Jordan Lee'));
+    await me();
+    expect(answer!.owner, 'Jordan Lee');
+  });
+
   testWidgets('the day of next week can be read when it is chosen, also with large text', (tester) async {
     await show(
       tester,

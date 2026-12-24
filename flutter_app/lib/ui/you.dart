@@ -32,10 +32,11 @@ class You extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// An owner as someone [typed] it. The screen says "You", so people type that; anyone they send the
-  /// list to needs the name.
-  String owner(String typed) =>
-      const {'you', 'me', 'myself', 'i'}.contains(nameKey(typed)) ? _name ?? typed : typed;
+  /// The screen says "You", so people type that for themselves.
+  static bool isSelf(String typed) => const {'you', 'me', 'myself', 'i'}.contains(nameKey(typed));
+
+  /// An owner as someone [typed] it. Anyone they send the list to needs the name.
+  String owner(String typed) => isSelf(typed) ? _name ?? typed : typed;
 }
 
 /// Asks for the name; [names] are the ones to pick from. Null when cancelled, empty to take it away.
