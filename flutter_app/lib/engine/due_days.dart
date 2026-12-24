@@ -7,13 +7,22 @@ const _months = [
   'july', 'august', 'september', 'october', 'november', 'december',
 ];
 
+const _counts = {'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6, 'seven': 7, 'ten': 10};
+
 RegExp _re(String pattern) => RegExp(pattern, caseSensitive: false);
 
 const _month =
     r'(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec)\.?';
 const _before = r'(?:by|on|before|until|till|til|due|for)';
 
-final _soon = _re(r'\b(the day after tomorrow|tomorrow|tonight|today|end of (?:the )?day|eod)\b');
+// "By the end of the day Friday" is Friday, not today.
+const _named = r'(?:tomorrow|on|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b';
+final _soon = _re(
+  '\\b(the day after tomorrow|tomorrow|tonight|today|this (?:morning|afternoon|evening)|(?:end of (?:the )?day|eod)(?! $_named))\\b',
+);
+final _inDays = _re(
+  r'\b(?:in (two|three|four|five|six|seven|ten|\d{1,2}) days|(?:a|one|(two)) weeks? from (today|tomorrow))\b(?! (?:of|per))',
+);
 // "the Monday roster" is not a day something is due: a weekday needs a word before it, or ends the clause.
 final _weekday = _re(
   r"\b(?:(by|on|before|until|till|til|due|for|this|next)\s+(?:the\s+|this\s+)?)?(next\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b(?!'s)",
@@ -24,6 +33,8 @@ final _nth = _re('\\b$_before\\s+the\\s+(\\d{1,2})(?:st|nd|rd|th)\\b(?!\\s+of\\b
 final _slash = _re('\\b$_before\\s+(\\d{1,2})/(\\d{1,2})\\b(?!/)');
 final _endOf = _re(r'\b(?:by|before) (?:the )?end of (?:the |this )?(week|month)\b');
 
+final _fromThen = _re(r'\bweeks? from $');
+
 /// The one day [text] names, counted from the day it was [said]; null when there is none, when it is
 /// not a single day, or when it is already over.
 DateTime? dueDayIn(String text, DateTime said) {
@@ -32,8 +43,17 @@ DateTime? dueDayIn(String text, DateTime said) {
   DateTime plus(int n) => DateTime(today.year, today.month, today.day + n);
 
   for (final m in _soon.allMatches(text)) {
+    if (_fromThen.hasMatch(text.substring(0, m.start))) continue;
     final word = m[1]!.toLowerCase();
     days.add(plus(word.startsWith('the day after') ? 2 : word == 'tomorrow' ? 1 : 0));
+  }
+  for (final m in _inDays.allMatches(text)) {
+    final count = m[1]?.toLowerCase();
+    days.add(
+      count == null
+          ? plus((m[2] == null ? 7 : 14) + (m[3]!.toLowerCase() == 'tomorrow' ? 1 : 0))
+          : plus(int.tryParse(count) ?? _counts[count]!),
+    );
   }
   for (final m in _weekday.allMatches(text)) {
     final lead = m[1]?.toLowerCase();
@@ -87,5 +107,5 @@ DateTime? dueDayIn(String text, DateTime said) {
 int _monthNumber(String name) =>
     _months.indexWhere((month) => month.startsWith(name.toLowerCase().substring(0, 3))) + 1;
 
-final _clauseEnd = _re(r'^(?:\s+(?:morning|afternoon|evening|night|at the latest|or so))?\s*(?:[.,;:!?]|$)');
+final _clauseEnd = _re(r'^(?:\s+(?:morning|afternoon|evening|night))?(?:\s+(?:at (?:noon|\w+(?:[:.]\d\d)?(?: ?[ap]\.?m\.?)?(?: thirty)?)|at the latest|or so))?\s*(?:[.,;:!?]|$)');
 bool _endsClause(String text, int at) => _clauseEnd.hasMatch(text.substring(at));
