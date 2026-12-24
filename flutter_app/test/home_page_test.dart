@@ -1,6 +1,7 @@
 // The whole window over a made-up library, with the microphone plugin answered by the test.
 // It uses the folders the app would, so it runs only where they are scratch ones (Linux):
 //   MEETING_NOTES_DIR=/tmp/x/notes XDG_CONFIG_HOME=/tmp/x/config XDG_DATA_HOME=/tmp/x/data flutter test test/home_page_test.dart
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/services.dart';
@@ -8,6 +9,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meeting_recorder/engine/library.dart';
 import 'package:meeting_recorder/engine/meeting_notes.dart';
+import 'package:meeting_recorder/engine/model_download.dart';
+import 'package:meeting_recorder/engine/recognizer.dart' show missingModels;
 import 'package:meeting_recorder/record/recorder.dart';
 import 'package:meeting_recorder/sync/voice_sync.dart';
 import 'package:meeting_recorder/ui/home.dart';
@@ -84,7 +87,7 @@ void main() {
 
     await t.tap(find.byTooltip('More'));
     await t.pumpAndSettle();
-    expect(find.text('Summaries…'), findsOneWidget);
+    expect(find.text('Summary settings…'), findsOneWidget);
     expect(find.text('Voices…'), findsOneWidget);
     await t.tap(find.text('Keyboard shortcuts'));
     await t.pumpAndSettle();
@@ -147,6 +150,35 @@ void main() {
     await settle(t, () => of(11) != null);
     expect([for (var day = 0; day < 12; day++) of(day)?.revision], everyElement(quickSummaryRevision));
     expect(of(0)!.shown.where((line) => line.added).single.text, 'Order the chairs');
+    await close(t);
+  }, skip: skip);
+
+  testWidgets('a recording made before the speech models are here waits for them, without an error', (t) async {
+    final folder = Directory('${notes.path}/${DateTime.now().toIso8601String().substring(0, 10)}_235900')..createSync();
+    File('${folder.path}/audio.wav').writeAsBytesSync(const []);
+    final models = Directory('${env['MEETING_DATA'] ?? '${env['XDG_DATA_HOME']}/meeting-recorder'}/models');
+    if (models.existsSync()) models.deleteSync(recursive: true);
+    addTearDown(() => models.existsSync() ? models.deleteSync(recursive: true) : null);
+    await open(t, const Size(1100, 800));
+    final home = t.state(find.byType(HomePage)) as dynamic;
+    final made = readMeeting(folder)!;
+    await settle(t, () => (home.meetings as List).any((m) => m.id == made.id));
+    home.openMeetingReference(made, null);
+    unawaited(home.transcribeMeeting(made) as Future<void>); // what Stop does
+    await settle(t, () => (home.jobs as Map).isEmpty);
+    expect(home.errors, isEmpty);
+    await settle(t, () => find.textContaining('press Download models').evaluate().isNotEmpty);
+    expect(find.textContaining('The transcript failed'), findsNothing);
+
+    // The download ends: the transcript starts by itself. (There is no speech engine in a test, so it fails.)
+    for (final m in modelFiles) {
+      File(m.proof == null ? '${models.path}/${m.name}' : '${models.path}/${m.name}/${m.proof}').createSync(recursive: true);
+    }
+    for (final file in missingModels(models.path)) {
+      File('${models.path}/$file').createSync(recursive: true);
+    }
+    unawaited(home.getModels() as Future<void>);
+    await settle(t, () => (home.errors as Map).containsKey(made.id));
     await close(t);
   }, skip: skip);
 

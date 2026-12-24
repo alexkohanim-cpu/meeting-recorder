@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meeting_recorder/engine/bookmarks.dart';
@@ -154,6 +155,30 @@ void main() {
     await tester.tap(find.byTooltip('Play from 0:17'));
     await tester.pumpAndSettle();
     expect(jumped, 17.25);
+  });
+
+  testWidgets('on a phone a note has room for its words, and an empty list does not say notes are gone', (tester) async {
+    tester.view
+      ..physicalSize = const Size(390, 844)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: BookmarksButton(folder: folder.path, canEdit: () => true, position: () => 17.25, onChanged: () {}, onJump: (_) {}),
+      ),
+    ));
+    await tester.tap(find.text('My notes'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Notes typed on the Summary page stay there.'), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    addMeetingBookmark(folder.path, 343, note: 'Opening times, for the poster');
+    await tester.tap(find.text('My notes'));
+    await tester.pumpAndSettle();
+    final room = tester.renderObject<RenderParagraph>(
+        find.descendant(of: find.text('Opening times, for the poster'), matching: find.byType(RichText)));
+    expect(room.constraints.maxWidth, greaterThan(180), reason: 'it had 102 of the 390 pixels');
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('checks the processing guard again before writing a bookmark', (

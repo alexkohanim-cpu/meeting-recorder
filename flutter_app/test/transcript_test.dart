@@ -386,6 +386,34 @@ void main() {
     expect(player.position, 20);
   });
 
+  testWidgets('a screen reader hears the title, then the page, then the player, not everything at once', (t) async {
+    final reader = t.ensureSemantics();
+    await show(t, _meeting(['Good morning.', 'Hello.']));
+    final title = t.getSemantics(find.text('Synthetic review'));
+    expect(title.label, startsWith('Synthetic review'));
+    expect(title.label.split('\n'), hasLength(2), reason: 'the title and the day, without the player');
+    expect(title.rect.height, lessThan(200), reason: 'not the whole page');
+    expect(t.getSemantics(find.byType(Slider)), isSemantics(label: 'Place in the recording', value: '0:00 of 1:40:00', hasIncreaseAction: true));
+    reader.dispose();
+  });
+
+  testWidgets('asking who someone is: plain words, and the colors of the transcript, also in the dark', (t) async {
+    final folder = _meeting([for (var i = 0; i < 6; i++) 'one ' * 90 + '$i'], voices: 3);
+    await show(t, folder, find: 'one', look: Brightness.dark);
+    Set<Color?> dots(Finder where) =>
+        {for (final dot in t.widgetList<CircleAvatar>(find.descendant(of: where, matching: find.byType(CircleAvatar)))) dot.backgroundColor};
+    await choose(t, 0, 'Someone else said this');
+    expect(dots(find.byType(AlertDialog)), {speakerColorsDark[1], speakerColorsDark[2]});
+    await t.tap(find.text('Cancel'));
+    await t.pumpAndSettle();
+    await t.tap(find.textContaining('Speaker 2 · Name this voice'));
+    await t.pumpAndSettle();
+    expect(find.text('Who is Speaker 2?'), findsOneWidget);
+    expect(find.text('Type a name'), findsOneWidget);
+    expect(find.text('Save'), findsOneWidget);
+    expect(find.textContaining(RegExp('chips|library|match 0')), findsNothing);
+  });
+
   testWidgets('the speed is chosen from the bar and shown there', (t) async {
     await show(t, _meeting(review));
     await t.tap(find.byTooltip('Playback speed'));

@@ -766,21 +766,24 @@ class _MeetingSummaryState extends State<MeetingSummary> {
     children: [
       Padding(
         padding: _inset,
-        child: TextField(
-          controller: mine,
-          focusNode: mineFocus,
-          enabled: widget.canEdit || mineFocus.hasFocus,
-          minLines: 2,
-          maxLines: null,
-          textCapitalization: TextCapitalization.sentences,
-          decoration: const InputDecoration(
-            hintText: 'Type your own notes. They save as you type.',
-            border: OutlineInputBorder(),
+        child: Semantics(
+          label: 'My notes',
+          child: TextField(
+            controller: mine,
+            focusNode: mineFocus,
+            enabled: widget.canEdit || mineFocus.hasFocus,
+            minLines: 2,
+            maxLines: null,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: const InputDecoration(
+              hintText: 'Type your own notes. They save as you type.',
+              border: OutlineInputBorder(),
+            ),
+            onChanged: (_) {
+              saveMine?.cancel();
+              saveMine = Timer(const Duration(milliseconds: 900), keepMine);
+            },
           ),
-          onChanged: (_) {
-            saveMine?.cancel();
-            saveMine = Timer(const Duration(milliseconds: 900), keepMine);
-          },
         ),
       ),
       if (marks.isNotEmpty) const SizedBox(height: 8),
@@ -856,16 +859,17 @@ class _Section extends StatelessWidget {
             child: Row(
               children: [
                 Expanded(
-                  child: Wrap(
-                    spacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Semantics(
-                        header: true,
-                        child: Text(title, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
-                      ),
-                      if (note != null) _Quiet(note!),
-                    ],
+                  child: Semantics(
+                    header: true,
+                    container: true,
+                    child: Wrap(
+                      spacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(title, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
+                        if (note != null) _Quiet(note!),
+                      ],
+                    ),
                   ),
                 ),
                 if (onAdd != null)
@@ -877,7 +881,8 @@ class _Section extends StatelessWidget {
               ],
             ),
           ),
-          ...children,
+          // Each read out by itself, under its own title.
+          for (final child in children) Semantics(key: child.key, container: true, child: child),
         ],
       ),
     );
@@ -989,11 +994,14 @@ class _Tap extends StatelessWidget {
       child: child,
     );
     if (onTap == null) return row;
-    return Tooltip(
-      message: 'Listen from here',
-      waitDuration: const Duration(milliseconds: 600),
-      triggerMode: TooltipTriggerMode.manual, // a long press selects the words on a phone
-      child: InkWell(borderRadius: BorderRadius.circular(8), onTap: onTap, child: row),
+    return Semantics(
+      button: true,
+      child: Tooltip(
+        message: 'Listen from here',
+        waitDuration: const Duration(milliseconds: 600),
+        triggerMode: TooltipTriggerMode.manual, // a long press selects the words on a phone
+        child: InkWell(borderRadius: BorderRadius.circular(8), onTap: onTap, child: row),
+      ),
     );
   }
 }
@@ -1034,6 +1042,7 @@ class _LineDialogState extends State<_LineDialog> {
           TextField(
             controller: text,
             autofocus: true,
+            decoration: const InputDecoration(labelText: 'Text'),
             minLines: 1,
             maxLines: 6,
             keyboardType: TextInputType.text,

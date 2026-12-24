@@ -167,7 +167,8 @@ else. Typing a name also offers these names. Remove people who have left, or **C
 **Two devices, one transcript.** If a second device recorded the same meeting (the laptop at one
 end of the table, a phone at the other), open the meeting and press **Add 2nd recording…** (**Add
 second recording** in the Flutter app's ⋮ menu), then pick the other recording (a phone recorder's
-`.zip` download works as it is). The app lines the two up by their sound, so the devices need no shared clock and can start at different times; then it rewrites
+`.zip` download works as it is). The app lines the two up by their sound, so the devices need no
+shared clock and can start at different times; then it rewrites
 the transcript: each stretch's words come from the device that heard it louder, and speakers are told
 apart with both recordings. Typed names stay with their voices, the previous transcript is kept as
 `transcript-before-combine.json`, and the aligned second recording is saved as `second.flac`. It takes

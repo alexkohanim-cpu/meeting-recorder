@@ -399,6 +399,21 @@ void main() {
     }
   });
 
+  testWidgets('a screen reader hears each line under its own title', (tester) async {
+    final reader = tester.ensureSemantics();
+    save(write());
+    editMeetingNotes(readMeeting(folder)!, (now) => now!.copyWith(personalNotes: 'Bring the old map'));
+    await show(tester, size: const Size(1100, 1600));
+    String said(String text) => tester.getSemantics(find.textContaining(text).first).label;
+    expect(said('Follow-ups'), 'Follow-ups\n1 open');
+    expect(said('Suggested.'), 'Suggested. Keep the ones that matter.');
+    expect(said('People'), 'People');
+    expect(said('Jordan Lee'), isNot(contains('Suggested')));
+    expect(tester.getSemantics(find.text('Budget and sign up')), isSemantics(isButton: true, hasTapAction: true, label: '0:00\nBudget and sign up'));
+    expect(tester.getSemantics(find.byType(TextField)), isSemantics(isTextField: true, label: 'My notes', value: 'Bring the old map'));
+    reader.dispose();
+  });
+
   testWidgets('an unnamed voice asks for a name', (tester) async {
     save(write());
     await show(tester);

@@ -164,7 +164,7 @@ class MeetingRow extends StatelessWidget {
         : job != null
             ? ('Transcribing ${(job!.fraction * 100).round()}%', scheme.tertiary)
             : m.working != null
-                ? (m.working == 'speakers' ? 'Relabelling…' : 'Transcribing…', scheme.tertiary)
+                ? (m.working == 'speakers' ? 'Redoing speakers…' : 'Transcribing…', scheme.tertiary)
                 : entry.ready
                     ? ('', scheme.primary) // the normal case needs no label
                     : ('No transcript yet', scheme.tertiary);

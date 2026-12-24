@@ -605,6 +605,7 @@ class _MeetingViewState extends State<MeetingView> {
               minLines: 2,
               maxLines: 8,
               decoration: InputDecoration(
+                labelText: 'What was said',
                 helperText: 'Keep the same number of words, so each one still matches the recording.',
                 helperMaxLines: 4,
                 errorText: fits ? null : 'There were ${expected.length} words and now there are $now. Make them equal to save.',
@@ -933,11 +934,16 @@ class _MeetingViewState extends State<MeetingView> {
     final len = _length, ready = player.path != null, scheme = Theme.of(context).colorScheme;
     const digits = TextStyle(fontFeatures: [FontFeature.tabularFigures()]);
     String speed(double s) => '${s == s.roundToDouble() ? s.round() : s}x';
-    final slider = Slider(
-      value: player.position.clamp(0, len <= 0 ? 1 : len).toDouble(),
-      max: len <= 0 ? 1 : len,
-      semanticFormatterCallback: (v) => '${clock(v)} of ${clock(len)}',
-      onChanged: ready ? player.seek : null,
+    final slider = MergeSemantics(
+      child: Semantics(
+        label: 'Place in the recording',
+        child: Slider(
+          value: player.position.clamp(0, len <= 0 ? 1 : len).toDouble(),
+          max: len <= 0 ? 1 : len,
+          semanticFormatterCallback: (v) => '${clock(v)} of ${clock(len)}',
+          onChanged: ready ? player.seek : null,
+        ),
+      ),
     );
     final buttons = [
       IconButton(tooltip: _withKey('Back 10 seconds', 'Left'), icon: const Icon(Icons.replay_10), onPressed: ready ? () => skip(-10) : null),
@@ -963,7 +969,9 @@ class _MeetingViewState extends State<MeetingView> {
       if (player.error != null)
         Semantics(liveRegion: true, child: Text(player.error!, style: TextStyle(color: scheme.error))),
       LayoutBuilder(builder: (context, size) {
-        final times = [Text(clock(player.position), style: digits), Expanded(child: slider), Text(clock(len), style: digits)];
+        // The slider says both times.
+        Widget time(double seconds) => ExcludeSemantics(child: Text(clock(seconds), style: digits));
+        final times = [time(player.position), Expanded(child: slider), time(len)];
         if (size.maxWidth >= MediaQuery.textScalerOf(context).scale(560)) {
           return Row(children: [...buttons, const SizedBox(width: 12), ...times, const SizedBox(width: 8), faster]);
         }
@@ -1106,6 +1114,7 @@ class _MeetingViewState extends State<MeetingView> {
       },
       child: Focus(
         focusNode: keys,
+        includeSemantics: false, // else a screen reader takes the whole page for one thing
         onKeyEvent: _playerKeys,
         child: Listener(
           onPointerUp: (_) => _takeKeys(),
@@ -1115,7 +1124,7 @@ class _MeetingViewState extends State<MeetingView> {
             final finding = search.open && shown == _MeetingPage.transcript;
             return Column(children: [
               if (!finding || !under(560)) ...[
-                meetingHeading(context, shown, compact: under(560), tiny: under(240)),
+                Semantics(container: true, child: meetingHeading(context, shown, compact: under(560), tiny: under(240))),
                 const Divider(height: 1),
               ],
               Expanded(
