@@ -646,9 +646,12 @@ Iterable<_Source> _sources(Meeting meeting) sync* {
         ? words[i]
         : const <Map<String, dynamic>>[];
     final wordMatches = RegExp(r'\S+').allMatches(text).toList();
-    var wordIndex = 0;
+    var wordIndex = 0, after = 0;
     for (final sentence in _sentence.allMatches(text)) {
       final quote = sentence[0]!.trim();
+      while (after < wordMatches.length && wordMatches[after].start < sentence.end) {
+        after++;
+      }
       final terms = {for (final word in _topicWords(quote)) word.toLowerCase()};
       if (quote.length > 450 ||
           (terms.isEmpty && !_ratified.hasMatch(quote))) {
@@ -674,7 +677,7 @@ Iterable<_Source> _sources(Meeting meeting) sync* {
         text: quote,
         turn: i,
         terms: terms,
-        rest: _whiteSpace.allMatches(text.substring(sentence.end)).length,
+        rest: wordMatches.length - after,
         speaker: name,
         voice: key,
       );

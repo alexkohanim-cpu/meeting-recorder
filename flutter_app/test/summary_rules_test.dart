@@ -48,6 +48,8 @@ void main() {
         ('Please send the signed lease to Casey.', 'Send the signed lease to Casey'),
         ("I'll get back to Casey about the lease.", 'Get back to Casey about the lease'),
         ("I'll double check with Casey tomorrow.", 'Double check with Casey tomorrow'),
+        ("I'll send you the brochure files tonight.", 'Send you the brochure files tonight'),
+        ('Can you give me the list of vendors, please?', 'Give me the list of vendors'),
         ('Action item: replace the projector bulb.', 'Replace the projector bulb'),
       ]) {
         expect(tasks([said]), [line], reason: said);
@@ -72,6 +74,9 @@ void main() {
         'You can always email the front desk.',
         'You need to click the budget tab right here.',
         'Can I ask you a question about the budget?',
+        "I'll give you an example about the budget.",
+        'Let me give you some background on the bakery.',
+        'Please let me know about the bakery.',
         "I'll tell you a story about the bakery.",
         "Every time I need to order badges, I'll email the printer.",
         "We're going to call it the garden budget.",
@@ -257,6 +262,11 @@ void main() {
     final notes = generateMeetingNotes(meeting(said, step: 20));
     expect([for (final topic in notes.topics) topic.title], ['Food trucks', 'Volunteer schedule', 'Parking permits']);
     expect(notes.topics.first.start, 0);
+    for (final topic in notes.topics) {
+      // One sentence about that part, or none.
+      expect(topic.summary?.toLowerCase() ?? '', anyOf(isEmpty, contains(topic.title.toLowerCase().split(' ').first)));
+    }
+    expect(notes.topics.first.summary, contains('food trucks'));
     expect(notes.topics[1].start, closeTo(500, 90));
     expect(notes.topics[2].start, closeTo(980, 90));
     expect(notes.suggestedTitle, 'The spring garden fair');
