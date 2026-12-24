@@ -253,10 +253,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       ),
     );
     if (yes != true || !mounted) return;
-    if (player.path == m.playable) await player.unload();
+    final open = player.path != null && player.path == m.playable;
+    if (open) await player.unload();
     final error = await trash(m.folder);
     if (!mounted) return;
-    if (error != null) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
+    if (error != null) {
+      toast(error);
+      if (open && selected == m.id) unawaited(player.load(m.playable)); // still here: it can play again
+    }
     if (error == null) SummaryModel.instance.forget(m.folder);
     if (selected == m.id) setState(() => selected = null);
     refresh();
