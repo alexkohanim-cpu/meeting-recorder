@@ -293,6 +293,38 @@ void main() {
     await close(t);
   }, skip: skip);
 
+  testWidgets('a damaged transcript is written again from the recording, and the damaged file is kept', (t) async {
+    putModels();
+    addTearDown(() => models.deleteSync(recursive: true));
+    final folders = [for (final d in notes.listSync()) d.path]..sort(), folder = folders.last, silent = folders[10];
+    const torn = '{"title": "Garden day", "turns": [{"spk": 0, "sta';
+    for (final f in [folder, silent]) {
+      File('$f/transcript.json').writeAsStringSync(torn);
+    }
+    File('$folder/transcript.md').writeAsStringSync('Jordan Lee: Hello there.');
+    File('$folder/transcript-damaged.json').writeAsStringSync('an earlier one');
+    File('$folder/audio.wav').writeAsBytesSync(wavBytes(List.filled(1600, .1)));
+
+    await open(t, const Size(1100, 800));
+    final home = t.state(find.byType(HomePage)) as dynamic, id = folder.split('/').last;
+    final button = find.widgetWithText(FilledButton, 'Write the transcript again');
+    home.openMeetingReference(readMeeting(Directory(silent))!, null);
+    await t.pumpAndSettle();
+    expect(find.textContaining('There is no recording here'), findsOneWidget);
+    expect(button, findsNothing);
+    home.openMeetingReference(readMeeting(Directory(folder))!, null);
+    await t.pumpAndSettle();
+    await t.tap(button);
+    await settle(t, () => (home.errors as Map).containsKey(id)); // there is no speech engine in a test
+    expect(File('$folder/transcript.json').existsSync(), isFalse, reason: 'the new one starts from nothing');
+    expect(File('$folder/transcript-damaged-2.json').readAsStringSync(), torn);
+    expect(File('$folder/transcript-damaged-2.md').readAsStringSync(), contains('Jordan Lee'));
+    expect(File('$folder/transcript-damaged.json').readAsStringSync(), 'an earlier one');
+    await settle(t, () => find.text('Try again').evaluate().isNotEmpty);
+    expect(t.takeException(), isNull);
+    await close(t);
+  }, skip: skip);
+
   testWidgets('a phone: the list, then the meeting as its own page', (t) async {
     await open(t, const Size(360, 640));
     expect(find.text('Follow-ups · 2'), findsOneWidget);

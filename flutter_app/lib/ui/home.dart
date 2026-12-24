@@ -488,6 +488,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       _waitingForModels.add(m.id); // an attempt could only fail; the meeting says what is missing
       return;
     }
+    if (m.damaged && !jobs.containsKey(m.id)) {
+      final error = setDamagedAside(m.folder);
+      if (error != null) {
+        refresh();
+        return toast(error);
+      }
+    }
     await meetingJob(m, JobKind.transcribe, 'Starting');
   }
 
@@ -599,7 +606,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Future<void> _writeWaiting() async {
     for (final id in _waitingForModels.toList()) {
       _waitingForModels.remove(id);
-      final m = meetings.where((m) => m.id == id && !m.ready).firstOrNull;
+      final m = meetings.where((m) => m.id == id && (!m.ready || m.damaged)).firstOrNull;
       if (m != null && mounted) await transcribeMeeting(m);
     }
   }

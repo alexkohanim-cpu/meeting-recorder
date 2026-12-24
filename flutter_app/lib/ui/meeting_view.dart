@@ -143,6 +143,7 @@ class _MeetingViewState extends State<MeetingView> {
   void initState() {
     super.initState();
     _current = this;
+    if (m.damaged) page = _MeetingPage.transcript; // which says so, and can write it again
     _elsewhere = workingOn(m.folder) != null;
     _words();
     player.load(m.playable);
@@ -876,9 +877,19 @@ class _MeetingViewState extends State<MeetingView> {
         ]),
       if (m.speakerOrder.isNotEmpty) const Divider(height: 28),
       status(context),
-      if (m.damaged)
-        const Text('The transcript of this meeting is damaged and cannot be read. The recording itself was not touched.')
-      else if (m.ready && m.turns.isEmpty) const Text('No speech was found in this recording.'),
+      if (m.damaged && widget.job == null) ...[
+        Text('The transcript of this meeting is damaged and cannot be read. '
+            '${m.playable == null && m.audioToTranscribe == null ? 'There is no recording here to write it again from.' : 'The recording is still here, so the app can write the transcript again. It keeps the damaged file too.'}'),
+        const SizedBox(height: 12),
+        if (m.playable != null || m.audioToTranscribe != null)
+          if (widget.missingModels.isNotEmpty)
+            ?widget.getModels
+          else
+            FilledButton.icon(
+                icon: const Icon(Icons.subtitles),
+                label: const Text('Write the transcript again'),
+                onPressed: _canEdit ? widget.onTranscribe : null),
+      ] else if (m.ready && m.turns.isEmpty) const Text('No speech was found in this recording.'),
     ]);
   }
 
@@ -1373,6 +1384,24 @@ class _PassageState extends State<Passage> {
         ),
       ),
     );
+  }
+}
+
+/// Before a damaged transcript is written again: it stays in the folder as transcript-damaged.json, with the
+/// readable copy that belongs to it. Returns an error or null.
+String? setDamagedAside(String folder) {
+  try {
+    if (readMeeting(Directory(folder))?.damaged != true) return 'This transcript can be read again.'; // sync brought it back
+    File at(String name) => File(pth.join(folder, name));
+    var kept = 'transcript-damaged';
+    for (var n = 2; at('$kept.json').existsSync() || at('$kept.md').existsSync(); n++) {
+      kept = 'transcript-damaged-$n';
+    }
+    if (at('transcript.md').existsSync()) at('transcript.md').copySync(at('$kept.md').path);
+    at('transcript.json').renameSync(at('$kept.json').path);
+    return null;
+  } on FileSystemException {
+    return 'Could not keep a copy of the damaged file, so nothing was changed. Check the free space and try again.';
   }
 }
 
