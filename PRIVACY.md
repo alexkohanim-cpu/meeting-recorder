@@ -13,8 +13,12 @@ data to its author or anyone else.
 Recordings, transcripts, summaries, the notes and names you type, the voice library (voice prints: a
 few numbers per person, never audio), the Names list and settings are stored on the device that made
 them unless you opt into cloud sync. Speech recognition, speaker recognition and the quick summary run
-on the device. A backup you turned on for the whole device (iCloud, Google, a backup program) can
-include the app's files; you change that in the device's settings.
+on the device.
+
+Services you turned on for the whole device can still copy the app's files: a backup (iCloud, Google, a
+backup program), and on a computer anything that keeps your Documents folder in its cloud, such as
+iCloud Drive on a Mac, because meetings are in `Documents/meeting-notes`. You change that in the
+settings of the device or the service.
 
 ## The one-time model download
 
@@ -39,7 +43,8 @@ If you choose Voices… > Sync > OneDrive instead, the app keeps your voice libr
 ("Local Meeting Recorder" under Apps) in **your own** OneDrive. It asks Microsoft for
 `Files.ReadWrite.AppFolder`, so it can see and change only that folder, and for your basic profile
 (`User.Read`), to show which account is signed in. The sign-in stays on your device; Sign out removes
-it. Your files there are covered by Microsoft's own privacy statement. Meetings never go to OneDrive.
+it. Your files there are covered by Microsoft's own privacy statement. The app puts
+only voices there, never meetings.
 
 ## Meeting sync (optional)
 
