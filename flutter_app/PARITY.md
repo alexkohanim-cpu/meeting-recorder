@@ -67,7 +67,7 @@ names still come out the same in both apps.
 | Feature | Desktop reference | Status |
 | --- | --- | --- |
 | Meetings under headings, with a status only while there is something to know | library.group_of (Today / This week / Earlier), app.rebuild_list | ✅ Flutter-only: Today, Yesterday, This week, Last week, then months, because Earlier put months of meetings in one heap; a summary line and the open follow-ups in each row (test/library_list_test.dart) |
-| Search titles, dates, names and words, with the matching sentence shown | library.SearchIndex, MeetingRow.set_snippet | 🔎 Flutter-only: also summaries and the My notes box; Enter or a click opens the meeting at that sentence (test/library_list_test.dart, home_page_test.dart) |
+| Search titles, dates, names and words, with the matching sentence shown | library.SearchIndex, MeetingRow.set_snippet | 🔎 Flutter-only: also summaries, the My notes box and the notes typed while recording; Enter or a click opens the meeting at that sentence (test/library_list_test.dart, home_page_test.dart) |
 | Find words in the open transcript: count, next, previous | (Flutter only) | Widget tests (test/transcript_test.dart); on devices 🔎 |
 | Rename the meeting (click the title; the pencil beside it in the Flutter app) | app.commit_title | 🔎 |
 | Speaker chips: name a speaker, Confirm a "?" suggestion, tooltip with score and introduction quote | app.fill_chips, rename_popup, rename_speaker | 🔎 Flutter: a click shows the score and their longest passages to listen to; the introduction quote is not shown yet |

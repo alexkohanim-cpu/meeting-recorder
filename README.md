@@ -115,10 +115,10 @@ bottom of the meeting, with 10 seconds back or forward and a speed up to 2x. Spa
 and the left and right arrow keys move 10 seconds.
 
 **Finding a meeting.** Press Ctrl+K and type (Ctrl+F in the Python app). The search looks in titles,
-dates, speaker names, summaries, the **My notes** box and the full transcript text, and shows the
-matching sentence under the meeting. Enter opens the first one at that sentence, Esc clears the
-search. With a meeting open, Ctrl+F or the magnifying glass finds words in its transcript: Enter goes
-to the next place, Shift+Enter to the one before, Esc closes the search.
+dates, speaker names, summaries, **My notes** (the box and what you typed while recording) and the
+full transcript text, and shows the matching sentence under the meeting. Enter opens the first one at
+that sentence, Esc clears the search. With a meeting open, Ctrl+F or the magnifying glass finds words
+in its transcript: Enter goes to the next place, Shift+Enter to the one before, Esc closes the search.
 
 **Asking.** Use **Ask meetings** below the search box to ask a question or find what people said.
 Answers link to the supporting meeting and timestamp. When the transcripts don't support an answer,

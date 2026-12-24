@@ -67,8 +67,10 @@ Ollama, `engine/ollama_recap.dart` can write a fuller one. It talks to loopback 
 proxy or redirects, and asks `/api/tags` and `/api/show` before every request so that a cloud model
 is never sent a transcript. The transcript goes in as numbered records of one voice; a meeting too
 long for the model is split by time and merged. Every line comes back with a copied quote and record
-numbers. The app drops lines whose words, numbers, days or names are not there. An owner must be a
-confirmed or automatic name, and the due day comes from the cited words (`due_days.dart`).
+numbers. The app drops a line when fewer than half of its words were said close to those records
+(30% is enough when the quote is exact), or when a number, day or name in it was not said there. An
+owner must be a confirmed or automatic name, and the due day comes from the cited words
+(`due_days.dart`).
 `keepEdits` then puts back everything someone changed by hand. `engine/local_recap.dart` is the
 older route through a llama.cpp program named in the environment; it is used when no model is chosen.
 
