@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import '../engine/library.dart';
 import '../engine/local_recap.dart';
 import '../engine/meeting_notes.dart';
+import '../engine/ollama_recap.dart';
 
 /// Writes a whole summary with a language model running on this computer.
 abstract class SummaryWriter {
@@ -23,9 +24,18 @@ abstract class SummaryWriter {
 
 /// A model already installed on this computer.
 class LocalModel {
-  const LocalModel(this.name, this.bytes);
+  const LocalModel(this.name, this.bytes, {this.suggested = false});
   final String name;
   final int bytes;
+
+  /// A good first choice: writes well and is not needlessly big.
+  final bool suggested;
+
+  /// "gpt-oss 20b"
+  String get label => modelLabel(name);
+
+  /// "14 GB"
+  String get size => bytes >= 9.5e8 ? '${(bytes / 1e9).round()} GB' : '${(bytes / 1e6).round()} MB';
 }
 
 /// A summary being written right now, so any screen can show how far it is.
@@ -34,10 +44,28 @@ class SummaryRun {
   final String folder;
   final SummaryWriter writer;
   int step = 0, total = 0;
+
+  /// What it is doing now, for the screen: "Reading the transcript".
+  String get doing {
+    if (total == 0) return 'Starting the model';
+    if (writer is! _OllamaWriter) return total == 1 ? 'Writing the summary' : 'Writing part $step of $total';
+    if (step == total) return 'Checking the summary';
+    final parts = total ~/ 2, part = (step + 1) ~/ 2;
+    final reading = step.isOdd;
+    if (parts == 1) return reading ? 'Reading the transcript' : 'Writing the summary';
+    return '${reading ? 'Reading' : 'Writing'} part $part of $parts';
+  }
 }
 
 class SummaryModel extends ChangeNotifier {
   static final instance = SummaryModel();
+
+  /// Replaced in tests.
+  Ollama ollama = Ollama();
+
+  /// Whether a recording is running; the library screen sets this. A model takes the memory and
+  /// processor time a recording needs, so no summary starts while it is true.
+  bool Function() recording = () => false;
 
   String? _chosen;
   bool _automatic = false;
@@ -68,7 +96,14 @@ class SummaryModel extends ChangeNotifier {
   }
 
   /// Models on this computer; empty when there is no local model service.
-  Future<List<LocalModel>> installed() async => const [];
+  Future<List<LocalModel>> installed() async {
+    final models = await ollama.models();
+    final best = suggestedModel(models)?.name;
+    return [for (final m in models) LocalModel(m.name, m.bytes, suggested: m.name == best)]..sort((a, b) {
+      if (a.suggested != b.suggested) return a.suggested ? -1 : 1;
+      return a.label.toLowerCase().compareTo(b.label.toLowerCase());
+    });
+  }
 
   /// The summary being written now. One at a time: a model needs most of the computer.
   SummaryRun? get run => _run;
@@ -81,6 +116,7 @@ class SummaryModel extends ChangeNotifier {
     final using = writer();
     if (using == null) return 'Choose a summary model first.';
     if (_run != null) return 'Another summary is being written. Try again when it is done.';
+    if (recording()) return 'A recording is running. Write the summary when it ends.';
     final run = _run = SummaryRun(meeting.folder, using);
     notifyListeners();
     try {
@@ -99,6 +135,8 @@ class SummaryModel extends ChangeNotifier {
       final latest = readMeetingNotes(now);
       saveMeetingNotes(now, keepEdits(written, latest, now), checkPrevious: true, previous: latest);
       return null;
+    } on SummaryProblem catch (problem) {
+      return _run != run ? null : problem.message;
     } catch (_) {
       return _run != run ? null : 'The model could not write this summary. What you had is unchanged.';
     } finally {
@@ -120,9 +158,29 @@ class SummaryModel extends ChangeNotifier {
 
   /// The writer to use now, or null when only the quick summary is available.
   SummaryWriter? writer() {
+    if (_chosen case final name? when Ollama.supported) return _OllamaWriter(ollama, name);
     final local = LocalRecap.configured();
     return local == null ? null : _LlamaWriter(local);
   }
+}
+
+class _OllamaWriter implements SummaryWriter {
+  _OllamaWriter(Ollama ollama, this.name) : _recap = OllamaRecap(ollama, name);
+  final String name;
+  final OllamaRecap _recap;
+
+  @override
+  String get label => modelLabel(name);
+
+  @override
+  Future<MeetingNotes> summarize(
+    Meeting meeting,
+    MeetingNotes? previous,
+    void Function(int step, int total) progress,
+  ) => _recap.summarize(meeting, previous, progress);
+
+  @override
+  void cancel() => _recap.cancel();
 }
 
 class _LlamaWriter implements SummaryWriter {
