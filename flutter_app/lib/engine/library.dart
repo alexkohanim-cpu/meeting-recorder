@@ -1,10 +1,13 @@
 // The meeting library: folders in the notes folder, as library.py lists them. No Flutter here.
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'package:path/path.dart' as p;
 import 'audio.dart';
 import 'meeting_metadata.dart';
 
+/// One meeting as its files were when it was read. The library replaces the object when a file changes,
+/// so what follows from them is worked out once: the transcript asks for it in every row it draws.
 class Meeting {
   Meeting(this.folder, this.started, this.title, this.seconds, this.turns, this.names, this.guessed, [this.working, this.automatic = const {}]);
   final Set<String> automatic;
@@ -18,23 +21,18 @@ class Meeting {
   final Map<String, String> names;
   final Map<String, double> guessed;
   String get id => p.basename(folder);
-  bool get ready => File(p.join(folder, 'transcript.json')).existsSync();
-  String? get audioToTranscribe {
-    for (final f in ['audio.wav', 'mic.pcm']) {
+  late final bool ready = File(p.join(folder, 'transcript.json')).existsSync();
+  late final String? audioToTranscribe = _firstOf(['audio.wav', 'mic.pcm']);
+
+  String? _firstOf(List<String> names) {
+    for (final f in names) {
       if (File(p.join(folder, f)).existsSync()) return p.join(folder, f);
     }
     return null;
   }
 
   /// Speaker labels in order of first appearance, like engine.render.
-  List<int> get speakerOrder {
-    final order = <int>[];
-    for (final t in turns) {
-      final s = (t['spk'] as num).toInt();
-      if (!order.contains(s)) order.add(s);
-    }
-    return order;
-  }
+  late final List<int> speakerOrder = List.unmodifiable({for (final t in turns) (t['spk'] as num).toInt()});
 
   String nameOf(int spk) {
     final n = names['$spk'];
@@ -45,14 +43,14 @@ class Meeting {
   String get text => turns.map((t) => t['text']).join(' ');
 
   /// Seconds each speaker talks (library.talk_seconds).
-  Map<int, double> get talk {
+  late final Map<int, double> talk = () {
     final out = <int, double>{};
     for (final t in turns) {
       final s = (t['spk'] as num).toInt();
       out[s] = (out[s] ?? 0) + (t['end'] as num).toDouble() - (t['start'] as num).toDouble();
     }
-    return out;
-  }
+    return Map<int, double>.unmodifiable(out);
+  }();
 
   /// An unnamed voice with under [briefSeconds] of speech: a cough or a scrap, not a person.
   bool isBrief(int spk, [Map<int, double>? t]) =>
@@ -66,41 +64,45 @@ class Meeting {
   }
 
   /// "2 people · 3 brief voices": library.people_text
-  String get peopleText {
+  late final String peopleText = () {
     final (n, brief) = people;
     return [
       if (n > 0) '$n ${n == 1 ? 'person' : 'people'}',
       if (brief > 0) '$brief brief ${brief == 1 ? 'voice' : 'voices'}',
     ].join(' · ');
-  }
+  }();
 
   /// The recording to play: the desktop's audio.flac, else a recording's audio.wav.
-  String? get playable {
-    for (final f in ['audio.flac', 'audio.wav']) {
-      if (File(p.join(folder, f)).existsSync()) return p.join(folder, f);
-    }
-    return null;
-  }
+  late final String? playable = _firstOf(['audio.flac', 'audio.wav']);
 
   /// Display names in order of first appearance (library.display_names).
   List<String> get displayNames => [for (final s in speakerOrder) nameOf(s)];
 
+  List<int> get _wordCounts => [for (final t in turns) (t['text'] as String).split(' ').length];
+
   /// The words of each passage (engine.turn_words), for playback highlighting and click-a-word.
-  List<List<Map<String, dynamic>>> passageWords() {
-    try {
-      final j = jsonDecode(File(p.join(folder, 'transcript.json')).readAsStringSync()) as Map<String, dynamic>;
-      final words = [for (final w in (j['words'] as List? ?? [])) Map<String, dynamic>.from(w as Map)];
-      final out = <List<Map<String, dynamic>>>[];
-      var n = 0;
-      for (final t in turns) {
-        final count = (t['text'] as String).split(' ').length;
-        out.add(words.sublist(n.clamp(0, words.length), (n + count).clamp(0, words.length)));
-        n += count;
-      }
-      return out;
-    } catch (_) {
-      return [for (final _ in turns) <Map<String, dynamic>>[]];
+  List<List<Map<String, dynamic>>> passageWords() => _passageWords(folder, _wordCounts);
+
+  /// [passageWords] read on another isolate: an hour of words takes long enough to drop frames.
+  Future<List<List<Map<String, dynamic>>>> loadPassageWords() {
+    final from = folder, counts = _wordCounts;
+    return Isolate.run(() => _passageWords(from, counts));
+  }
+}
+
+List<List<Map<String, dynamic>>> _passageWords(String folder, List<int> counts) {
+  try {
+    final j = jsonDecode(File(p.join(folder, 'transcript.json')).readAsStringSync()) as Map<String, dynamic>;
+    final words = (j['words'] as List? ?? []).cast<Map<String, dynamic>>().toList();
+    final out = <List<Map<String, dynamic>>>[];
+    var n = 0;
+    for (final count in counts) {
+      out.add(words.sublist(n.clamp(0, words.length), (n + count).clamp(0, words.length)));
+      n += count;
     }
+    return out;
+  } catch (_) {
+    return [for (final _ in counts) <Map<String, dynamic>>[]];
   }
 }
 
