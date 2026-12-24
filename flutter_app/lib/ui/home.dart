@@ -233,7 +233,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _recording.addListener(() {
       setState(() {});
       _summaries.look();
-      _makeWay();
     });
     SummaryModel.instance.recording = () => recorder?.busy ?? false;
     () async {
@@ -242,6 +241,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       SummaryModel.instance.load(
         model: s.get<String>('summary_model'),
         automatic: s.get<bool>('summary_auto') ?? false,
+        offer: s.get<bool>('summary_offer') ?? true,
+        declined: () => s.set('summary_offer', false),
         save: (model, automatic) {
           s.set('summary_model', model);
           s.set('summary_auto', automatic);
@@ -361,12 +362,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     meetingSync?.soon();
   }
 
-  /// A recording needs the computer more than a summary someone asked for a minute ago.
-  void _makeWay() {
-    if (!(recorder?.busy ?? false) || SummaryModel.instance.run == null) return;
-    SummaryModel.instance.stop();
-    toast('The summary stopped to leave the computer to the recording. Write it again afterwards.');
-  }
 
   Meeting? get current => meetings.where((m) => m.id == selected).firstOrNull;
 
@@ -425,7 +420,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   late final _summaries = SummaryQueue(
     model: SummaryModel.instance,
     recording: () => recorder?.busy ?? false,
-    transcribing: () => jobs.isNotEmpty,
+    transcribing: () => jobs.isNotEmpty || _settling,
+    onWait: () => toast('The summary will be written when the recording is over.'),
     onDone: (meeting, error) {
       if (error != null) toast('${meeting.title}: $error');
       refresh();
@@ -718,6 +714,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         ],
       );
 
+  bool _settling = false; // a recording just ended and its transcript is about to start
+
   Future<void> toggleRecord() async {
     if (_toggling) return;
     _toggling = true;
@@ -727,7 +725,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     } finally {
       _toggling = false; // the button works again; what follows may take a while
     }
-    await then?.call();
+    _settling = true;
+    try {
+      await then?.call();
+    } finally {
+      _settling = false;
+    }
+    unawaited(_summaries.look());
   }
 
   /// Returns what is left to do once the recording is safe and the next one may start.

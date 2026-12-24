@@ -107,6 +107,19 @@ void main() {
     await close(t);
   }, skip: skip);
 
+  testWidgets('meetings without a summary, or with one from an earlier version, get one without being opened', (t) async {
+    await open(t, const Size(1100, 800));
+    MeetingNotes? of(int day) {
+      final name = DateTime.now().subtract(Duration(days: day)).toIso8601String().substring(0, 10);
+      return readMeetingNotes(readMeeting(Directory('${notes.path}/${name}_090000'))!);
+    }
+    expect(of(11), isNull);
+    await settle(t, () => of(11) != null);
+    expect([for (var day = 0; day < 12; day++) of(day)?.revision], everyElement(quickSummaryRevision));
+    expect(of(0)!.shown.where((line) => line.added).single.text, 'Order the chairs');
+    await close(t);
+  }, skip: skip);
+
   testWidgets('a phone: the list, then the meeting as its own page', (t) async {
     await open(t, const Size(360, 640));
     expect(find.text('Follow-ups · 2'), findsOneWidget);

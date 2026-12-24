@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -9,6 +10,38 @@ import 'package:meeting_recorder/engine/library.dart';
 import 'package:meeting_recorder/engine/meeting_history.dart';
 import 'package:meeting_recorder/engine/meeting_notes.dart';
 import 'package:meeting_recorder/ui/meeting_notes.dart';
+import 'package:meeting_recorder/ui/summary_model.dart';
+
+/// Writes when the test says so.
+class _Writer implements SummaryWriter {
+  final go = Completer<void>();
+  late void Function(int, int) step;
+  @override
+  String get label => 'made-up 20b';
+  @override
+  Future<MeetingNotes> summarize(Meeting meeting, MeetingNotes? previous, void Function(int, int) progress) async {
+    step = progress;
+    await go.future;
+    return MeetingNotes(
+      sourceDigest: meetingNotesSourceDigest(meeting),
+      template: MeetingNotesTemplate.general,
+      excerpts: const [],
+      overview: 'The garden opens in April.',
+      model: 'made-up:20b',
+    );
+  }
+
+  @override
+  void cancel() {}
+}
+
+class _Model extends SummaryModel {
+  final made = _Writer();
+  @override
+  SummaryWriter? writer() => chosen == null ? null : made;
+  @override
+  Future<List<LocalModel>> installed() async => const [LocalModel('made-up:20b', 14000000000, suggested: true), LocalModel('tiny:1b', 900000000)];
+}
 
 void main() {
   late Directory root, folder;
@@ -284,6 +317,72 @@ void main() {
     await tester.pumpAndSettle();
     expect(saved().model, isNull);
     expect(one(0).owner, 'Jordan Lee');
+  });
+
+  group('with a language model on this computer', () {
+    final before = SummaryModel.instance;
+    late _Model model;
+    final settings = <Object?>[];
+    setUp(() {
+      settings.clear();
+      model = _Model()
+        ..load(save: (name, automatic) => settings.add((name, automatic)), declined: () => settings.add('no thanks'));
+      SummaryModel.instance = model;
+    });
+    tearDown(() => SummaryModel.instance = before);
+
+    testWidgets('one tap tries it here, the page says how far it is, and it can do every meeting', (tester) async {
+      save(write());
+      await show(tester);
+      await tester.pump();
+      expect(find.textContaining('made-up 20b on this computer can write a fuller summary'), findsOneWidget);
+      await tester.tap(find.text('Try it here'));
+      await tester.pump();
+      expect(settings, [('made-up:20b', false)]);
+      expect(find.textContaining('can write a fuller summary'), findsNothing);
+      expect(find.text('made-up 20b is writing the summary. You can keep working.'), findsOneWidget);
+      expect(find.text('Starting the model…'), findsOneWidget);
+      model.made.step(1, 1);
+      await tester.pump();
+      expect(find.text('Writing the summary…'), findsOneWidget);
+      expect(find.text('The group planned the spring garden.'), findsOneWidget, reason: 'the old one stays until then');
+      await tester.runAsync(() async {
+        model.made.go.complete();
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pump();
+      expect(find.text('The garden opens in April.'), findsOneWidget);
+      expect(find.textContaining('Written by made-up 20b on this computer'), findsOneWidget);
+      expect(saved().excerpts.where((line) => line.approved), hasLength(1), reason: 'what was kept stays');
+      await tester.ensureVisible(find.text('Do this after every meeting'));
+      await tester.tap(find.text('Do this after every meeting'));
+      await tester.pump();
+      expect(model.automatic, isTrue);
+      expect(find.text('Do this after every meeting'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('no thanks is remembered, and the settings stay one tap away', (tester) async {
+      save(write());
+      await show(tester);
+      await tester.pump();
+      await tester.tap(find.text('No thanks'));
+      await tester.pump();
+      expect(settings, ['no thanks']);
+      expect(find.textContaining('can write a fuller summary'), findsNothing);
+      expect(find.text('Get better summaries'), findsOneWidget);
+    });
+
+    for (final dark in [false, true]) {
+      testWidgets('the offer fits a narrow window with large text, ${dark ? 'dark' : 'light'}', (tester) async {
+        save(write());
+        await show(tester, size: const Size(360, 1200), text: 2, dark: dark);
+        await tester.pump();
+        expect(find.text('Try it here'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await expectLater(tester, meetsGuideline(textContrastGuideline));
+      });
+    }
   });
 
   testWidgets('an unnamed voice asks for a name', (tester) async {

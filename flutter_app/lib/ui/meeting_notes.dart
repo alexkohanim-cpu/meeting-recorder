@@ -53,6 +53,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
   String? tried; // the transcript the quick summary was already tried on
   bool modelWasWriting = false;
   bool modelsHere = false; // this computer has a language model, but none is chosen yet
+  LocalModel? better; // the one to offer
   bool allSuggested = false; // every suggested follow-up is shown, not just the first few
   String? problem;
 
@@ -76,7 +77,11 @@ class _MeetingSummaryState extends State<MeetingSummary> {
     ensureSummary();
     if (!onMobile && models.writer() == null) {
       models.installed().then((found) {
-        if (mounted && found.isNotEmpty) setState(() => modelsHere = true);
+        if (!mounted || found.isEmpty) return;
+        setState(() {
+          modelsHere = true;
+          better = found.where((model) => model.suggested).firstOrNull;
+        });
       });
     }
   }
@@ -401,7 +406,9 @@ class _MeetingSummaryState extends State<MeetingSummary> {
                   ),
                 )
               else if (stale && current.model != null && run == null)
-                notice(context),
+                notice(context)
+              else if (better != null && models.offer && models.writer() == null && widget.canEdit)
+                offer(context, better!),
               if (wide)
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -522,6 +529,46 @@ class _MeetingSummaryState extends State<MeetingSummary> {
           LinearProgressIndicator(value: going.total > 0 ? (going.step / going.total).clamp(0, 1) : null),
         ],
       ],
+    );
+  }
+
+  /// Said once, on the first summary: most people would never look for this in a menu.
+  Widget offer(BuildContext context, LocalModel model) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: _inset.copyWith(top: 12),
+      child: Material(
+        color: scheme.secondaryContainer,
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: Text(
+                  '${model.label} on this computer can write a fuller summary. It takes a few minutes, and nothing leaves this computer.',
+                  style: TextStyle(color: scheme.onSecondaryContainer),
+                ),
+              ),
+              Wrap(
+                alignment: WrapAlignment.end,
+                children: [
+                  TextButton(onPressed: models.declineOffer, child: const Text('No thanks')),
+                  TextButton(
+                    onPressed: () {
+                      models.choose(model.name, automatic: false);
+                      writeWithModel();
+                    },
+                    child: const Text('Try it here'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -756,7 +803,18 @@ class _MeetingSummaryState extends State<MeetingSummary> {
             : 'Written by ${modelLabel(current.model!)} on this computer. Tap a line to check the exact words.',
       ),
       if (modelsHere && models.writer() == null)
-        TextButton(onPressed: () => showSummarySettings(context), child: const Text('Get better summaries')),
+        TextButton(onPressed: () => showSummarySettings(context), child: const Text('Get better summaries'))
+      else if (current.model != null && models.chosen == current.model && !models.automatic)
+        TextButton(
+          onPressed: () {
+            models.choose(models.chosen, automatic: true);
+            say(
+              'From now on every new transcript gets one.',
+              undo: () => models.choose(models.chosen, automatic: false),
+            );
+          },
+          child: const Text('Do this after every meeting'),
+        ),
     ],
   );
 }

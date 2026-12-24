@@ -59,7 +59,7 @@ class SummaryRun {
 }
 
 class SummaryModel extends ChangeNotifier {
-  static final instance = SummaryModel();
+  static SummaryModel instance = SummaryModel(); // replaced in tests
 
   /// Replaced in tests.
   Ollama ollama = Ollama();
@@ -78,14 +78,30 @@ class SummaryModel extends ChangeNotifier {
   /// Write the summary with [chosen] after every transcript.
   bool get automatic => _chosen != null && _automatic;
 
+  /// Say on a summary that a model on this computer can write a fuller one, until someone chooses one
+  /// or says no.
+  bool get offer => _offer && _chosen == null;
+  bool _offer = true;
+  void Function()? _saveDeclined;
+
   void load({
     String? model,
     bool automatic = false,
+    bool offer = true,
     void Function(String? model, bool automatic)? save,
+    void Function()? declined,
   }) {
     _chosen = model;
     _automatic = automatic;
+    _offer = offer;
     _save = save;
+    _saveDeclined = declined;
+    notifyListeners();
+  }
+
+  void declineOffer() {
+    _offer = false;
+    _saveDeclined?.call();
     notifyListeners();
   }
 
@@ -144,35 +160,6 @@ class SummaryModel extends ChangeNotifier {
         _run = null;
         notifyListeners();
       }
-      unawaited(writeWaiting());
-    }
-  }
-
-  final _waiting = <String>{};
-
-  /// [meeting] has a new transcript: write its summary, if Summary settings say so, once no other
-  /// summary is being written and no recording is running.
-  void transcribed(Meeting meeting) {
-    if (!automatic) return;
-    _waiting.add(meeting.folder);
-    unawaited(writeWaiting());
-  }
-
-  /// Write the next summary that had to wait. The library screen calls this when a recording ends.
-  Future<void> writeWaiting() async {
-    if (_waiting.isEmpty || _run != null || recording()) return;
-    final folder = _waiting.first;
-    _waiting.remove(folder);
-    final meeting = _chosen == null ? null : readMeeting(Directory(folder));
-    if (meeting == null || meeting.turns.isEmpty) return writeWaiting();
-    await write(meeting);
-  }
-
-  /// A recording has just started and needs the computer: write this summary again when it ends.
-  void makeRoom() {
-    if (_run case final run?) {
-      _waiting.add(run.folder);
-      stop();
     }
   }
 

@@ -58,7 +58,7 @@ void main() {
         await response.close();
       } catch (_) {} // the app hung up
     });
-    ollama = Ollama(base: Uri.parse('http://127.0.0.1:${server.port}'), silence: const Duration(seconds: 2));
+    ollama = Ollama(base: Uri.parse('http://127.0.0.1:${server.port}'), silence: const Duration(seconds: 2), patience: const Duration(seconds: 2));
   });
   tearDown(() async {
     await server.close(force: true);
@@ -407,45 +407,6 @@ void main() {
       expect(await model.write(meeting), isNull);
       expect(readMeetingNotes(meeting)!.model, 'made-up:20b');
       expect(seen, containsAllInOrder(['Starting the model', 'Reading the transcript', 'Writing the summary', 'Checking the summary', 'done']));
-    });
-
-    test('after a transcript it waits for the recording to end, then writes', () async {
-      final meeting = write();
-      answer = (response, _) => say(response, notes(keypoints: [line('The library holds sixty people.', [2])]));
-      model.transcribed(meeting); // not switched on
-      model.choose('made-up:20b', automatic: true);
-      var busy = true;
-      model.recording = () => busy;
-      model.transcribed(meeting);
-      expect(model.run, isNull);
-      busy = false;
-      await model.writeWaiting();
-      expect(readMeetingNotes(meeting)!.model, 'made-up:20b');
-      expect(asked, hasLength(1));
-    });
-
-    test('a recording that starts stops the summary, which is written again when it ends', () async {
-      final meeting = write();
-      final reached = Completer<void>(), release = Completer<void>();
-      answer = (response, _) async {
-        if (!reached.isCompleted) {
-          reached.complete();
-          return release.future;
-        }
-        return say(response, notes(keypoints: [line('The library holds sixty people.', [2])]));
-      };
-      var busy = false;
-      model.recording = () => busy;
-      final first = model.write(meeting);
-      await reached.future;
-      busy = true;
-      model.makeRoom();
-      expect(await first, isNull);
-      expect((model.run, readMeetingNotes(meeting)), (null, null));
-      release.complete();
-      busy = false;
-      await model.writeWaiting();
-      expect(readMeetingNotes(meeting)!.model, 'made-up:20b');
     });
 
     test('says what to do when the model is gone', () async {

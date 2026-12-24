@@ -43,7 +43,7 @@ void main() {
   late _Writer writer;
   late _Model model;
   late SummaryQueue queue;
-  var recording = false, transcribing = false;
+  var recording = false, transcribing = false, waits = 0;
   final finished = <(String, String?)>[];
 
   String meeting(String title) {
@@ -60,9 +60,10 @@ void main() {
   setUp(() {
     notes = Directory.systemTemp.createTempSync('queue');
     recording = transcribing = false;
+    waits = 0;
     finished.clear();
     model = _Model(writer = _Writer())..load(model: 'made-up', automatic: true);
-    queue = SummaryQueue(model: model, recording: () => recording, transcribing: () => transcribing, onDone: (m, error) => finished.add((m.title, error)));
+    queue = SummaryQueue(model: model, recording: () => recording, transcribing: () => transcribing, onDone: (m, error) => finished.add((m.title, error)), onWait: () => waits++);
   });
   tearDown(() {
     queue.dispose();
@@ -101,6 +102,26 @@ void main() {
     unawaited(queue.look());
     await until(() => finished.isNotEmpty);
     expect(finished, [('One', null)]);
+    expect(writer.started, ['One', 'One']);
+  });
+
+  test('one that someone asked for also waits for the recording and its transcript, then carries on', () async {
+    model.choose('made-up', automatic: false);
+    final asked = model.write(readMeeting(Directory(meeting('One')))!);
+    await until(() => writer.started.length == 1);
+    recording = true;
+    await queue.look();
+    expect((await asked, model.run, waits), (null, null, 1));
+    recording = false;
+    transcribing = true;
+    await queue.look();
+    expect(writer.started, hasLength(1));
+    transcribing = false;
+    writer.go = Completer()..complete();
+    unawaited(queue.look());
+    await until(() => finished.isNotEmpty);
+    expect((finished.single, waits), (('One', null), 1));
+    await queue.look();
     expect(writer.started, ['One', 'One']);
   });
 
