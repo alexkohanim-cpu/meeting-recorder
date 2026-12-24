@@ -107,6 +107,15 @@ void main() {
     await close(t);
   }, skip: skip);
 
+  testWidgets('Enter right after the last letter opens the first result', (t) async {
+    await open(t, const Size(1100, 800));
+    await t.enterText(find.byType(TextField), 'projector');
+    await t.testTextInput.receiveAction(TextInputAction.search);
+    await settle(t, () => find.byType(MeetingView).evaluate().isNotEmpty);
+    expect(t.widget<MeetingView>(find.byType(MeetingView)).meeting.title, 'Meeting 7');
+    await close(t);
+  }, skip: skip);
+
   testWidgets('meetings without a summary, or with one from an earlier version, get one without being opened', (t) async {
     await open(t, const Size(1100, 800));
     MeetingNotes? of(int day) {
