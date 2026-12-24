@@ -48,6 +48,8 @@ extension on _Checked {
     fact('One of a series called', series);
     fact('Length', _spokenLength(_seconds));
     fact('Who spoke', transcript.crowd);
+    final all = answers.values.fold(0, (sum, n) => sum + n), right = answers['right'] ?? 0;
+    fact('Answers of the class', all < 6 ? null : right >= all * .6 ? 'most were right' : right >= all * .4 ? 'about half were right' : 'many were wrong');
     out.writeln('Notes');
     void list(String name, Iterable<String> lines) {
       final kept = <String>[];
@@ -122,7 +124,7 @@ extension on _Checked {
   /// Only what there is something about is asked for: otherwise a model writes that there was nothing.
   Object get wanted => _object({
     'kind': const {'type': 'string', 'enum': _kinds},
-    'main': const {'type': 'array', 'minItems': 1, 'maxItems': 5, 'items': _string},
+    'main': {'type': 'array', 'minItems': 1, 'maxItems': 5, 'items': _words},
     'first': _string,
     if (!isClass) 'decided': _string,
     if (!isClass) 'learned': _string,
@@ -131,8 +133,8 @@ extension on _Checked {
     if (tasks.isNotEmpty) 'tasks': _string,
     if (stuck.isNotEmpty) 'stuck': _string,
     if (asked.isNotEmpty) 'unanswered': _string,
-    'line': _string,
-    'title': _string,
+    'line': _sentence,
+    'title': _words,
   });
 
   /// The account in short paragraphs, without anything the notes do not support or that was said before.

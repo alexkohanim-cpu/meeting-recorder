@@ -70,6 +70,17 @@ void main() {
   tearDown(() async {
     await server.close(force: true);
     folder.deleteSync(recursive: true);
+    // Now and then a model says one sentence again and again: every text it is asked for has to end.
+    void look(Object? form) {
+      if (form is List) form.forEach(look);
+      if (form is! Map) return;
+      if (form['type'] == 'string') expect(form.keys, anyOf(contains('enum'), contains('maxLength')));
+      form.values.forEach(look);
+    }
+
+    for (final request in asked) {
+      look(request['format']);
+    }
   });
 
   const said = [
@@ -112,6 +123,7 @@ void main() {
     List<Object> keypoints = const [],
     List<Object> problems = const [],
     List<Object> mistakes = const [],
+    List<Object> answers = const [],
     String kind = 'meeting',
   }) => jsonEncode({
     'title': title,
@@ -124,6 +136,7 @@ void main() {
     'keypoints': keypoints,
     'problems': problems,
     'mistakes': mistakes,
+    'answers': answers,
   });
 
   /// The last question of every summary: the text that opens it.
@@ -224,25 +237,24 @@ void main() {
     // The app only guessed that this is Casey.
     expect((headsets.owner, headsets.due, headsets.speaker), (null, DateTime(2026, 1, 7), null));
     expect(made.excerpts.every((e) => !e.approved), isTrue);
-    expect(steps, [(1, 3), (2, 3), (3, 3)]);
+    expect(steps, [(1, 4), (2, 4), (3, 4), (4, 4)]);
 
-    // What happened, what is left to do, and whether that is right, about the same words: they are read once.
-    final [request, second, third, last] = asked;
+    // What happened and what is left to do, about the same words: they are read once.
+    final [request, second, ...looks, last] = asked;
     expect(wanted(request), {'title', 'overview', 'topics', 'keypoints'});
     expect(wanted(second), {'decisions', 'followups', 'problems', 'mistakes', 'questions'});
-    expect(wanted(third), {'1', '2', '3', '4'});
     final read = asks(request).split('End of records.').first;
     expect(read, contains('[1] Jordan Lee: Do we use the library'));
-    for (final next in [second, third]) {
-      expect(asks(next), startsWith(read));
-      expect((next['messages'] as List).first, (request['messages'] as List).first);
-    }
-    expect(asks(third), endsWith(
-      '1. Did somebody settle this and somebody agree, for the time after this recording? "Use the cafeteria for the open house." [1, 2, 3]\n'
-      '2. Task: who still has to do this after this recording? "Design the flyer and send it." [4]\n'
-      '3. Task: who still has to do this after this recording? "Call the headset supplier." [5]\n'
-      '4. Did somebody need an answer to this and get none, or only a guess? "Who greets visitors at the door?" [6]',
-    ));
+    expect(asks(second), startsWith(read));
+    expect((second['messages'] as List).first, (request['messages'] as List).first);
+    // Then each note by itself. This model does not think first, so it has to give a reason.
+    expect({for (final look in looks) ...wanted(look)}, {'why', 'answer'});
+    expect([for (final look in looks) asks(look).split('End of the lines.\n\n').last], [
+      'Decision: Use the cafeteria for the open house.',
+      'Task: Design the flyer and send it.',
+      'Task: Call the headset supplier.',
+      'Question: Who greets visitors at the door?',
+    ]);
     expect(isAccount(last), isTrue);
     expect({for (final question in asked) (question['options'] as Map)['num_ctx']}, hasLength(1), reason: 'the model is not loaded again');
     expect(request['keep_alive'], '1m');
@@ -359,9 +371,9 @@ void main() {
         ),
       );
       expect(asks(asked.last), contains('Kind: class\n'));
-      // The questions about a class are its own: first of all what went wrong.
+      // The questions about a class are its own: first of all how it did.
       expect(asks(asked[1]), contains('This is a class'));
-      expect(wanted(asked[1]).first, 'mistakes');
+      expect(wanted(asked[1]), {'answers'});
       expect(wanted(asked.last), isNot(contains('decided')));
       expect([for (final q in made.ofKind(MeetingNoteKind.question)) q.text], ['Where is the second worksheet for the lesson?']);
     });
@@ -385,7 +397,15 @@ void main() {
         notesOf: notes(
           title: 'Leaf quiz',
           overview: 'Jordan Lee gave a quiz about leaves in this lesson. The exercise on the worksheet is for Thursday.',
-          mistakes: [line('Leaves do not sleep at night; only their openings close.', [2, 3])],
+          answers: [
+            {
+              'asked': 'what leaves do at night',
+              'said': 'Do leaves sleep at night',
+              'right': 'only their openings close at night',
+              'result': 'wrong',
+              'text': 'Leaves do not sleep at night; only their openings close.',
+            },
+          ],
           keypoints: [line('The next lesson is on Thursday.', [3])],
         ),
       );
@@ -396,6 +416,86 @@ void main() {
       );
       expect(made.heading(MeetingNoteKind.takeaway), 'Mistakes caught');
       expect(exportMeetingNotes(readMeeting(folder)!, made, everything: true), contains('\nMistakes caught\n'));
+    });
+
+    test('of a class keeps the answers that were really wrong, and nothing that belongs to an exercise', () async {
+      final made = await tell(
+        account(),
+        meeting: write([
+          (0, 'Now a quiz about this lesson. What do the openings of a leaf let in, and why?'),
+          (1, 'They let in water.'),
+          (0, 'Not quite. They let in the air, and water goes out.'),
+          (2, 'Is the upper side of a leaf darker?'),
+          (0, 'The upper side is darker, you got it.'),
+          (0, 'Case three of the exercise: a plant has lost all of its leaves.'),
+          (1, 'I still do not get why the stem is hollow.'),
+          (2, 'I will read the next question.'),
+          (0, 'I will send you the drawing of the stem tonight.'),
+        ]),
+        notesOf: notes(
+          title: 'Leaf quiz',
+          overview: 'Jordan Lee gave a quiz about leaves in this lesson, with an exercise.',
+          answers: [
+            {'asked': 'what the openings let in', 'said': 'They let in water', 'right': 'They let in the air', 'result': 'wrong', 'text': 'The openings of a leaf let in the air; water goes out.'},
+            {'asked': 'color of the upper side', 'said': 'upper side of a leaf darker', 'right': 'you got it', 'result': 'right', 'text': 'The upper side of a leaf is darker.'},
+            // Nobody said the one half, it is the same words twice, or nobody had asked: a joke.
+            {'asked': 'color of the lower side', 'said': 'the lower side is darker', 'right': 'The upper side is darker', 'result': 'wrong', 'text': 'The upper side is darker, not the lower.'},
+            {'asked': 'what the openings do', 'said': 'Not quite', 'right': 'Not quite', 'result': 'partly', 'text': 'The openings of a leaf are not quite open.'},
+            {'asked': '', 'said': 'They let in water', 'right': 'They let in the air', 'result': 'wrong', 'text': 'A leaf does not drink water with its openings.'},
+            // Somebody read the question out.
+            {'asked': 'Is the upper side of the leaf darker?', 'said': 'Is the upper side of a leaf darker?', 'right': 'you got it', 'result': 'partly', 'text': 'The upper side is darker, you got it.'},
+          ],
+          problems: [
+            {...line('A plant has lost all of its leaves.', [5]), 'about': 'a made-up case in a quiz or exercise', 'solved': false},
+            {...line('A student does not get why the stem is hollow.', [6]), 'about': 'something a student does not understand', 'solved': false},
+          ],
+          questions: [{...line('Is the upper side of a leaf darker?', [4]), 'answered': 'yes'}],
+          followups: [
+            {...line('Read the next question.', [7], owner: 'Speaker 3'), 'when': 'during it'},
+            {...line('Send the drawing of the stem.', [8], owner: 'Jordan Lee', due: 'tonight'), 'when': 'after it'},
+          ],
+        ),
+      );
+      expect([for (final line in made.excerpts) (line.kind, line.text)], [
+        (MeetingNoteKind.action, 'Send the drawing of the stem.'),
+        (MeetingNoteKind.blocker, 'A student does not get why the stem is hollow.'),
+        (MeetingNoteKind.takeaway, 'The openings of a leaf let in the air; water goes out.'),
+      ]);
+      // It plays from where the student says it.
+      expect(made.ofKind(MeetingNoteKind.takeaway).single.start, 10);
+    });
+
+    test('of a class takes for a mistake only what a student answered and somebody else put right', () async {
+      final made = await tell(
+        account(),
+        meeting: write([
+          (0, 'Now a quiz about this lesson, as an exercise. What do the openings of a leaf let in, and why?'),
+          (1, 'They let in water.'),
+          (0, 'Not quite. They let in the air, and water goes out.'),
+          (1, 'My lunch today was only cookies.'),
+          (0, 'Cookies are no lunch, eat some greens.'),
+          (0, 'Every tree keeps its needles in winter.'),
+          (2, 'The larch drops its needles.'),
+          (2, 'A root drinks with its thick end.'),
+          (0, 'Think about what is on the root.'),
+          (2, 'With the fine hairs then.'),
+        ]),
+        notesOf: notes(
+          title: 'Leaf quiz',
+          overview: 'Jordan Lee gave a quiz about leaves in this lesson, as an exercise.',
+          keypoints: [line('The larch drops its needles.', [6])],
+          answers: [
+            {'asked': 'what the openings let in', 'said': 'They let in water', 'right': 'They let in the air', 'result': 'wrong', 'text': 'The openings of a leaf let in the air; water goes out.'},
+            // Nobody had asked: a joke.
+            {'asked': '', 'said': 'My lunch today was only cookies', 'right': 'Cookies are no lunch', 'result': 'wrong', 'text': 'Cookies are no lunch; greens are.'},
+            // Who teaches had it wrong.
+            {'asked': 'which trees keep their needles', 'said': 'Every tree keeps its needles in winter', 'right': 'The larch drops its needles', 'result': 'wrong', 'text': 'The larch drops its needles in winter, not every tree keeps them.'},
+            // Nobody else had to say it.
+            {'asked': 'how a root drinks', 'said': 'A root drinks with its thick end', 'right': 'With the fine hairs', 'result': 'wrong', 'text': 'A root drinks with its fine hairs, not with its thick end.'},
+          ],
+        ),
+      );
+      expect([for (final line in made.ofKind(MeetingNoteKind.takeaway)) line.text], ['The openings of a leaf let in the air; water goes out.']);
     });
 
     test('a voice gets its name in the summary as soon as somebody gives it', () async {
@@ -449,67 +549,95 @@ void main() {
     expect(made.overview, 'The open house is in the cafeteria.');
   });
 
-  group('the model checks its own notes', () {
-    // What it answers about each note, in the order it wrote them down.
-    Future<MeetingNotes> check(List<Map<String, String>> answers, String written, [List<(int, String)> lines = said]) {
-      answer = (response, request) => say(
-        response,
-        wanted(request).contains('1') ? jsonEncode({for (final (i, a) in answers.indexed) '${i + 1}': {'why': 'the records say so', ...a}}) : written,
-      );
+  group('the model looks at each note once more', () {
+    // What it says a note is, by words in the note.
+    Future<MeetingNotes> check(Map<String, String> verdicts, String written, [List<(int, String)> lines = said]) {
+      answer = (response, request) {
+        final note = asks(request).split('End of the lines.').last;
+        final verdict = verdicts.entries.where((e) => note.contains(e.key)).firstOrNull?.value;
+        return say(response, wanted(request).contains('answer') ? jsonEncode({'why': 'the lines say so', 'answer': ?verdict}) : written);
+      };
       return summarize(write(lines));
     }
 
     test('and takes out what was only part of the moment, solved, or not so', () async {
       final made = await check(
-        [
-          {'answer': 'yes'},
-          {'answer': 'nobody'},
-          {'answer': 'nobody'},
-          {'answer': 'no'},
-        ],
+        {
+          'Use the cafeteria': 'settled for later',
+          'headset supplier': 'done right there',
+          'computer lab tour': 'only an idea, a habit or a joke',
+          'too small': 'solved right there',
+          'library or the cafeteria': 'only a guess',
+          'Design the flyer': 'part of a game or quiz', // a promise of the app's own rules is looked at too
+        },
         notes(
           decisions: [line('Use the cafeteria for the open house.', [1, 2, 3])],
           followups: [line('Call the headset supplier.', [5]), line('Offer a computer lab tour.', [7])],
           problems: [{...line('The library is too small for the open house.', [2]), 'solved': false}],
-          questions: [line('Who greets visitors at the door?', [6])],
+          questions: [line('Who greets visitors at the door?', [6]), line('Do we use the library or the cafeteria?', [1])],
           keypoints: [line('The library holds sixty people.', [2])],
         ),
       );
-      expect([for (final line in own(made)) line.text], [
+      expect([for (final line in made.excerpts) line.text], [
         'Use the cafeteria for the open house.',
         'Who greets visitors at the door?', // no answer about it: the words do prove it
+        'Do we use the library or the cafeteria?',
         'The library holds sixty people.',
       ]);
-      expect(asks(asked.last), isNot(contains('too small')));
+      expect(asks(asked.last), contains('Problems solved in the meeting:\n- The library is too small'));
     });
 
-    test('a choice that was only an idea becomes a key point', () async {
-      final made = await check([{'answer': 'no'}], notes(decisions: [line('Use the cafeteria for the open house.', [1, 2, 3])]));
-      expect(own(made).single.kind, MeetingNoteKind.overview);
+    test('with what was said around it, and with every answer it can give', () async {
+      final lines = [
+        for (var i = 0; i < 40; i++) (i % 2, 'Bench number ${i + 10} in the garden was painted green and now it dries in the sun.'),
+        (1, 'I will order the winter coats by Friday.'),
+        for (var i = 0; i < 40; i++) (i % 2, 'Fence number ${i + 60} near the pond got new boards, and the gate closes again.'),
+      ];
+      await check(const {}, notes(overview: 'The fence near the pond got new boards.', keypoints: [line('The gate closes again.', [70])]), lines);
+      final look = asked.singleWhere((r) => wanted(r).contains('answer')), text = asks(look);
+      expect(text, allOf(contains('Going on at that time: The fence near the pond'), contains('I will order the winter coats'), contains('Fence number 60')));
+      expect(RegExp('number').allMatches(text).length, lessThan(12));
+      final can = (((look['format'] as Map)['properties'] as Map)['answer'] as Map)['enum'] as List;
+      expect(can, containsAll(['Jordan Lee', 'Sam Park', 'done right there']));
+      final rules = ((look['messages'] as List).first as Map)['content'] as String;
+      for (final other in can.skip(2)) {
+        expect(rules, contains('"$other"'));
+      }
     });
 
-    test('and says who has to do it', () async {
+    test('what is only an idea or a fact becomes a key point', () async {
+      final made = await check(
+        {'Use the cafeteria': 'only an idea or example', 'sixty people': 'no problem'},
+        notes(
+          decisions: [line('Use the cafeteria for the open house.', [1, 2, 3])],
+          problems: [{...line('The library holds only sixty people.', [2]), 'solved': false}],
+        ),
+      );
+      expect([for (final line in own(made)) line.kind], [MeetingNoteKind.overview, MeetingNoteKind.overview]);
+    });
+
+    test('and says who has to do it, but not over somebody who said so', () async {
       const lines = [
         (0, "Send me an email about the greenhouse visit, and then I'll tell the teachers."),
         (1, 'Okay, I can do that today.'),
         (0, 'Somebody has to water the tomatoes in the greenhouse this weekend.'),
-        (1, 'I will water the tomatoes.'),
+        (1, 'That is something for me.'),
+        (1, 'I will repair the watering can.'),
       ];
       final made = await check(
-        [
-          {'answer': 'Jordan Lee'}, // who only asks for it
-          {'answer': 'Sam Park'},
-        ],
+        {'Send an email': 'Jordan Lee', 'Water the tomatoes': 'Sam Park', 'Repair': 'Jordan Lee'},
         notes(followups: [
           // Jordan asks for it, so it is not Jordan's.
           {...line('Send an email about the greenhouse visit.', [1], owner: 'Jordan Lee'), 'quote': 'Send me an email about the greenhouse visit'},
           line('Water the tomatoes in the greenhouse.', [3], owner: 'Jordan Lee'),
+          line('Repair the watering can.', [4], owner: 'Sam Park'),
         ]),
         lines,
       );
       expect([for (final line in own(made)) (line.text, line.owner)], [
         ('Send an email about the greenhouse visit.', 'Sam Park'),
         ('Water the tomatoes in the greenhouse.', 'Sam Park'),
+        ('Repair the watering can.', 'Sam Park'),
       ]);
     });
   });
@@ -614,7 +742,7 @@ void main() {
       () => summarize(write()),
       findProxyFromEnvironment: (_, _) => 'PROXY 127.0.0.1:${elsewhere.port}',
     );
-    expect(asked, hasLength(3));
+    expect(asked, hasLength(5)); // what happened, what is left, two promises, the text
 
     ollama = Ollama(base: Uri.parse('http://127.0.0.1:${away.port}'));
     expect(await ollama.models(), isEmpty);
@@ -666,6 +794,7 @@ void main() {
       if (isAccount(request)) {
         return say(response, account(first: 'Jordan Lee and Sam Park went through the gardens.', tasks: 'Jordan will order the winter coats by Friday.', title: 'Garden Repairs and Coats'));
       }
+      if (wanted(request).contains('answer')) return say(response, '{"answer": "Jordan Lee"}');
       final numbers = [for (final m in RegExp(r'^\[(\d+)\]', multiLine: true).allMatches(user)) int.parse(m[1]!)];
       final coats = RegExp(r'\[(\d+)\][^\n]*winter coats').firstMatch(user);
       return say(response, notes(
@@ -679,7 +808,7 @@ void main() {
     final made = await summarize(meeting, progress: (step, total) => steps.add((step, total)));
     final parts = asked.where((r) => wanted(r).contains('topics')).length;
     expect(parts, greaterThan(1));
-    expect(steps.last, (parts * 2 + 1, parts * 2 + 1));
+    expect(steps.last, (parts * 3 + 1, parts * 3 + 1));
     expect(made.topics, hasLength(parts));
     expect(made.ofKind(MeetingNoteKind.overview), hasLength(1));
     expect(made.ofKind(MeetingNoteKind.action).single.owner, 'Jordan Lee');
