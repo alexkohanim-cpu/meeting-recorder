@@ -198,13 +198,14 @@ void main() {
       final saved = readMeetingNotes(current)!;
       expect(saved.isStale(current), isTrue);
       final refreshed = generateMeetingNotes(current, previous: saved);
-      final carried = refreshed.excerpts.singleWhere((item) => item.approved);
-      final newAction = refreshed.excerpts.singleWhere(
-        (item) => item.kind == MeetingNoteKind.action && item.hasSource,
+      // One word more is the same sentence: the kept line follows it and is not listed a second time.
+      final carried = refreshed.excerpts.singleWhere(
+        (item) => item.kind == MeetingNoteKind.action,
       );
       expect(carried.text, 'Send the form to the sample group.');
-      expect(carried.hasSource, isFalse);
-      expect(newAction.approved, isFalse);
+      expect(carried.approved, isTrue);
+      expect(carried.hasSource, isTrue);
+      expect(carried.sourceText, 'I will send the revised inventory form.');
       expect(refreshed.personalNotes, saved.personalNotes);
     },
   );

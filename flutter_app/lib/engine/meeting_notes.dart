@@ -104,6 +104,7 @@ class MeetingNoteExcerpt {
   MeetingNoteExcerpt copyWith({
     MeetingNoteKind? kind,
     String? sourceText,
+    double? start,
     String? editedText,
     String? summary,
     bool? approved,
@@ -115,7 +116,7 @@ class MeetingNoteExcerpt {
     id: id,
     kind: kind ?? this.kind,
     sourceText: sourceText ?? this.sourceText,
-    start: start,
+    start: start ?? this.start,
     speaker: speaker,
     editedText: editedText ?? this.editedText,
     summary: summary ?? this.summary,
@@ -516,16 +517,27 @@ MeetingNotes keepEdits(MeetingNotes fresh, MeetingNotes? before, Meeting meeting
     return found == null ? line : line.copyWith(owner: found.owner, due: found.due);
   }
 
+  late final said = _everythingSaid(meeting);
+  MeetingNoteExcerpt found(MeetingNoteExcerpt line) {
+    if (!_stillSaid(meeting, line)) {
+      return _saidNow(said, line, before, fresh) ?? line.copyWith(hasSource: false);
+    }
+    // Its time can be a little off in a transcript made again: it is the line listed there now.
+    double away(MeetingNoteExcerpt e) => (e.start - line.start).abs();
+    final again = [
+      for (final e in fresh.excerpts)
+        if (e.sourceText == line.sourceText && away(e) <= _nearby) e,
+    ]..sort((a, b) => away(a).compareTo(away(b)));
+    return line.copyWith(hasSource: true, start: again.firstOrNull?.start);
+  }
+
   final edited = [
     for (final line in before.excerpts.map(known))
-      if (line.touched)
-        same || line.added && !line.hasSource
-            ? line
-            : _stillSaid(meeting, line)
-            ? line.copyWith(hasSource: true)
-            : _corrected(meeting, line, fresh) ?? line.copyWith(hasSource: false),
+      if (line.touched) same || line.added && !line.hasSource ? line : found(line),
   ];
-  bool covered(MeetingNoteExcerpt line) => edited.any(
+  // The sentences those lines are about, also when the summary now has one under another heading.
+  final sentences = {for (final e in edited) if (e.hasSource) noteId(e.start, e.sourceText)};
+  bool covered(MeetingNoteExcerpt line) => sentences.contains(line.id) || edited.any(
     (e) =>
         e.id == line.id ||
         line.hasSource &&
@@ -567,33 +579,98 @@ bool _stillSaid(Meeting meeting, MeetingNoteExcerpt line) {
   return false;
 }
 
-/// [line] with its sentence as it reads now that a word in it was corrected; null when something else
-/// was said there. A correction keeps the number of words and their times. The line keeps its id, so
+/// How many seconds apart the same sentence can be in two transcripts of one meeting.
+const _nearby = 5.0;
+
+typedef _Said = ({double start, String text, String? speaker});
+
+/// Every sentence, and every whole passage: a line picked from the transcript can be one.
+List<_Said> _everythingSaid(Meeting meeting) {
+  final sources = _sources(meeting).toList();
+  final who = {for (final source in sources) source.turn: source.speaker};
+  return [
+    for (final source in sources) (start: source.start, text: source.text, speaker: source.speaker),
+    for (final (i, turn) in meeting.turns.indexed)
+      if (turn['start'] case final num start)
+        (start: start.toDouble(), text: '${turn['text']}'.trim(), speaker: who[i]),
+  ];
+}
+
+/// [line] with its sentence as it reads now: a word corrected in its place, or, in a transcript made
+/// again or with a second recording, a word more or less and a slightly different time. Null when
+/// something else was said there, or when it could be more than one sentence. The line keeps its id, so
 /// a tick stays with it.
-MeetingNoteExcerpt? _corrected(Meeting meeting, MeetingNoteExcerpt line, MeetingNotes fresh) {
+MeetingNoteExcerpt? _saidNow(List<_Said> said, MeetingNoteExcerpt line, MeetingNotes before, MeetingNotes fresh) {
   final [first, ...more] = line.sourceText.split('\n'); // a language model can cite several sentences
-  final before = first.trim().split(_whiteSpace);
-  bool corrected(double start, String text) {
-    final words = text.split(_whiteSpace);
-    if ((start - line.start).abs() > .05 || words.length != before.length) return false;
-    return words.indexed.where((e) => e.$2 == before[e.$1]).length * 2 >= words.length;
+  final then = _plainWords(first);
+  if (then.isEmpty) return null;
+  double away(double start) => (start - line.start).abs();
+  int? changed(_Said now) {
+    if (away(now.start) > _nearby) return null;
+    final words = _plainWords(now.text);
+    if (away(now.start) <= .05 && words.length == then.length) {
+      final other = words.indexed.where((e) => e.$2 != then[e.$1]).length;
+      return other * 2 <= words.length ? other : null;
+    }
+    final other = _wordsApart(then, words);
+    if (other == null || other == 0) return other;
+    final someoneElse = line.speaker != null && now.speaker != null && line.speaker != now.speaker;
+    return someoneElse ? null : other;
   }
 
-  final now = {
-    for (final source in _sources(meeting))
-      if (corrected(source.start, source.text)) source.text,
-    for (final turn in meeting.turns)
-      if ('${turn['text']}'.trim() case final text when corrected((turn['start'] as num).toDouble(), text)) text,
-  };
-  if (now.length != 1) return null; // without word times several sentences share a start
-  final text = [now.single, ...more].join('\n');
-  final again = fresh.excerpts.where((e) => e.start == line.start && e.sourceText == text).firstOrNull;
+  var fewest = then.length;
+  var found = <_Said>[];
+  for (final now in said) {
+    final other = changed(now);
+    if (other == null || other > fewest) continue;
+    // Another line of the summary is about that sentence: it was there before, next to this one.
+    if (other > 0 &&
+        before.excerpts.any((e) => e.id != line.id && e.sourceText == now.text && (e.start - now.start).abs() <= _nearby)) {
+      continue;
+    }
+    if (other < fewest) found = [];
+    fewest = other;
+    found.add(now);
+  }
+  // Without word times several sentences share a start.
+  if (found.isEmpty || fewest > 0 && found.map((e) => e.text).toSet().length > 1) return null;
+  final now = found.reduce((a, b) => away(b.start) < away(a.start) ? b : a);
+  final text = [now.text, ...more].join('\n');
+  final again = fresh.excerpts.where((e) => e.start == now.start && e.sourceText == text).firstOrNull;
   return line.copyWith(
     hasSource: true,
+    start: now.start,
     sourceText: text,
     summary: again?.summary,
     editedText: line.editedText == line.sourceText ? text : null, // added as it was said
   );
+}
+
+final _notInWords = RegExp(r"[^\p{L}\p{N}']+", unicode: true);
+List<String> _plainWords(String text) => [
+  for (final word in text.toLowerCase().replaceAll('’', "'").split(_whiteSpace))
+    if (word.replaceAll(_notInWords, '') case final plain when plain.isNotEmpty) plain,
+];
+
+final _changesMeaning = RegExp(r"^(?:no|not|never|none|nor|neither|without|cannot|.*n't)$|\d");
+
+/// How many words the longer of two sentences has more, when it is the shorter one otherwise. Null for
+/// two different sentences: another word in place of one, several more, or one that turns it around.
+int? _wordsApart(List<String> a, List<String> b) {
+  final (short, long) = a.length <= b.length ? (a, b) : (b, a);
+  final more = <String>[];
+  var next = 0;
+  for (final word in long) {
+    if (next < short.length && short[next] == word) {
+      next++;
+    } else {
+      more.add(word);
+    }
+  }
+  if (next < short.length) return null;
+  if (more.isEmpty) return 0;
+  final few = short.length >= 3 && more.length <= 1 + long.length ~/ 8;
+  return few && !more.any((w) => _changesMeaning.hasMatch(w) || _conditional.hasMatch(w)) ? more.length : null;
 }
 
 /// Change one line of the summary. Throws a StateError when it is not there any more.

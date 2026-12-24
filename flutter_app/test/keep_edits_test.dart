@@ -137,6 +137,79 @@ void main() {
     expect(generateMeetingNotes(corrected, previous: now).toJson(), now.toJson());
   });
 
+  group('in a transcript made again', () {
+    Meeting timed(List<(double, String)> lines, {List<int>? speakers}) {
+      File('${folder.path}/transcript.json').writeAsStringSync(
+        jsonEncode({
+          'turns': [
+            for (final (i, (start, text)) in lines.indexed)
+              {'start': start, 'end': start + 2, 'spk': speakers?[i] ?? 0, 'text': text},
+          ],
+          'names': {'0': 'Jordan Lee', '1': 'Sam Park'},
+        }),
+      );
+      return readMeeting(folder)!;
+    }
+
+    /// Keep the lines about [kept], remove those about [removed], then transcribe the meeting again.
+    MeetingNotes again(List<(double, String)> first, List<(double, String)> second,
+        {List<String> kept = const [], List<String> removed = const [], List<int>? speakers}) {
+      final meeting = timed(first, speakers: speakers);
+      putMeetingNotes(meeting, generateMeetingNotes(meeting));
+      for (final text in [...kept, ...removed]) {
+        final id = readMeetingNotes(meeting)!.excerpts.singleWhere((e) => e.sourceText == text).id;
+        updateMeetingNote(meeting, id, (e) => e.copyWith(approved: kept.contains(text), removed: removed.contains(text)));
+      }
+      final now = timed(second, speakers: speakers);
+      putMeetingNotes(now, generateMeetingNotes(now, previous: readMeetingNotes(now)));
+      final notes = readMeetingNotes(now)!;
+      expect(generateMeetingNotes(now, previous: notes).toJson(), notes.toJson(), reason: 'writing it again changes nothing');
+      return notes;
+    }
+
+    List<(String, bool, bool)> lines(MeetingNotes notes) =>
+        [for (final e in notes.shown) (e.sourceText, e.approved, e.hasSource)];
+
+    test('a word more or less and a little later is the same sentence', () {
+      final notes = again(
+        [(0, 'I will send the whole garden budget on Friday.'), (10, 'I will call the printer tomorrow.'), (20, 'I will order the seeds today.')],
+        [(0.4, 'I will send the garden budget on Friday.'), (12, 'I will call the printer back tomorrow.'), (20.3, 'I will order the seeds today.')],
+        kept: ['I will send the whole garden budget on Friday.', 'I will order the seeds today.'],
+        removed: ['I will call the printer tomorrow.'],
+      );
+      expect(lines(notes), [
+        ('I will send the garden budget on Friday.', true, true),
+        ('I will order the seeds today.', true, true),
+      ]);
+      expect(notes.shown.map((e) => e.start), [0.4, 20.3]);
+      expect(notes.shown.first.text, 'Send the garden budget on Friday');
+    });
+
+    test('a sentence that says something else is another one', () {
+      const promise = 'I will send the draft report to Jordan.';
+      for (final other in const [
+        'I will send the draft report to Sam.', // another word in its place
+        'I will not send the draft report to Jordan.',
+        'I will send the 3 draft report to Jordan.',
+        'I will send the draft report and the garden budget to Jordan.',
+      ]) {
+        final notes = again([(10, promise)], [(12, other)], removed: [promise]);
+        expect(notes.excerpts.singleWhere((e) => e.removed).hasSource, isFalse, reason: other);
+        expect(notes.excerpts.singleWhere((e) => e.removed).sourceText, promise);
+      }
+      // Too far away, or somebody else said it.
+      expect(lines(again([(10, promise)], [(30, 'I will send the draft report to Jordan today.')], removed: [promise])),
+          [('I will send the draft report to Jordan today.', false, true)]);
+    });
+
+    test('a sentence that was there before does not take the place of the one that is gone', () {
+      const first = 'I will send the draft report.', second = 'I will send the draft report tomorrow.';
+      final notes = again([(10, first), (13, second)], [(10, 'Something else was said here.'), (13, second)],
+          removed: [first], speakers: [0, 1]);
+      expect(notes.shown.map((e) => e.sourceText), contains(second));
+    });
+  });
+
   test('a line typed by hand survives and is saved with the meeting', () {
     final meeting = write();
     addMeetingNote(meeting, kind: MeetingNoteKind.action, text: 'Book the room', owner: 'Sam Park');
