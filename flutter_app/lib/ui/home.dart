@@ -535,14 +535,23 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     await meetingJob(m, JobKind.combine, 'Lining up the second recording', second: '$raw\t${pth.basename(source)}');
   }
 
-  /// After a name is typed, confirmed or a passage moved: teach the voice library (engine.learn).
+  Future<void> _lesson = Future.value(); // the last one asked for
+  final _taught = <String, Set<String>>{}; // by meeting, the voices that were told
+
+  /// After a name is typed, confirmed or a passage moved: teach the voice library (engine.learn). One lesson after the
+  /// other, so that the one after Undo takes back what the one before it taught.
   Future<void> learn(Meeting m) async {
     final p = paths;
     if (p == null) return;
-    final learned = <String>[];
-    await runJob(JobKind.learn, m.folder, p.models, threads: 2, onFound: learned.add);
+    final learned = <String>{};
+    Future<void> teach([_]) => runJob(JobKind.learn, m.folder, p.models, threads: 2, onFound: learned.add);
+    final lesson = _lesson = _lesson.then(teach, onError: teach);
+    await lesson;
     VoiceSync.instance.soon();
-    if (mounted && learned.isNotEmpty) toast('The app now knows the voice of ${learned.join(', ')}.');
+    if (!mounted || _lesson != lesson) return; // another lesson follows and tells
+    final fresh = learned.difference(_taught[m.id] ?? const {});
+    _taught[m.id] = learned;
+    if (fresh.isNotEmpty) toast('The app now knows the voice of ${fresh.join(', ')}.');
   }
 
   LivePreview? preview;
@@ -1168,6 +1177,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       findSerial: _found?.id == m.id ? _found!.serial : 0,
       sourcePassage: source == null ? null : (seconds: source.seconds, serial: source.serial),
       place: _placeIn(m.id),
+      people: () => peopleIn(meetings),
       onBack: page ? () => Navigator.of(context).maybePop() : null,
       onClose: !_wide ? null : () async {
         await player.unload();
