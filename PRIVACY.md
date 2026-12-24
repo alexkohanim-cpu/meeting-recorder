@@ -48,8 +48,8 @@ only voices there, never meetings.
 
 ## Meeting sync (optional)
 
-In **More → Sync meetings**, sign into your Google account and explicitly turn on meeting sync
-on each device. The app transfers recordings, meeting metadata and transcripts (including speaker
+Under **Sync meetings** (the button above your meetings, or in **More** while there are none), sign
+into your Google account and explicitly turn on meeting sync on each device. The app transfers recordings, meeting metadata and transcripts (including speaker
 names and edits) to an app-created folder in your Drive using the same file-scoped permission.
 It retains cloud revisions and preserves separate copies of conflicting edits. Syncing meetings
 is optional even when the voice library already syncs. Turning it off stops future transfers
