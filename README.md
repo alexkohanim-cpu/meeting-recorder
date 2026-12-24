@@ -134,7 +134,7 @@ stay as heard, and a colleague the voice library knows is not used when the voic
 else. Typing a name also offers these names. Remove people who have left, or **Clear all** and import a fresh list.
 
 **Two devices, one transcript.** If a second device recorded the same meeting (the laptop at one
-end of the table, a phone at the other), open the meeting and press **Add 2nd recording…**, then pick
+end of the table, a phone at the other), open the meeting and press **Add second recording**, then pick
 the other recording (a phone recorder's `.zip` download works as it is). The app lines the two up by
 their sound, so the devices need no shared clock and can start at different times; then it rewrites
 the transcript: each stretch's words come from the device that heard it louder, and speakers are told

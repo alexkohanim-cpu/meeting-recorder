@@ -53,7 +53,7 @@ class DevicesHelp extends StatelessWidget {
             h('Two devices in the same meeting'),
             para('Record on both: for example the laptop at one end of the table and a phone at the other. '
                 'Afterwards share the phone\'s recording to the laptop, open the laptop\'s meeting and use '
-                'Add 2nd recording…. The app lines the two up by sound and uses whichever heard each part better, '
+                'Add second recording. The app lines the two up by sound and uses whichever heard each part better, '
                 'which also helps tell people apart.'),
             para('Each device can record on its own at the same time without getting in the other\'s way.'),
           ]),

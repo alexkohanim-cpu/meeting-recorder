@@ -400,7 +400,7 @@ class _ReferenceDialogState extends State<_ReferenceDialog> {
     final result = _result;
     return AlertDialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-      title: const Text('Ask your meetings'),
+      title: const Text('Ask meetings'),
       content: SizedBox(
         width: 620,
         height: 420,

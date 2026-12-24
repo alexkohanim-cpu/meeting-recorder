@@ -28,7 +28,7 @@ notifications when asked: while the notification shows, recording, the model dow
 transcribing carry on with the screen off, and the lock screen offers **Stop and transcribe**.
 A dropped download continues where it stopped. Long-press a meeting in the list to delete it.
 Transcribing an hour of audio on a phone takes a while, so keep the phone plugged in, or record on
-the phone and add it to a laptop's recording with **Add 2nd recording...**.
+the phone and add it to a laptop's recording with **Add second recording**.
 
 **iPad or iPhone**: through TestFlight. Ask for an invitation, install Apple's **TestFlight** app,
 then open the invitation on the iPhone or iPad. New versions arrive in TestFlight by themselves.
@@ -57,7 +57,7 @@ The cloud still lists every revision, so an edit uploaded late from another devi
 number of players plus the game master, and name everyone in the first session. In-character
 voices are harder than normal speech; correcting a few names after the first sessions teaches the
 app quickly. A second device on the other side of the table helps: record on both, then open the
-meeting and press **Add 2nd recording...** to combine them.
+meeting and press **Add second recording** to combine them.
 
 **Online sessions (Discord, Zoom, Teams):** tick **Online call** to record the other side too. On
 Linux this works today; on Windows and Mac it is not built yet, so record in person, or use the
