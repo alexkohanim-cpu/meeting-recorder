@@ -44,7 +44,8 @@ the right. While you read another meeting, the recording's time and **Stop** sta
 2. Press **Stop and transcribe**. Progress shows while the transcript is written, then the
    meeting opens by itself. You can open other meetings or start another recording meanwhile.
 3. In the meeting: click the title to rename it (in the Flutter app, the pencil beside it). On
-   **Transcript**, click a speaker chip to name that person, or a time to play the audio from there.
+   **Transcript**, click a speaker chip to name that person (in the Flutter app, also the name on any
+   passage), or a time to play the audio from there.
 
 **Notes while recording.** Type under **My notes** and press Enter or **Add**. Each note keeps the
 time you began typing it. **Mark this moment** (Ctrl+M, on a Mac ⌘⇧M) saves a time without words; add
@@ -73,20 +74,24 @@ theirs; next time the list opens on that person, with **Everyone** beside it. Ti
 meetings that repeat, open **Related meetings** in the meeting's ⋮ menu and give them the same series
 name: it lists the earlier ones and what is still open from each.
 
-**The … menu beside a passage** (also a right-click, or a long press) copies it, with or without the
-name and time, adds it to the follow-ups, the decisions or your notes, and gives it to someone else.
+**The … menu beside a passage** (also a right-click, or a long press) names who is speaking, copies
+it, with or without the name and time, adds it to the follow-ups, the decisions or your notes, and
+gives it to someone else.
 **Correct words** fixes misheard ones; keep the same number of words, so that each still plays at its
 own time.
 
-**Who said what.** To give a passage to someone else in the meeting, or to a new name, choose
-**Someone else said this** in that menu (in the Python app, click the speaker's name above the
-passage). The first choices are **Same as before** and **Same as after**: a trailing "...but there you
+**Who said what.** To give a passage to someone else in the meeting, or to a new name, click the
+speaker's name above it. While that voice has no name yet, or one with a **?**, the Flutter app first
+asks who it is in the whole meeting: choose **Only this passage was someone else** there, or
+**Someone else said this** in the … menu. The first choices are **Same as before** and **Same as
+after**: a trailing "...but there you
 go" often lands on the wrong voice, because a second of soft speech carries too little voice to tell
 people apart, and it usually belongs to the person just before. To fix only part of a passage (two
 people in one block, or several passages in a row), choose **Someone else said part of this**, then
 click the first and the last word they said (in the Python app, select the words, right-click and
-choose **Who said these words…**). Each fix also teaches the voice library. **Redo speakers** starts
-over and replaces these fixes.
+choose **Who said these words…**). Each fix also teaches the voice library. In the Flutter app the
+message that follows a new name or a fix has **Undo**. **Redo speakers** starts over and replaces these
+fixes.
 
 **Short bits ("yeah", "so", "but").** A word or two carries too little voice to tell people apart,
 so such scraps used to land on another speaker, or pile up in a "Speaker N" made of nothing else. Two
@@ -139,8 +144,9 @@ title or group it with other occurrences of the same invitation. The app keeps t
 match. It reads the calendar file locally and leaves the calendar itself untouched.
 
 **Voices (recognising people).** On **Transcript**, click a speaker chip and type a name: the app remembers that
-voice. In later meetings it fills in the name by itself and marks it with a **?** on the chip
-(hover shows how close the match was; in the Flutter app, click the chip). Click the chip and press
+voice. Names it knows are listed while you type, in the Flutter app also the people of your other
+meetings. In later meetings it fills in the name by itself and marks it with a **?** on the chip, in
+the Flutter app also on the passages (in the Python app, hover shows how close the match was). Click the chip and press
 **Confirm** if it is right, or type the right name. Only names you type or confirm are learned, so a
 wrong guess never teaches it. Every meeting where you name someone teaches it that voice in a new room, mic or mood; name yourself in
 several meetings (laptop mic, a Teams call, a phone recording) and you will be picked out reliably.

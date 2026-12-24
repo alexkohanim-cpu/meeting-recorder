@@ -70,8 +70,8 @@ names still come out the same in both apps.
 | Search titles, dates, names and words, with the matching sentence shown | library.SearchIndex, MeetingRow.set_snippet | 🔎 Flutter-only: also summaries, the My notes box and the notes typed while recording; Enter or a click opens the meeting at that sentence (test/library_list_test.dart, home_page_test.dart) |
 | Find words in the open transcript: count, next, previous | (Flutter only) | Widget tests (test/transcript_test.dart); on devices 🔎 |
 | Rename the meeting (click the title; the pencil beside it in the Flutter app) | app.commit_title | 🔎 |
-| Speaker chips: name a speaker, Confirm a "?" suggestion, tooltip with score and introduction quote | app.fill_chips, rename_popup, rename_speaker | 🔎 Flutter: a click shows the score and their longest passages to listen to; the introduction quote is not shown yet |
-| Give a passage to someone else, Same as before / Same as after, type a new name | app.speaker_picker, move_words (click the passage's name) | 🔎 Flutter: "…" > Someone else said this |
+| Speaker chips: name a speaker, Confirm a "?" suggestion, tooltip with score and introduction quote | app.fill_chips, rename_popup, rename_speaker | 🔎 Flutter: a click shows their longest passages to listen to; the score and the introduction quote are not shown yet. Flutter-only: also from any passage (its name, or "…" > Name Speaker 3), likely names one tap away, and Undo (test/name_speakers_test.dart) |
+| Give a passage to someone else, Same as before / Same as after, type a new name | app.speaker_picker, move_words (click the passage's name) | 🔎 Flutter: click the passage's name once the voice has a sure one, else "…" > Someone else said this; Undo (test/name_speakers_test.dart) |
 | Give only some words to someone else | app.pick_speaker_for_selection (select, right-click, Who said these words…) | 🔎 Flutter: "…" > Someone else said part of this, then click the first and the last word |
 | Each fix teaches the voice library | voices.learn, app.learn_voices | 🔎 |
 | Playback: play from a passage's time, click any word to play from it | app.play_from, on_transcript_click | ✅ (Linux) |
@@ -84,7 +84,7 @@ names still come out the same in both apps.
 | Suggest names in all meetings | engine.suggest, app.suggest_all | 🔎 (engine ✅) |
 | Tidy short bits in all meetings (backup + Undo) | engine.tidy_meeting, app.tidy_all, undo_tidy | 🔎 (engine ✅) |
 | Voices…: people with meetings and minutes, Forget, Use another folder… | voices.people, forget, set_library_dir | 🔎 |
-| Names list (staff-names.json: spelling, name completion when typing); Names list… imports a plain list, roster or Teams/Zoom attendance report | voices.staff_names, parse_names, app.show_names, app.name_completer | ✅ parse_names identical on test/names_list_test.dart; dialog 🔎 |
+| Names list (staff-names.json: spelling, name completion when typing); Names list… imports a plain list, roster or Teams/Zoom attendance report | voices.staff_names, parse_names, app.show_names, app.name_completer | ✅ parse_names identical on test/names_list_test.dart; dialog 🔎. Flutter-only: the people of other meetings complete too (test/name_speakers_test.dart) |
 | Single instance, remembered window size | app.single_instance, save_state | ⬜ |
 | Ctrl+F search | app.focus_search | 🔎 Flutter: Ctrl+K searches all meetings; Ctrl+F the open transcript, or all meetings when none is open |
 

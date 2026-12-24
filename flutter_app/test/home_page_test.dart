@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meeting_recorder/engine/library.dart';
 import 'package:meeting_recorder/engine/meeting_notes.dart';
 import 'package:meeting_recorder/engine/model_download.dart';
+import 'package:meeting_recorder/engine/naming.dart';
 import 'package:meeting_recorder/engine/recognizer.dart' show missingModels;
 import 'package:meeting_recorder/record/player.dart';
 import 'package:meeting_recorder/record/recorder.dart';
@@ -21,6 +22,7 @@ import 'package:meeting_recorder/ui/meeting_notes.dart' show MeetingSummary;
 import 'package:meeting_recorder/ui/meeting_view.dart';
 import 'package:meeting_recorder/ui/record_bar.dart';
 import 'package:meeting_recorder/ui/recording_panel.dart';
+import 'package:path/path.dart' as p;
 import 'package:record/record.dart';
 
 /// A microphone that opens and stays silent.
@@ -415,6 +417,42 @@ void main() {
     await t.pumpAndSettle();
     final meeting = readMeeting(Directory(([for (final d in notes.listSync()) d.path]..sort()).last))!;
     expect([for (final line in readMeetingNotes(meeting)!.shown) line.text], contains('Bring the ladder'));
+    expect(t.takeException(), isNull);
+    await close(t);
+  }, skip: skip);
+
+  testWidgets('a speaker can be someone from another meeting, and the name is saved though the phone was turned under the dialog', (t) async {
+    final folders = [for (final d in notes.listSync()) d.path]..sort();
+    final said = [for (var i = 0; i < 6; i++) {'w': 'word', 'spk': i ~/ 3, 't': i * .5, 'end': i * .5 + .4}];
+    for (final (folder, names) in [(folders[3], {'0': 'Sam Park'}), (folders.last, <String, String>{})]) {
+      writeTranscript(folder, {'title': p.basename(folder), 'seconds': 3.0, 'words': said, 'turns': turnsOf(said), 'names': names});
+    }
+    Map<String, String> names() => readMeeting(Directory(folders.last))!.names;
+    Finder passage(String who) => find.descendant(of: find.byType(Passage), matching: find.text(who));
+
+    await open(t, const Size(1000, 800));
+    await t.tap(find.text(p.basename(folders.last)));
+    await settle(t, () => find.byType(MeetingView).evaluate().isNotEmpty);
+    await t.tap(find.text('Transcript'));
+    await t.pumpAndSettle();
+    await t.tap(passage('Speaker 1'));
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(ActionChip, 'Sam Park'));
+    await t.pumpAndSettle();
+    expect(names(), {'0': 'Sam Park'});
+
+    await t.tap(passage('Speaker 2'));
+    await t.pumpAndSettle();
+    await t.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), 'Riley Chen');
+    await t.binding.setSurfaceSize(const Size(400, 1000));
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(FilledButton, 'Save'));
+    await t.pumpAndSettle();
+    expect(names(), {'0': 'Sam Park', '1': 'Riley Chen'});
+    await settle(t, () => passage('Riley Chen').evaluate().isNotEmpty);
+    await t.tap(find.text('Undo'));
+    await settle(t, () => passage('Speaker 2').evaluate().isNotEmpty);
+    expect(names(), {'0': 'Sam Park'});
     expect(t.takeException(), isNull);
     await close(t);
   }, skip: skip);
