@@ -339,6 +339,27 @@ void main() {
     expect(readMeeting(folder)!.turns.first['text'], 'We looked at the');
   });
 
+  testWidgets('correcting words says at once when the count is off, and saves when it fits', (t) async {
+    final folder = _meeting(review);
+    await show(t, folder, find: 'lunch');
+    await choose(t, 3, 'Correct words');
+    final field = find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField));
+    await t.enterText(field, 'Lunch is at one today.');
+    await t.pump();
+    expect(find.text('There were 4 words and now there are 5. Make them equal to save.'), findsOneWidget);
+    expect(t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Save')).onPressed, isNull);
+    await t.enterText(field, 'Lunch is  at one. ');
+    await t.pump();
+    await t.tap(find.text('Save'));
+    for (var i = 0; i < 50 && find.text('Transcript corrected').evaluate().isEmpty; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20))); // the file lock is real
+      await t.pumpAndSettle();
+    }
+    expect(readMeeting(folder)!.turns.last['text'], 'Lunch is at one.');
+    expect(find.text('Transcript corrected'), findsOneWidget);
+    expect(find.text('Lunch is at one.', findRichText: true), findsOneWidget);
+  });
+
   testWidgets('Space, Left and Right play and move, except while typing or on a button', (t) async {
     await show(t, _meeting(review));
     await t.sendKeyEvent(LogicalKeyboardKey.space);
@@ -390,7 +411,7 @@ void main() {
       await t.tap(find.text('Files & links'));
       await t.pumpAndSettle();
       expect(t.takeException(), isNull);
-      for (final button in ['Play', 'Forward 10 seconds', 'Playback speed']) {
+      for (final button in ['Play (Space)', 'Forward 10 seconds (Right)', 'Playback speed']) {
         final target = find.ancestor(of: find.byTooltip(button), matching: find.byType(IconButton));
         expect(t.getSize(target.evaluate().isEmpty ? find.byTooltip(button) : target).shortestSide, greaterThanOrEqualTo(44));
       }

@@ -42,6 +42,9 @@ enum _MeetingPage { summary, transcript, files }
 enum _MeetingAction { copyTranscript, shareTranscript, shareRecording, redoSpeakers, addRecording, related, openFolder, delete }
 enum _PassageAction { copy, copyQuote, followUp, decision, myNotes, someoneElse, partSomeoneElse, correct }
 
+/// A button's name, with the key that does the same on a computer.
+String _withKey(String label, String key) => onMobile ? label : '$label ($key)';
+
 /// Lines of text stay short enough to read on a wide screen.
 const _readingWidth = 760.0;
 
@@ -578,26 +581,36 @@ class _MeetingViewState extends State<MeetingView> {
     final expected = [for (final word in passageWords) word['w'] as String];
     final folder = m.folder;
     var replacement = expected.join(' ');
+    List<String> typed() => replacement.trim().split(RegExp(r'\s+'));
     final updated = await showDialog<String>(
       context: context,
-      builder: (dialog) => AlertDialog(
-        title: const Text('Correct transcript words'),
-        content: SizedBox(
-          width: 460,
-          child: TextFormField(
-            initialValue: replacement,
-            autofocus: true,
-            minLines: 2,
-            maxLines: 5,
-            decoration: const InputDecoration(helperText: 'Keep the same number of words for audio timing.'),
-            onChanged: (value) => replacement = value,
+      builder: (dialog) => StatefulBuilder(builder: (dialog, set) {
+        final now = typed().length, fits = now == expected.length;
+        return AlertDialog(
+          title: const Text('Correct words'),
+          scrollable: true,
+          content: SizedBox(
+            width: 460,
+            child: TextFormField(
+              initialValue: replacement,
+              autofocus: true,
+              minLines: 2,
+              maxLines: 8,
+              decoration: InputDecoration(
+                helperText: 'Keep the same number of words, so each one still matches the recording.',
+                helperMaxLines: 4,
+                errorText: fits ? null : 'There were ${expected.length} words and now there are $now. Make them equal to save.',
+                errorMaxLines: 4,
+              ),
+              onChanged: (value) => set(() => replacement = value),
+            ),
           ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(dialog, replacement), child: const Text('Save')),
-        ],
-      ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('Cancel')),
+            FilledButton(onPressed: fits ? () => Navigator.pop(dialog, typed().join(' ')) : null, child: const Text('Save')),
+          ],
+        );
+      }),
     );
     if (updated == null || !canEditMeeting) return;
     try {
@@ -771,7 +784,7 @@ class _MeetingViewState extends State<MeetingView> {
                 : Text(m.title, style: theme.textTheme.headlineSmall, maxLines: compact ? 1 : 2, overflow: TextOverflow.ellipsis),
           ),
           if (m.turns.isNotEmpty)
-            IconButton(tooltip: 'Find in transcript', icon: const Icon(Icons.search), onPressed: findInTranscript),
+            IconButton(tooltip: _withKey('Find in transcript', Platform.isMacOS ? '⌘F' : 'Ctrl+F'), icon: const Icon(Icons.search), onPressed: findInTranscript),
           if (!editingTitle)
             IconButton(
               tooltip: 'Rename meeting',
@@ -908,14 +921,14 @@ class _MeetingViewState extends State<MeetingView> {
       onChanged: ready ? player.seek : null,
     );
     final buttons = [
-      IconButton(tooltip: 'Back 10 seconds', icon: const Icon(Icons.replay_10), onPressed: ready ? () => skip(-10) : null),
+      IconButton(tooltip: _withKey('Back 10 seconds', 'Left'), icon: const Icon(Icons.replay_10), onPressed: ready ? () => skip(-10) : null),
       IconButton.filled(
-        tooltip: player.playing ? 'Pause' : 'Play',
+        tooltip: _withKey(player.playing ? 'Pause' : 'Play', 'Space'),
         iconSize: 32,
         icon: Icon(player.playing ? Icons.pause : Icons.play_arrow),
         onPressed: ready ? togglePlay : null,
       ),
-      IconButton(tooltip: 'Forward 10 seconds', icon: const Icon(Icons.forward_10), onPressed: ready ? () => skip(10) : null),
+      IconButton(tooltip: _withKey('Forward 10 seconds', 'Right'), icon: const Icon(Icons.forward_10), onPressed: ready ? () => skip(10) : null),
     ];
     final faster = PopupMenuButton<double>(
       tooltip: 'Playback speed',
