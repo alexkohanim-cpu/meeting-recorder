@@ -529,6 +529,7 @@ class _Source {
     required this.text,
     required this.turn,
     required this.rest,
+    required this.terms,
     this.speaker,
     this.voice,
   });
@@ -547,9 +548,11 @@ class _Source {
   /// How many words the same passage has after it.
   final int rest;
 
-  late final Set<String> terms = {
-    for (final word in _topicWords(text)) word.toLowerCase(),
-  };
+  /// The words that carry its subject, in small letters.
+  final Set<String> terms;
+
+  /// What [_standing] found.
+  (double, String)? alone;
 }
 
 final _sentence = RegExp(r'\S.*?(?:[.!?]+(?=\s|$)|$)', dotAll: true);
@@ -608,8 +611,9 @@ Iterable<_Source> _sources(Meeting meeting) sync* {
     var wordIndex = 0;
     for (final sentence in _sentence.allMatches(text)) {
       final quote = sentence[0]!.trim();
-      if ((_topicWords(quote).isEmpty && !_ratified.hasMatch(quote)) ||
-          quote.length > 450) {
+      final terms = {for (final word in _topicWords(quote)) word.toLowerCase()};
+      if (quote.length > 450 ||
+          (terms.isEmpty && !_ratified.hasMatch(quote))) {
         continue;
       }
       while (wordIndex + 1 < wordMatches.length &&
@@ -631,6 +635,7 @@ Iterable<_Source> _sources(Meeting meeting) sync* {
         end: end is num && end >= start ? end.toDouble() : start.toDouble(),
         text: quote,
         turn: i,
+        terms: terms,
         rest: _whiteSpace.allMatches(text.substring(sentence.end)).length,
         speaker: name,
         voice: key,
@@ -758,7 +763,7 @@ MeetingNotes generateMeetingNotes(
             : task.mine
             ? source.speaker
             : task.owner,
-        due: task == null ? null : dueDayIn(source.text, meeting.started),
+        due: task?.due,
       ),
     );
   }

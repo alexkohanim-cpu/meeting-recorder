@@ -35,7 +35,7 @@ final _resolved = _pattern(
 final _date = _pattern(
   r'\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|today|next week|\d{1,2}/\d{1,2})\b',
 );
-final _lead = _pattern(r"^(?:(?:so|well|and|but|okay|ok|yeah|um|uh|alright|all right|actually|basically|exactly|oh|right,|now,|like,|also,|then,|yes,|no,|i think that|you know)[, ]+)+");
+final _lead = _pattern(r"^(?:(?:so|well|and|but|okay|ok|yeah|um|uh|alright|all right|actually|basically|exactly|oh|right,|now,|like,|also,|then,|yes,|no,|see,|again,|honestly|instead,|technically|unfortunately|i think that|you know)[, ]+)+");
 final _ratified = _pattern(
   r"^(?:(?:okay|so|yeah|yes|all right),? )*(?:agreed|approved|motion carried|let's do (?:that|it)|that's what we decided|that's what we(?:'ll| will|'re going to|'re gonna) do)[.!]*$",
 );
@@ -73,12 +73,15 @@ String _clean(String text) {
 
 /// Something somebody promised to do or was asked to do.
 class _Task {
-  _Task(this.verb, this.line, this.score, {this.mine = false, this.owner});
+  _Task(this.verb, this.line, this.score, {this.mine = false, this.owner, this.due});
   final String verb, line;
   final double score;
 
   /// Said with "I": the speaker does it.
   final bool mine;
+
+  /// The day it is due, when the promise itself names one.
+  final DateTime? due;
 
   /// The person it was asked of, when that is one of the meeting's names.
   final String? owner;
@@ -111,6 +114,15 @@ class _Talk {
   /// "sam" and "sam park" to "Sam Park".
   final Map<String, String> names = {};
   final Set<String> words = {};
+
+  /// The next passage is the same person with more to say.
+  bool goesOn(_Source source) {
+    if (source.turn + 1 >= meeting.turns.length) return false;
+    final next = meeting.turns[source.turn + 1];
+    return next['spk'] is num &&
+        '${(next['spk'] as num).toInt()}' == source.voice &&
+        '${next['text']}'.split(_whiteSpace).length > 8;
+  }
 
   /// What other people say in the [seconds] after [source], up to three passages. Null when nobody
   /// knows who is talking.
@@ -154,10 +166,10 @@ final _notNow = _pattern(
   r"(?:\b(?:if|when|whenever|unless|suppose|until|before|after|where|what|how|why|who|which|that|because|cause|once|than|whether|while|say|said|says|like|goes|go|told|tell|thinking|thought|not|don't|doesn't|didn't|never|as|so that|in case|used to|where|places|way|things?|stuff|all|everything|anything|time|times)[, ]*(?:(?:okay|oh|hey|well|yeah|yes|no|okay|so|now|then|just|do is|and),? *)?)$",
 );
 final _hypothetical = _pattern(
-  r"\b(?:if|suppose|imagine|let's say|say you|hypothetically|would have|used to|back then|in the past|for example|for instance|i was|he was|she was|they were|i remember|i thought|wish)\b",
+  r"\b(?:if|suppose|imagine|let's say|say you|hypothetically|turned into|would have|used to|back then|in the past|for example|for instance|i was|he was|she was|they were|i remember|i thought|wish)\b",
 );
 final _general = _pattern(
-  r"\b(?:every time|always|usually|typically|normally|anytime|each time|most of the time|sometimes|in general|whatever|any of|whoever|never)\b",
+  r"\b(?:every time|always|usually|typically|normally|anytime|each time|most of the time|sometimes|in general|at a certain point|in order (?:to|for)|whatever|any of|whoever|never)\b",
 );
 final _showing = _pattern(
   r"\b(?:screen|right here|over here|this one|that one|in here|on here|up here|down here|right there|over there|click|clicking|button|scroll|tab|drop-?down|this is|here's|you'll see|you see|real quick|real fast|right now|a second|one second|this right|slide|zoom)\b",
@@ -178,7 +190,8 @@ _Task? _task(_Source source, _Talk talk) {
   final text = source.text.replaceAll(_noises, '');
   final item = _actionItem.firstMatch(text);
   if (item != null && _topicWords(text.substring(item.end)).length >= 2 && !text.endsWith('?')) {
-    return _Task('', _taskLine(text.substring(item.end)), 9);
+    final line = _taskLine(text.substring(item.end));
+    return _Task('', line, 9, due: dueDayIn(line, talk.meeting.started));
   }
   _Task? best;
   for (final match in talk.ask.allMatches(text)) {
@@ -225,7 +238,7 @@ _Task? _judge(_Source source, String text, _Talk talk, RegExpMatch match) {
 
   var score = _reaches.hasMatch(verb) ? 3.0 : 1.5;
   score += switch (lead.split(' $verb').first) {
-    final l when l.startsWith("i'll") || l.startsWith('i will') => 2.0,
+    final l when l.startsWith("i'll") || l.startsWith('i will') => 2.2,
     final l when l.startsWith("i'm") || l.startsWith('i am') => 1.2,
     final l when l.startsWith('i can') || l.startsWith('i could') => .2,
     final l when l.startsWith('let me') => .2,
@@ -245,7 +258,9 @@ _Task? _judge(_Source source, String text, _Talk talk, RegExpMatch match) {
   if (subjects.isEmpty) score -= 1.2;
   final person = things.any(talk.words.contains) || _namedSomeone.hasMatch(object);
   if (person) score += 1.2;
-  if (dueDayIn(text, talk.meeting.started) != null) score += 1.6;
+  // "... and then we publish it on Friday" says nothing about when this is due.
+  final due = dueDayIn('$before $line', talk.meeting.started);
+  if (due != null) score += 1.6;
   if (owner != null) score += 1;
   if (talk.end - source.start < talk.end * .15) score += .6;
   final reply = talk.replies(source, seconds: 12, most: 1)?.firstOrNull;
@@ -259,7 +274,7 @@ _Task? _judge(_Source source, String text, _Talk talk, RegExpMatch match) {
   if (words.length > 24) score -= 1.2;
   if (before.split(_whiteSpace).length > 14) score -= .8;
   score -= .5 * _loose.allMatches(line).length.clamp(0, 4);
-  return score < _enough ? null : _Task(verb, line, score, mine: mine, owner: owner);
+  return score < _enough ? null : _Task(verb, line, score, mine: mine, owner: owner, due: due);
 }
 
 // "I will meet with the student": how it goes with anyone, more often than a task.
@@ -283,10 +298,10 @@ String? _addressed(String text, String before, _Talk talk) {
 
 // Where a promise stops and the talk goes on.
 final _runsOn = _pattern(
-  r"(?:[,;:—-]* (?:because|cause|but|until|say|so that|so (?:we|i|you|they|that|it|he|she|then|if|when)|and (?:then|so|what|who|how|when|where|i|we|you|they|he|she|it|that|this|if|just|see|say|make sure)|which|or (?:else|whatever|something|anything)|unless|since|you know|i mean|i think|i guess|if (?:you want|you need|you'd like|that's|possible|that)|i'll|i will|i can|we can|we could|you can|let me|let's|is that|does that|does it|sound good|would that|right\?|okay\?)\b|[;—]|, (?:right|okay|you know|uh|um|like|and|i|we|you|then|so|if|just|whatever|or|that|it|he|she|they|what|let|yeah|no|is|the|this|because|but)\b)",
+  r"(?:[,;:—-]* (?:because|cause|but|until|say|so that|so (?:we|i|you|they|that|it|he|she|then|if|when)|and (?:then|so|what|who|how|when|where|i|we|you|they|he|she|it|that|this|if|just|see|say|make sure)|which|or (?:else|whatever|something|anything)|unless|since|you know|i mean|i think|i guess|if (?:you want|you need|you'd like|that's|possible|that)|i'll|i will|i can|please|we can|we could|you can|let me|let's|is that|does that|does it|sound good|would that|right\?|okay\?)\b|[;—]|, (?:right|okay|you know|uh|um|like|and|i|we|you|then|so|if|just|whatever|or|that|it|he|she|they|what|let|yeah|no|is|the|this|because|but)\b)",
 );
 final _trail = _pattern(
-  r"(?:[, ]+(?:okay|right|please|you know|and|or|so|um|uh|as well|too|like|the|a|to|i|just|real quick|really quick|for sure|at least|or something|and stuff|and everything|if possible|but|with|is|then|actually|basically|though|probably|maybe|of|for|that|until|from|on|at|what|when|where|how|out|kind of|kind))+$",
+  r"(?:[, ]+(?:okay|right|please|you know|and|or|so|um|uh|as well|too|like|the|a|to|i|just|real quick|really quick|for sure|at least|or something|and stuff|and everything|if possible|but|with|is|then|actually|basically|though|probably|maybe|of|for|that|until|about|from|on|at|what|when|where|how|out|kind of|kind))+$",
 );
 
 String _taskLine(String text) {
@@ -299,7 +314,7 @@ String _taskLine(String text) {
 }
 
 final _noises = _pattern(r",? *\b(?:uh|um|uhm|er|you know|i mean|i guess)\b(?:,(?= )|(?=[ .!?]))");
-final _stutter = _pattern(r"\b(\w+(?:'\w+)?)(?:,? \1\b)+");
+final _stutter = _pattern(r"\b(\w+(?:'\w+)?(?: \w+(?:'\w+)?)?)(?:,? \1\b)+");
 final _doubled = {'had', 'that', 'very', 'really', 'no'};
 
 /// The sentence without its false start, noises and repeated words. Nothing is added or reordered.
@@ -510,12 +525,14 @@ Map<_Source, List<_Source>> _resolveOutcomes(
             firstRecipient != nextRecipient) {
           continue;
         }
-        if (terms.isEmpty ||
+        final due = tasks[source]!.due;
+        final sameDay = verb == earlierVerb && due != null && due == tasks[prior]!.due;
+        if (!sameDay && (terms.isEmpty ||
             terms.intersection(earlier).length < 2 ||
             terms.intersection(earlier).length * 2 <
                 (terms.length < earlier.length
                     ? terms.length
-                    : earlier.length)) {
+                    : earlier.length))) {
           continue;
         }
         final oldDate = _date.firstMatch(prior.text)?[0]?.toLowerCase();
@@ -535,8 +552,9 @@ Map<_Source, List<_Source>> _resolveOutcomes(
 }
 
 final _unknown = _pattern(
-  r"\b(?:i don't know|i'm not (?:sure|certain)|not sure (?:yet|about|if|what|how|who|when|where)|no idea|good question|(?:have|need) to (?:find out|figure (?:that|it) out|ask)|(?:let me|i'll|we'll|i can) (?:ask|find out|double check)|haven't (?:heard|decided|figured)|still waiting|to be determined|don't have an answer)\b",
+  r"\b(?:i don't know|i'm not (?:sure|certain)|not sure (?:yet|about|if|what|how|who|when|where)|no idea|(?:have|need) to (?:find out|figure (?:that|it) out|ask)|(?:let me|i'll|we'll|i can) (?:ask(?! you)|find out|double check)|haven't (?:heard|decided|figured)|still waiting|to be determined|don't have an answer)\b",
 );
+final _answered = _pattern(r"^(?:(?:uh|um|oh|well),? )*(?:yes|yep|no|nope|correct|exactly|right)\b");
 final _asksWell = _pattern(
   r"^(?:who|what|where|when|why|which|how|can|could|do|does|did|is|are|should|will|would|has|have|if|once|at what|for the|in the)\b",
 );
@@ -554,7 +572,8 @@ List<_Source> _openQuestions(List<_Source> asked, _Talk talk) {
     final words = text.split(_whiteSpace).length;
     final replies = talk.replies(source);
     final reply = replies?.join(' ') ?? '';
-    final nobodyKnew = _unknown.hasMatch(reply.length > 160 ? reply.substring(0, 160) : reply);
+    final first = replies?.where((text) => text.split(_whiteSpace).length > 2).firstOrNull ?? '';
+    final nobodyKnew = _unknown.hasMatch(first.length > 160 ? first.substring(0, 160) : first);
     if (!_isOpen(text) && !(nobodyKnew && words > 5 && _asksWell.hasMatch(_clean(text)))) continue;
     if (!stated && (words > 30 || _smallTalk.hasMatch(text))) continue;
     final about = source.terms.where((word) => !_vague.contains(word)).length;
@@ -563,10 +582,10 @@ List<_Source> _openQuestions(List<_Source> asked, _Talk talk) {
     if (stated) score += 2;
     if (replies != null && !stated) {
       // The same person going on, or an answer from someone else, closes it, unless they say they do not know.
-      if (source.rest > 12) continue;
+      if (source.rest > 12 || _answered.hasMatch(reply)) continue;
       if (nobodyKnew) {
         score += 3;
-      } else if (reply.split(_whiteSpace).length > 3) {
+      } else if (reply.split(_whiteSpace).length > 3 || talk.goesOn(source)) {
         continue;
       }
     }

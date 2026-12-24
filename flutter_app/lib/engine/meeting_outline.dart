@@ -306,7 +306,7 @@ double _likeness(List<Map<String, int>> slices, int at, int reach) {
 }
 
 final _outcome = _pattern(
-  r"\b(?:the (?:main |biggest |real |only )?(?:problem|issue|challenge|goal|risk|plan|solution|recommendation|priority|idea|difference|deadline|budget|next step)|we (?:need|have) to|the reason|because|in order to|responsible for|so that|starting|from now on|instead of|is due|costs?|requires?|depends on)\b",
+  r"\b(?:the (?:main |biggest |real |only )?(?:problem|issue|challenge|goal|risk|plan|solution|recommendation|priority|idea|difference|deadline|budget|next step)|we (?:need|have) to|the reason|in order to|responsible for|so that|starting|from now on|instead of|is due|costs?|requires?|depends on)\b",
 );
 // A sentence that points back at the one before it cannot be read on its own.
 final _pointsBack = _pattern(
@@ -316,14 +316,25 @@ final _pointsBack = _pattern(
 final _namesSubject = RegExp(
   r"^(?:(?:The|A|An|Our|We|We've|We're|Every|Each|All|Students|People|Staff|Teachers) |[A-Z][\w'-]+(?: [\w-]+){0,2} (?:is|are|was|has|have|needs?|will|can|starts?|ends?|costs?|goes|must)\b)",
 );
+final _hasVerb = _pattern(
+  r"\b(?:is|are|was|were|has|have|had|will|won't|can|can't|could|should|would|must|needs?|does|did|do|don't|doesn't|wants?|starts?|costs?|goes|gets?|makes?|takes?|works?|\w+ed)\b|'(?:s|re|ve|ll)\b",
+);
 final _loose = _pattern(
   r"\b(?:you know|i mean|kind of|sort of|like,|uh|um|whatever|stuff|thing|things|blah|gonna|wanna|or something|and everything|right here|over here|this one|that one|he|she|i|i'm|i'll|it|that|this|they|them|my|me|you|your|like|just|really|yeah|here|there|crazy)\b",
 );
 
-/// How well a sentence reads alone, 0 when it does not. [line] is the sentence without its false start.
-double _standing(_Source source, String line, Map<String, int> frequency, {bool short = false}) {
+/// How well a sentence reads alone, 0 when it does not, and the sentence without its false start.
+/// Worked out once: the key points and the parts both ask.
+(double, String) _standing(_Source source, Map<String, int> frequency, {bool short = false}) {
+  if (source.alone case final known?) return known;
+  if (source.text.endsWith('?') || source.terms.length < 2) return source.alone = (0, '');
+  final line = _tidyLine(source.text);
+  return source.alone = (_reads(source, line, frequency, short), line);
+}
+
+double _reads(_Source source, String line, Map<String, int> frequency, bool short) {
   final length = line.split(_whiteSpace).length;
-  if (line.endsWith('?') || length > 38 || length < (short ? 4 : 7) || _pointsBack.hasMatch(line)) return 0;
+  if (length > 38 || length < (short ? 4 : 7) || _pointsBack.hasMatch(line)) return 0;
   final subjects = source.terms.where((word) => !_vague.contains(word)).toList();
   if (subjects.length < 2) return 0;
   var weight = 0.0;
@@ -336,6 +347,7 @@ double _standing(_Source source, String line, Map<String, int> frequency, {bool 
   if (_rationale.hasMatch(line)) weight *= 1.15;
   if (_blocker.hasMatch(line) || _progress.hasMatch(line) || _symptom.hasMatch(line)) weight *= 1.2;
   if (_conditional.hasMatch(line)) weight *= .6;
+  if (!_hasVerb.hasMatch(line)) weight *= .5; // a list or a scrap, not a statement
   if (!RegExp(r'[.!]$').hasMatch(line)) weight *= .6; // cut off in the middle
   return weight / (1 + 2.5 * _loose.allMatches(line).length / length) * (length > 28 ? .7 : 1);
 }
@@ -352,8 +364,9 @@ double _standing(_Source source, String line, Map<String, int> frequency, {bool 
   var most = 0.0;
   for (var i = from; i < to; i++) {
     final source = sources[i];
-    final line = _tidyLine(source.text);
-    final score = _standing(source, line, frequency) * (about.any(source.terms.contains) ? 1.5 : 1);
+    final (alone, line) = _standing(source, frequency);
+    if (alone == 0) continue;
+    final score = alone * (about.any(source.terms.contains) ? 1.5 : 1);
     if (score > most && (_namesSubject.hasMatch(line) || _outcome.hasMatch(line))) (best, most) = ((source, line), score);
   }
   return best;
@@ -381,7 +394,7 @@ List<_Source> _keyPoints(List<_Source> pool, Map<String, int> frequency, int mos
       section = here;
     }
     if (used.containsAll(source.terms)) continue;
-    final score = _standing(source, _tidyLine(source.text), frequency, short: short);
+    final (score, _) = _standing(source, frequency, short: short);
     if (score > (best[here]?.$2 ?? 0)) best[here] = (source, score);
   }
   return [for (final found in best) ?found?.$1];
