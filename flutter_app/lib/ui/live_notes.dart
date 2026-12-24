@@ -33,7 +33,7 @@ class LiveNotes extends ChangeNotifier {
   String? get folder => _folder;
   String? _folder;
   double? _from; // when typing started: what was said then is what the note is about
-  String? _draft; // the unfinished note is saved too, under this id, so a crash loses at most a second
+  String? _draft; // the unfinished note is saved too, under this id, so a crash loses two seconds at most
   String _last = '', _saved = '';
   Timer? _saveSoon;
 
@@ -57,8 +57,8 @@ class LiveNotes extends ChangeNotifier {
   void _typed() {
     if (text.text == _last || _folder == null) return; // only the cursor moved
     _last = text.text;
-    _saveSoon?.cancel();
     if (_last.trim().isEmpty) {
+      _saveSoon?.cancel();
       _from = null;
       final draft = _draft;
       _draft = null;
@@ -66,7 +66,8 @@ class LiveNotes extends ChangeNotifier {
       return;
     }
     _from ??= recorder.seconds;
-    _saveSoon = Timer(const Duration(seconds: 1), () {
+    if (_saveSoon?.isActive ?? false) return; // not put off by typing on
+    _saveSoon = Timer(const Duration(seconds: 2), () {
       try {
         _save();
       } catch (_) {

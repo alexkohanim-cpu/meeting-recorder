@@ -86,7 +86,7 @@ class _RecordingPanelState extends State<RecordingPanel> {
           // On a phone the list of microphones is on another page.
           if (r.note.startsWith('No sound') && others.isNotEmpty)
             MenuAnchor(
-              menuChildren: [for (final (id, label) in others) MenuItemButton(onPressed: () => r.choose(id), child: Text(label))],
+              menuChildren: [for (final (id, label) in others) MenuItemButton(onPressed: () => r.choose(id), child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 220), child: Text(label)))],
               builder: (_, menu, _) => TextButton.icon(
                 style: TextButton.styleFrom(foregroundColor: ink, minimumSize: const Size(0, 48), padding: const EdgeInsets.only(right: 12)),
                 icon: const Icon(Icons.mic_none),
@@ -133,11 +133,12 @@ class _RecordingPanelState extends State<RecordingPanel> {
 
   /// The controls one under the other: a phone, or beside the notes on a phone turned on its side.
   Widget _controls(BuildContext context, {required bool large}) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Row(children: [
-          Expanded(flex: 3, child: _state(context)),
-          const SizedBox(width: 12),
-          Expanded(flex: 4, child: Align(alignment: Alignment.centerRight, child: _timer(context, right: true))),
-        ]),
+        if (large) ...[_state(context), _timer(context, right: false)] else
+          Row(children: [
+            Expanded(flex: 3, child: _state(context)),
+            const SizedBox(width: 12),
+            Expanded(flex: 4, child: Align(alignment: Alignment.centerRight, child: _timer(context, right: true))),
+          ]),
         const SizedBox(height: 8),
         _meter(),
         const SizedBox(height: 12),
@@ -246,7 +247,7 @@ class _RecordingPanelState extends State<RecordingPanel> {
           if (!wide) return page(controls: true);
           return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             SizedBox(
-              width: 320,
+              width: 340,
               child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(20, 12, 20, 12), child: _controls(context, large: scale > 1.3)),
             ),
             const VerticalDivider(width: 1),

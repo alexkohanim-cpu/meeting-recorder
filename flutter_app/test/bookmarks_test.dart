@@ -100,6 +100,16 @@ void main() {
     expect(metadata.readAsStringSync(), invalid);
   });
 
+  test('undo brings the same bookmark back; those of one moment keep their order', () {
+    final ids = [for (final note in ['One', 'Two', 'Three', 'Four']) addMeetingBookmark(folder.path, 5, note: note, document: 'https://example.com/agenda').id];
+    expect(readMeetingBookmarks(folder.path).map((b) => b.id), ids);
+    final removed = removeMeetingBookmark(folder.path, ids.last);
+    expect(readMeetingBookmarks(folder.path).map((b) => b.id), ids.take(3));
+    restoreMeetingBookmark(folder.path, removed);
+    expect(readMeetingBookmarks(folder.path).map((b) => b.id), ids);
+    expect(readMeetingBookmarks(folder.path).last.document, Uri.parse('https://example.com/agenda'));
+  });
+
   testWidgets('adds a bookmark and jumps to the captured audio position', (
     tester,
   ) async {
@@ -119,19 +129,28 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.text('Bookmarks'));
+    await tester.tap(find.text('My notes'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Bookmark current time'));
+    await tester.tap(find.text('Add a note'));
     await tester.pumpAndSettle();
     position = 25;
     await tester.enterText(
       find.widgetWithText(TextFormField, 'Note (optional)'),
       'Check the checklist',
     );
-    await tester.tap(find.text('Save bookmark'));
+    await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     expect(find.text('Check the checklist'), findsOneWidget);
     expect(updates, 1);
+    await tester.tap(find.byTooltip('Options for the note at 0:17'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Remove'));
+    await tester.pumpAndSettle();
+    expect(readMeetingBookmarks(folder.path), isEmpty);
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    expect(find.text('Check the checklist'), findsOneWidget);
+    expect(find.text('Undo'), findsNothing);
     await tester.tap(find.byTooltip('Play from 0:17'));
     await tester.pumpAndSettle();
     expect(jumped, 17.25);
@@ -153,16 +172,16 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.text('Bookmarks'));
+    await tester.tap(find.text('My notes'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Bookmark current time'));
+    await tester.tap(find.text('Add a note'));
     await tester.pumpAndSettle();
     canEdit = false;
-    await tester.tap(find.text('Save bookmark'));
+    await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     expect(
       find.text(
-        'Wait for the meeting to finish processing before editing bookmarks.',
+        'This meeting is still being worked on. Change your notes when it is done.',
       ),
       findsOneWidget,
     );
