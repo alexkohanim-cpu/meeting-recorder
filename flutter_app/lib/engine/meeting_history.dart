@@ -275,23 +275,33 @@ enum FollowUpGroup {
 /// How long a suggestion nobody kept, and a finished follow-up, stay on the list.
 const followUpDays = 30;
 
+/// Making a local date asks the system for the time zone, on Linux with a look at the disk. For the
+/// lines of a whole library that took longer than a frame, so the days are worked out once per [today].
+({DateTime today, DateTime start, DateTime oldest, DateTime monday})? _days;
+
 /// The group [item] is listed under, or null when it is too old to list. The week ends on Sunday.
 FollowUpGroup? followUpGroup(FollowUp item, DateTime today) {
-  final start = DateTime(today.year, today.month, today.day);
+  var days = _days;
+  if (days == null || days.today != today) {
+    final start = DateTime(today.year, today.month, today.day);
+    days = _days = (
+      today: today,
+      start: start,
+      oldest: DateTime(start.year, start.month, start.day - followUpDays),
+      monday: DateTime(start.year, start.month, start.day + 8 - start.weekday),
+    );
+  }
   if (item.done || item.suggested) {
     final since = item.done
         ? item.doneOn ?? item.meeting.started
         : item.meeting.started;
-    if (since.isBefore(DateTime(start.year, start.month, start.day - followUpDays))) {
-      return null;
-    }
+    if (since.isBefore(days.oldest)) return null;
     return item.done ? FollowUpGroup.done : FollowUpGroup.suggested;
   }
   final due = item.line.due;
   if (due == null) return FollowUpGroup.noDate;
-  if (due.isBefore(start)) return FollowUpGroup.overdue;
-  final monday = DateTime(start.year, start.month, start.day + 8 - start.weekday);
-  return due.isBefore(monday) ? FollowUpGroup.thisWeek : FollowUpGroup.later;
+  if (due.isBefore(days.start)) return FollowUpGroup.overdue;
+  return due.isBefore(days.monday) ? FollowUpGroup.thisWeek : FollowUpGroup.later;
 }
 
 /// [items] by group, in the order to work through them. [owner] and [text] narrow the list.
