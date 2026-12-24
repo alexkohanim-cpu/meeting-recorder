@@ -372,7 +372,7 @@ class _MicTestDialogState extends State<MicTestDialog> {
       content: SizedBox(
         width: 380,
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(verdict == null ? 'Talk normally for 5 seconds…' : 'Playing it back.'),
+          Text(verdict == null ? 'Talk normally for 5 seconds…' : samples.isEmpty ? 'Nothing was recorded.' : 'Playing it back.'),
           const SizedBox(height: 12),
           LevelMeter(level: level),
           if (verdict != null) ...[

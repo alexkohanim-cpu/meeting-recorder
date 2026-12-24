@@ -6,6 +6,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import '../engine/names_list.dart';
+import '../engine/plain_error.dart';
 import '../engine/voices.dart' as voices;
 import '../sync/voice_sync.dart';
 
@@ -37,7 +38,7 @@ class _NamesDialogState extends State<NamesDialog> {
         final fresh = addNames(names, p.basename(path));
         notes.add('${p.basename(path)}: ${names.length} name${names.length == 1 ? '' : 's'}, $fresh new');
       } catch (e) {
-        notes.add('${p.basename(path)}: could not read it ($e)');
+        notes.add(plainError('No names were added from ${p.basename(path)}.', e, next: 'Save the list as a .txt or .csv file, then add it again.'));
       }
     }
     setState(() => message = notes.join('\n'));

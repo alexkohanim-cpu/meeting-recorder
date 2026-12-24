@@ -207,6 +207,21 @@ void main() {
       expect(r.busy, isFalse);
     });
 
+    test('a microphone that does not start says what to do, not what the system said', () async {
+      final mic = _Mic()..broken = true, r = Recorder(recorder: mic, closeToPause: true);
+      addTearDown(r.dispose);
+      expect(await r.start(notes.path),
+          'Could not start recording. Check that a microphone is connected and no other app is using it, then press Record again.');
+      expect((await r.testMic()).$2, startsWith('The microphone did not start. Connect it again'));
+      mic.broken = false;
+      await r.start(notes.path);
+      await r.pause();
+      mic.broken = true;
+      await r.resume();
+      expect(r.note, 'Could not start the microphone again. Press Resume to try once more, or Stop to keep what is recorded.');
+      await r.stop();
+    });
+
     test('a microphone stream that dies is opened again', () async {
       final mic = _Mic(), r = Recorder(recorder: mic, closeToPause: false);
       await r.start(notes.path);

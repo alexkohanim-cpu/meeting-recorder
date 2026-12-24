@@ -13,6 +13,7 @@ import '../engine/job.dart';
 import '../engine/library.dart';
 import '../engine/library_index.dart';
 import '../engine/library_search.dart';
+import '../engine/plain_error.dart';
 import '../engine/preview_text.dart';
 import '../engine/meeting_notes.dart' show meetingNotesSourceDigest;
 import '../engine/preview.dart';
@@ -411,8 +412,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (!mounted) return;
     setState(() {
       jobs.remove(m.id);
-      if (error != null) errors[m.id] = error;
+      if (error != null && kind == JobKind.transcribe) errors[m.id] = error;
     });
+    // A finished meeting has no place for it: its transcript is shown as it was.
+    if (error != null && kind != JobKind.transcribe) toast('${m.title}: $error');
     refresh();
     meetingSync?.soon();
     unawaited(_summaries.look());
@@ -472,8 +475,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (!mounted) return;
       setState(() {
         jobs.remove(m.id);
-        errors[m.id] = e is StateError ? e.message : '$e';
       });
+      toast(plainError('${pth.basename(source)} could not be read.', e, next: _playsElsewhere));
       return;
     }
     if (!mounted) return;
@@ -543,7 +546,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         }
       });
     } catch (e) {
-      debugPrint('Speech models: $e');
+      debugPrint('Speech models: ${e.runtimeType}');
       modelError = 'The download did not finish. Check the internet connection and the free space on this device. '
           'Then press Download models again: it continues where it stopped.';
     }
@@ -610,6 +613,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         ),
       );
 
+  static const _playsElsewhere = 'Check that it plays in another app, then add it again.';
+
   Future<void> importFiles() async {
     final p = paths;
     if (p == null || allJob != null) return;
@@ -627,14 +632,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       try {
         added.add(await importRecording(source, p.notes, native: systemDecode));
       } catch (e) {
-        failed.add('${pth.basename(source)}: ${e is StateError ? e.message : e}');
+        failed.add(plainError('${pth.basename(source)} could not be read.', e, next: _playsElsewhere));
       }
       if (!mounted) return;
     }
     setState(() => allJob = null);
     await refresh();
     if (!mounted) return;
-    if (failed.isNotEmpty) toast('Could not read ${failed.join('; ')}');
+    if (failed.isNotEmpty) toast(failed.join('\n'));
     for (final folder in added) {
       final m = meetings.where((x) => x.folder == folder).firstOrNull;
       if (m == null || !mounted) continue;

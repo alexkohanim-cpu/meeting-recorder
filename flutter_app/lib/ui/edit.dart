@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import '../engine/library.dart';
 import '../engine/naming.dart';
+import '../engine/plain_error.dart';
 import 'package:path/path.dart' as pth;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -33,7 +34,7 @@ String? renameSpeaker(String folder, int spk, String name) {
     render(folder);
     return null;
   } catch (e) {
-    return 'Could not save the name: $e';
+    return plainError('The name was not saved.', e);
   }
 }
 
@@ -46,7 +47,7 @@ String? moveWords(String folder, int first, int last, {int? spk, String? name}) 
     render(folder);
     return null;
   } catch (e) {
-    return 'Could not change the speaker: $e';
+    return plainError('The speaker was not changed.', e);
   }
 }
 
@@ -248,7 +249,7 @@ class _VoicesDialogState extends State<VoicesDialog> {
         setState(() => message = 'Saved $people voice${people == 1 ? '' : 's'} as $name. Import it on the other device.');
       }
     } catch (e) {
-      setState(() => message = 'Could not export: $e');
+      setState(() => message = plainError('The voices were not exported.', e));
     }
   }
 
@@ -267,10 +268,10 @@ class _VoicesDialogState extends State<VoicesDialog> {
           : 'Added ${r.people} new ${r.people == 1 ? 'person' : 'people'}, ${r.added} more meeting'
               '${r.added == 1 ? '' : 's'} of voice${r.names > 0 ? ' and ${r.names} name${r.names == 1 ? '' : 's'}' : ''}.'
               '${r.kept > 0 ? ' ${r.kept} already here were kept as they are.' : ''}');
-    } on FormatException catch (e) {
-      setState(() => message = e.message);
+    } on FormatException {
+      setState(() => message = 'There are no voices in that file. Choose the .zip file that Export made on the other device.');
     } catch (e) {
-      setState(() => message = 'Could not import: $e');
+      setState(() => message = plainError('The voices were not imported.', e));
     }
   }
 
@@ -347,7 +348,7 @@ class _VoicesDialogState extends State<VoicesDialog> {
               final now = voices.setLibraryDir(dir);
               setState(() => message = 'The voice library is now in $now.');
             } catch (e) {
-              setState(() => message = 'Could not move it: $e');
+              setState(() => message = plainError('The voices stay where they were.', e, next: 'Choose another folder.'));
             }
           },
         ),

@@ -4,10 +4,10 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart' show ChangeNotifier;
 
 import '../engine/meeting_sync.dart';
+import '../engine/plain_error.dart';
 import '../ui/settings.dart';
 import 'google_auth.dart';
 import 'meeting_activity.dart';
-import 'google_drive.dart' show DriveException;
 import 'google_meetings.dart';
 
 /// Google authentication is shared with voice sync. Consent to send meeting content is
@@ -219,15 +219,15 @@ class MeetingSyncController extends ChangeNotifier {
   }
 
   String _message(Object error) {
-    if (error is FormatException) return error.message;
+    if (error is FormatException && error.message.contains('Google account')) return error.message;
     if (error is StateError && error.message.contains('sign in')) {
       return 'Sign in to Google Drive again to continue syncing.';
     }
-    if (error is DriveException) return error.message;
     if (error is TimeoutException) return 'The transfer timed out. Keep Meeting Recorder open and try Sync now.';
     if (error is FileSystemException) {
-      return 'A local meeting file is unavailable. Free space or close other Recorder windows, then retry.';
+      return plainError('A meeting on this device could not be read or saved.', error,
+          next: 'Close other Recorder windows, then press Sync now.');
     }
-    return 'Meeting sync could not finish. Check the connection and Google Drive access, then retry.';
+    return plainError('Not all meetings were synced.', error, next: 'Check the internet, then press Sync now.');
   }
 }
