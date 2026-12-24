@@ -90,7 +90,7 @@ void main() {
       addTearDown(tester.view.reset);
       await open(tester, many, text: 2, brightness: brightness);
       expect(tester.takeException(), isNull);
-      await tester.scrollUntilVisible(find.textContaining('Nothing leaves this computer'), 100, scrollable: find.byType(Scrollable).last);
+      await tester.scrollUntilVisible(find.textContaining('not sent anywhere'), 100, scrollable: find.byType(Scrollable).last);
       expect(tester.takeException(), isNull);
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
