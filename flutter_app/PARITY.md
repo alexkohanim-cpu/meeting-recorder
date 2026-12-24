@@ -25,7 +25,8 @@ Status: ✅ done and checked · 🔎 built, not yet checked on a device · 🔨 
 | Live preview transcript while recording, with live names | capture.preview, _live_names, voices.LiveNames | ✅ engine (77 s recording streamed through both apps: identical lines and names; tool/preview_check.dart); on screen 🔎 |
 | Long recordings: a call or another app taking the mic shows on screen and recording goes on after it; a mic stream that dies is reopened; full storage pauses with a message. Android listens on when another app plays sound (a call there records silence, and the silence warning says so) | capture.Recording._run_mic (reopens the mic) | 🔎 unit tests with a made-up mic (test/long_recording_test.dart); a real call not yet tried |
 | Live preview gives its memory back at Stop, and rests while the app is in the background (phones, tablets) | capture.preview | ✅ Linux: about 0.3 GB after each of six recordings (3.7 GB after three before). Flutter-only; the transcript does not use the preview |
-| Recording screen: state, time, meter and Stop beside the live text (above it on a phone); a strip with time and Stop while another meeting is open | app.py's recording view | Flutter layout ✅ widget tests from a small phone to a desktop, also with doubled text (test/recording_screen_test.dart); on devices 🔎 |
+| Recording screen: state, time, meter and Stop above the live text and your notes; a strip with time and Stop while another meeting is open | app.py's recording view | Flutter layout ✅ widget tests from a small phone to a desktop, also with doubled text (test/recording_screen_test.dart, live_notes_test.dart); on devices 🔎 |
+| Notes typed while recording, Mark this moment (Ctrl+M; ⌘⇧M on a Mac) | (Flutter only) | Kept as the meeting's bookmarks, so 0.3 and 0.4 show them too. A note has the time typing began; what is being typed is saved every two seconds, so a crash loses little (test/live_notes_test.dart); on devices 🔎 |
 | A recording cut short says so at the next start | app.py marks it Unfinished | Flutter-only card; `recording-log.jsonl` in the meeting folder keeps times and memory use, no words or names, and is not synced |
 | iPad: keeps recording with the screen locked or in another app (mixWithOthers), background transcription task | ios/ (Swift) | ✅ background transcription checked on an iPad 2026-12-06 (iPadOS shows progress while in another app); recording in other apps 🔎 |
 
@@ -33,12 +34,13 @@ Status: ✅ done and checked · 🔎 built, not yet checked on a device · 🔨 
 
 | Feature | Desktop reference | Status |
 | --- | --- | --- |
-| Automatic topic titles, outcome summaries, linked evidence, recap templates and export | Flutter meeting notes UI | Flutter-only. Uses the saved transcript; no change to speech recognition. |
-| Timestamped bookmarks and document links | Flutter recording and playback UI | Flutter-only. Uses the existing audio timeline. |
-| Series, follow-up history, and passage search across meetings | Flutter library UI | Flutter-only. Stores optional metadata in the existing meeting sync format. |
-| Spelling corrections with original word timings | Flutter transcript editor | Flutter-only. Saves the shared transcript format and keeps an original backup. |
+| Quick summary written by itself after the transcript: follow-ups with owner and due day, decisions, open questions, key points, topics, time per speaker, title; copied as plain text | Flutter meeting notes UI | Flutter-only: rules over the saved transcript (`engine/meeting_notes.dart`, `recap_outcomes.dart`, `meeting_outline.dart`, `due_days.dart`), no change to speech recognition. Each line plays the moment it was said; follow-ups are suggestions until someone keeps them. Summaries by an earlier version are written again, up to 60 days back while the app is idle and otherwise when opened. What someone edited, ticked, added or removed stays (test/summary_rules_test.dart, keep_edits_test.dart, summary_upkeep_test.dart, summary_screen_test.dart) |
+| Fuller summary by a language model already in Ollama on this computer | Flutter summary view | Flutter-only and optional; computers only. Talks to 127.0.0.1 and refuses cloud models. Lines whose words, numbers, days or names are not in the transcript are dropped. Never during a recording (test/ollama_recap_test.dart, summary_queue_test.dart, against a made-up Ollama). The llama.cpp route (`MEETING_LLAMA_COMPLETION`, Linux and macOS) is used when no model is chosen |
+| My notes: marked moments and notes with their time, links and files; a box on the summary that saves while typing | Flutter recording and playback UI | Flutter-only. Uses the existing audio timeline. |
+| Follow-ups of all meetings by due day and person; Related meetings: a series and what is still open from its earlier meetings | Flutter library UI | Flutter-only. Stores optional metadata in the existing meeting sync format. Follow-ups an earlier version carried into a meeting are still listed there (test/follow_ups_test.dart, meeting_history_test.dart). |
+| The "…" menu on a passage: copy with name and time, add to follow-ups, decisions or my notes, correct words with the original timings | Flutter transcript editor | Flutter-only. Corrections save the shared transcript format and keep an original backup (test/transcript_test.dart). |
 | Calendar matching from local iCalendar invitations | Flutter calendar matching | Flutter-only. Confirm each match and optionally use the calendar title or recurring series. |
-| Attached documents and images, optionally linked to bookmarks | Flutter attachments | Flutter-only. Uses checksum-addressed blobs compatible with version 1 meeting sync. |
+| Attached documents and images, optionally linked to a note | Flutter attachments | Flutter-only. Uses checksum-addressed blobs compatible with version 1 meeting sync. |
 | Answers citing passages across meetings | Flutter reference search | Flutter-only. Summarizes evidence on the device and shows related passages when an answer is unresolved. |
 
 ## Transcribing
@@ -53,7 +55,7 @@ Status: ✅ done and checked · 🔎 built, not yet checked on a device · 🔨 
 | Introductions ("I'm Sam") anchor a name; names-list spelling | intros.py, engine.apply_intros, introduce | ✅ engine |
 | transcript.md with asides [Name: Yeah.] | engine.render, tidy.layout | ✅ engine (byte-identical) |
 | Redo speakers (with People), keeping words and typed names | engine.respeak | ✅ engine (a real 1-hour meeting: transcript.json and transcript.md identical to Python, voice print arrays identical; tool/respeak_check.dart); button in the meeting view 🔎 |
-| Unfinished → Finish transcript; failure shows the error, Try again, engine.log | app.show_error, retry | 🔎 |
+| Unfinished ("No transcript yet" in the Flutter list) → Finish transcript; failure shows the error, Try again, engine.log | app.show_error, retry | 🔎 |
 | Transcribe a file (zip, m4a, mp3, wav, flac, ogg, opus, aac, webm, mp4) | engine.import_file, decode_audio | ✅ Linux: ffmpeg gives samples identical to PyAV (78,505,984 samples of an 82-min Pixel Recorder .zip; tool/import_check.dart), GStreamer when there is no ffmpeg; several files at once; a Pixel .zip's recording (the desktop's import cannot open a .zip). 🔎 Windows (Media Foundation), macOS and iPad (AVFoundation): integration_test/import_test.dart with MEETING_DECODER=system |
 | Add 2nd recording of the same meeting (align, fuse words, seat prints) | combine.py, engine.combine | ✅ engine steps on a real 72-min meeting recorded on a phone and a laptop: lag and rate identical, warp bit-identical, frame choice identical, seat prints bit-identical, 13,558/13,558 words same speaker. The whole run with the models on the same meeting: transcript.json (13,571 words, times, speakers, all 7 names) and transcript.md identical, voice print arrays identical (the .npz files differ only in deflate bytes: Dart ships Chromium's zlib). Button 🔎. Writes second.wav (Python: second.flac; nothing reads it) |
 
@@ -61,17 +63,18 @@ Status: ✅ done and checked · 🔎 built, not yet checked on a device · 🔨 
 
 | Feature | Desktop reference | Status |
 | --- | --- | --- |
-| Meetings grouped Today / This week / Earlier, status pills | library.group_of, app.rebuild_list | ✅ |
-| Search titles, dates, names and words, with the matching sentence shown | library.SearchIndex, MeetingRow.set_snippet | 🔎 |
-| Rename the meeting (click the title) | app.commit_title | 🔎 |
-| Speaker chips: name a speaker, Confirm a "?" suggestion, tooltip with score and introduction quote | app.fill_chips, rename_popup, rename_speaker | 🔎 |
-| Click a passage's name: give it to someone else, Same as before / Same as after, type a new name | app.speaker_picker, move_words | 🔎 |
-| Select words, right-click, Who said these words… | app.pick_speaker_for_selection | 🔎 (right-click the first and the last word) |
+| Meetings under headings, with a status only while there is something to know | library.group_of (Today / This week / Earlier), app.rebuild_list | ✅ Flutter-only: Today, Yesterday, This week, Last week, then months, because Earlier put months of meetings in one heap; a summary line and the open follow-ups in each row (test/library_list_test.dart) |
+| Search titles, dates, names and words, with the matching sentence shown | library.SearchIndex, MeetingRow.set_snippet | 🔎 Flutter-only: also summaries and the My notes box; Enter or a click opens the meeting at that sentence (test/library_list_test.dart, home_page_test.dart) |
+| Find words in the open transcript: count, next, previous | (Flutter only) | Widget tests (test/transcript_test.dart); on devices 🔎 |
+| Rename the meeting (click the title; the pencil beside it in the Flutter app) | app.commit_title | 🔎 |
+| Speaker chips: name a speaker, Confirm a "?" suggestion, tooltip with score and introduction quote | app.fill_chips, rename_popup, rename_speaker | 🔎 Flutter: a click shows the score and their longest passages to listen to; the introduction quote is not shown yet |
+| Give a passage to someone else, Same as before / Same as after, type a new name | app.speaker_picker, move_words (click the passage's name) | 🔎 Flutter: "…" > Someone else said this |
+| Give only some words to someone else | app.pick_speaker_for_selection (select, right-click, Who said these words…) | 🔎 Flutter: "…" > Someone else said part of this, then click the first and the last word |
 | Each fix teaches the voice library | voices.learn, app.learn_voices | 🔎 |
 | Playback: play from a passage's time, click any word to play from it | app.play_from, on_transcript_click | ✅ (Linux) |
 | Word highlight while playing, transcript follows until you scroll away | app.light_word, on_screen | 🔎 |
-| Seek bar, playback follows the system's output device | Player | 🔎 (seek bar; following a newly connected output not yet) |
-| Copy (Ctrl+C) | app.copy_transcript | 🔎 |
+| Seek bar, playback follows the system's output device | Player | 🔎 (seek bar; following a newly connected output not yet). Flutter-only: at the bottom of every page of a meeting, 10 seconds back or forward, speed up to 2x, Space and the arrow keys (test/transcript_test.dart) |
+| Copy (Ctrl+C) | app.copy_transcript | 🔎 Flutter: Copy transcript in the meeting's menu; no Ctrl+C yet |
 | Voices… > Export / Import: the library as one zip, merged on import (adds only; the Names list is merged) | (Flutter only so far) | ✅ round trip of a real 21-person library byte for byte (tool/voice_export_check.dart) |
 | Share (phones, iPad): transcript as text + .md, optionally the recording, to the share sheet | (Flutter only: the desktop has Open folder) | 🔨 to try on the Pixel |
 | Delete (to the Trash), Open folder | app.delete_meeting, open_notes | 🔎 |
@@ -80,7 +83,7 @@ Status: ✅ done and checked · 🔎 built, not yet checked on a device · 🔨 
 | Voices…: people with meetings and minutes, Forget, Use another folder… | voices.people, forget, set_library_dir | 🔎 |
 | Names list (staff-names.json: spelling, name completion when typing); Names list… imports a plain list, roster or Teams/Zoom attendance report | voices.staff_names, parse_names, app.show_names, app.name_completer | ✅ parse_names identical on test/names_list_test.dart; dialog 🔎 |
 | Single instance, remembered window size | app.single_instance, save_state | ⬜ |
-| Ctrl+F search | app.focus_search | 🔎 |
+| Ctrl+F search | app.focus_search | 🔎 Flutter: Ctrl+K searches all meetings; Ctrl+F the open transcript, or all meetings when none is open |
 
 ## Platforms
 
@@ -115,6 +118,6 @@ Drive folder and does not change the Python reference transcription engine.
 
 The installed app can use a recurring voice without asking for confirmation. This is a presentation and recap policy on top of the unchanged Python-compatible scores. A match needs 30 seconds over three stretches, two other confirmed meetings with similarity at least 0.78 each, a top-two mean of 0.84 and a 0.12 lead over alternatives, including speakers already named. These are similarity thresholds, not calibrated probabilities. The optional automaticNames field is additive. The guessed score remains so older clients and both learning paths cannot treat predictions as human training data. A correction clears the automatic label.
 
-The optional desktop language model runs after transcription in the Flutter
-summary view. It only generates recap metadata. It does not alter engine
-output, audio, speaker identification or the Python reference transcript.
+The optional language models (Ollama or llama.cpp) run after transcription, on computers only. They
+write only the summary in the meeting's metadata. They do not alter engine output, audio, speaker
+identification or the Python reference transcript.
