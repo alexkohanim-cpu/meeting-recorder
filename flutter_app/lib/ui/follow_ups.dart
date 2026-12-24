@@ -200,7 +200,7 @@ class _FollowUpsPageState extends State<_FollowUpsPage> {
         due: answer.due,
         approved: true,
       ),
-      'Saved',
+      item.suggested ? 'Saved and kept' : 'Saved',
     );
   }
 

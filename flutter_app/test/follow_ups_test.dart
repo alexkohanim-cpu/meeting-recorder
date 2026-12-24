@@ -151,6 +151,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(saved(garden, 'Print the map').toJson(), line('Print the map', kept: false).toJson());
     expect(find.text('Suggested (1)'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Edit'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'What to do'), 'Print two maps');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect((saved(garden, 'Print the map').text, saved(garden, 'Print the map').approved), ('Print two maps', true));
+    expect(find.text('Saved and kept'), findsOneWidget);
+    expect(find.text('No date (1)'), findsOneWidget);
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    expect(saved(garden, 'Print the map').toJson(), line('Print the map', kept: false).toJson());
   });
 
   testWidgets('folds a long list of suggestions, and filters by person and words', (tester) async {

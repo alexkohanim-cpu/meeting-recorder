@@ -99,7 +99,10 @@ class FollowUpTile extends StatelessWidget {
       ),
     );
     final keep = FilledButton.tonal(onPressed: onKeep, child: const Text('Keep'));
-    final remove = TextButton(onPressed: onRemove, child: const Text('Remove'));
+    final others = [
+      if (onRemove != null) TextButton(onPressed: onRemove, child: const Text('Remove')),
+      if (onEdit != null) IconButton(onPressed: onEdit, icon: const Icon(Icons.edit_outlined, size: 20), tooltip: 'Edit'),
+    ];
     // The whole text opens the moment it was said: a bigger target than the time alone.
     final words = onOpen == null
         ? text
@@ -136,7 +139,11 @@ class FollowUpTile extends StatelessWidget {
                           words,
                           Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 8),
-                            child: Wrap(spacing: 8, children: [keep, if (onRemove != null) remove]),
+                            child: Wrap(
+                              spacing: 8,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [keep, ...others],
+                            ),
                           ),
                         ],
                       )
@@ -145,7 +152,7 @@ class FollowUpTile extends StatelessWidget {
               if (suggested && beside) ...[
                 const SizedBox(width: 8),
                 keep,
-                if (onRemove != null) remove,
+                ...others,
               ],
               if (!suggested && (onEdit != null || onRemove != null))
                 PopupMenuButton<VoidCallback>(

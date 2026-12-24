@@ -325,6 +325,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
       today: DateTime.now(),
     );
     if (given == null) return; // saved also when this page went away under the dialog (a turned phone)
+    final suggested = line != null && !line.approved;
     change(
       line == null
           ? () => addMeetingNote(
@@ -343,6 +344,9 @@ class _MeetingSummaryState extends State<MeetingSummary> {
                 approved: true,
               ),
             ),
+      // The line moves up to the kept ones: say so.
+      said: suggested ? 'Saved and kept' : null,
+      back: suggested ? () => put(line.id, (_) => line) : null,
     );
   }
 

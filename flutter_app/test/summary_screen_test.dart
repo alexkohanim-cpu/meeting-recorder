@@ -210,6 +210,25 @@ void main() {
     expect(find.text('2 open'), findsOneWidget);
   });
 
+  testWidgets('a wrong suggestion is corrected in one step, and that keeps it, with Undo', (tester) async {
+    save(write());
+    final before = one(4).toJson();
+    await show(tester);
+    await tester.tap(find.byTooltip('Edit'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'What to do'), 'Print ten posters');
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Jordan Lee'));
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect((one(4).text, one(4).owner, one(4).approved), ('Print ten posters', 'Jordan Lee', true));
+    expect(find.text('Saved and kept'), findsOneWidget);
+    expect(find.text('2 open'), findsOneWidget);
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    expect(one(4).toJson(), before);
+    expect(find.text('1 open'), findsOneWidget);
+  });
+
   testWidgets('many suggestions are folded so the decisions stay in reach', (tester) async {
     final meeting = write();
     save(meeting);
