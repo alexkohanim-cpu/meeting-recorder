@@ -158,6 +158,8 @@ void main() {
       expect(at(null), 'http://127.0.0.1:11434');
       expect(at('localhost:5000'), 'http://127.0.0.1:5000');
       expect(at('http://[::1]:5000'), 'http://[::1]:5000');
+      // Ollama listens on every address of this computer: this one is among them, on the same port.
+      expect([at('0.0.0.0:5000'), at(':5000'), at('[::]:5000')], ['http://127.0.0.1:5000', 'http://127.0.0.1:5000', 'http://[::1]:5000']);
       for (final other in ['0.0.0.0', '192.0.2.10:11434', 'https://ollama.example.com', '127.0.0.1.example.com', 'localhost@192.0.2.10', '???']) {
         expect(at(other), 'http://127.0.0.1:11434', reason: other);
       }

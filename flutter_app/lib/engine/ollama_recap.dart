@@ -70,7 +70,11 @@ class Ollama {
     if (text.isEmpty) return fallback;
     final uri = Uri.tryParse(text.contains('://') ? text : 'http://$text');
     if (uri == null || uri.scheme != 'http') return fallback;
-    final name = uri.host.toLowerCase() == 'localhost' ? '127.0.0.1' : uri.host;
+    final name = switch (uri.host.toLowerCase()) {
+      'localhost' || '0.0.0.0' || '' => '127.0.0.1', // listening on every address includes this one
+      '::' => '::1',
+      final other => other,
+    };
     if (name != '127.0.0.1' && name != '::1') return fallback;
     return Uri(scheme: 'http', host: name, port: uri.hasPort ? uri.port : 11434);
   }
