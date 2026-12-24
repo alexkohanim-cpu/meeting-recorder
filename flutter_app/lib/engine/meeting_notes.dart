@@ -5,6 +5,8 @@ import 'package:crypto/crypto.dart';
 import 'library.dart';
 import 'meeting_metadata.dart';
 
+export 'summary_export.dart';
+
 part 'recap_outcomes.dart';
 
 enum MeetingNotesTemplate {
@@ -35,6 +37,7 @@ enum MeetingNoteKind {
 }
 
 const _notesKey = 'recorderNotes';
+const _keep = Object();
 
 class MeetingNoteExcerpt {
   const MeetingNoteExcerpt({
@@ -48,6 +51,10 @@ class MeetingNoteExcerpt {
     this.relatedStarts = const [],
     this.approved = false,
     this.hasSource = true,
+    this.owner,
+    this.due,
+    this.added = false,
+    this.removed = false,
   });
 
   final String id;
@@ -63,15 +70,35 @@ class MeetingNoteExcerpt {
   /// A reviewed note can outlive its passage after retranscription.
   final bool hasSource;
 
+  /// Who does it: a confirmed speaker's own promise, or the name someone typed.
+  final String? owner;
+
+  /// The day it is due (no time of day).
+  final DateTime? due;
+
+  /// Typed by hand, or picked from the transcript: not something the app found.
+  final bool added;
+
+  /// Taken off the summary by hand. Kept, so writing the summary again does not bring it back.
+  final bool removed;
+
   String get text => editedText ?? summary ?? sourceText;
 
+  /// Someone changed, tracked, added or removed this line: writing the summary again keeps it.
+  bool get touched => editedText != null || approved || added || removed;
+
+  /// [owner] and [due] take null to clear them; leave them out to keep what is there.
   MeetingNoteExcerpt copyWith({
+    MeetingNoteKind? kind,
     String? editedText,
     bool? approved,
     bool? hasSource,
+    bool? removed,
+    Object? owner = _keep,
+    Object? due = _keep,
   }) => MeetingNoteExcerpt(
     id: id,
-    kind: kind,
+    kind: kind ?? this.kind,
     sourceText: sourceText,
     start: start,
     speaker: speaker,
@@ -80,6 +107,10 @@ class MeetingNoteExcerpt {
     relatedStarts: relatedStarts,
     approved: approved ?? this.approved,
     hasSource: hasSource ?? this.hasSource,
+    owner: identical(owner, _keep) ? this.owner : owner as String?,
+    due: identical(due, _keep) ? this.due : due as DateTime?,
+    added: added,
+    removed: removed ?? this.removed,
   );
 
   Map<String, Object?> toJson() => {
@@ -99,14 +130,16 @@ class MeetingNoteExcerpt {
     if (editedText != null) 'editedText': editedText,
     if (approved) 'approved': true,
     if (!hasSource) 'hasSource': false,
+    if (owner != null) 'owner': owner,
+    if (due != null) 'due': isoDay(due!),
+    if (added) 'added': true,
+    if (removed) 'removed': true,
   };
 
   factory MeetingNoteExcerpt.fromJson(Map<String, dynamic> json) =>
       MeetingNoteExcerpt(
         id: json['id'] as String,
-        kind: MeetingNoteKind.values.byName(
-          (json['outcome'] ?? json['kind']) as String,
-        ),
+        kind: _kindNamed(json['outcome'] ?? json['kind']),
         summary: json['summary'] as String?,
         relatedStarts: [
           for (final n in (json['relatedStarts'] as List? ?? []))
@@ -118,7 +151,59 @@ class MeetingNoteExcerpt {
         editedText: json['editedText'] as String?,
         approved: json['approved'] == true,
         hasSource: json['hasSource'] != false,
+        owner: json['owner'] is String ? json['owner'] as String : null,
+        due: json['due'] is String ? parseDay(json['due'] as String) : null,
+        added: json['added'] == true,
+        removed: json['removed'] == true,
       );
+}
+
+/// A category a newer version added reads as a general note instead of losing the whole summary.
+MeetingNoteKind _kindNamed(Object? name) =>
+    MeetingNoteKind.values.where((kind) => kind.name == name).firstOrNull ??
+    MeetingNoteKind.overview;
+
+/// 2026-12-23: how a due day is stored.
+String isoDay(DateTime day) =>
+    '${day.year.toString().padLeft(4, '0')}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
+
+DateTime? parseDay(String value) {
+  final parts = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(value);
+  if (parts == null) return null;
+  final day = DateTime(
+    int.parse(parts[1]!),
+    int.parse(parts[2]!),
+    int.parse(parts[3]!),
+  );
+  return isoDay(day) == value ? day : null;
+}
+
+/// One part of the meeting: what it was about and where it starts.
+class MeetingTopic {
+  const MeetingTopic({required this.title, required this.start, this.summary});
+
+  final String title;
+  final double start;
+  final String? summary;
+
+  Map<String, Object?> toJson() => {
+    'title': title,
+    'start': start,
+    if (summary != null) 'summary': summary,
+  };
+
+  static MeetingTopic? fromJson(Object? json) {
+    if (json is! Map || json['title'] is! String || json['start'] is! num) {
+      return null;
+    }
+    final start = (json['start'] as num).toDouble();
+    if (!start.isFinite || start < 0) return null;
+    return MeetingTopic(
+      title: json['title'] as String,
+      start: start,
+      summary: json['summary'] is String ? json['summary'] as String : null,
+    );
+  }
 }
 
 class MeetingNotes {
@@ -128,6 +213,9 @@ class MeetingNotes {
     required this.excerpts,
     this.suggestedTitle,
     this.personalNotes = '',
+    this.overview,
+    this.topics = const [],
+    this.model,
   });
 
   final String sourceDigest;
@@ -136,11 +224,27 @@ class MeetingNotes {
   final String? suggestedTitle;
   final String personalNotes;
 
+  /// Two or three sentences on what the meeting was for and what came of it (a language model only).
+  final String? overview;
+
+  /// The meeting's parts in order, to see what was covered and jump there.
+  final List<MeetingTopic> topics;
+
+  /// The local language model that wrote this; null for the app's own quick summary.
+  final String? model;
+
+  /// What the summary shows: everything except lines someone removed.
+  Iterable<MeetingNoteExcerpt> get shown =>
+      excerpts.where((entry) => !entry.removed);
+
+  Iterable<MeetingNoteExcerpt> ofKind(MeetingNoteKind kind) =>
+      shown.where((entry) => entry.kind == kind);
+
   /// Show a single outcome, its context and the next commitment first.
   /// Keep the actual excerpts so playback and edits always target the original.
   List<MeetingNoteExcerpt> get highlights {
     MeetingNoteExcerpt? first(MeetingNoteKind kind) =>
-        excerpts.where((e) => e.hasSource && e.kind == kind).firstOrNull;
+        shown.where((e) => e.hasSource && e.kind == kind).firstOrNull;
     final result = <MeetingNoteExcerpt>[];
     final outcome =
         first(MeetingNoteKind.decision) ??
@@ -150,7 +254,7 @@ class MeetingNotes {
     if (outcome != null) result.add(outcome);
     final reason =
         first(MeetingNoteKind.blocker) ??
-        excerpts
+        shown
             .where(
               (e) =>
                   e.hasSource &&
@@ -176,6 +280,9 @@ class MeetingNotes {
     suggestedTitle: suggestedTitle,
     excerpts: excerpts ?? this.excerpts,
     personalNotes: personalNotes ?? this.personalNotes,
+    overview: overview,
+    topics: topics,
+    model: model,
   );
 
   Map<String, Object?> toJson() => {
@@ -185,6 +292,10 @@ class MeetingNotes {
     'excerpts': [for (final excerpt in excerpts) excerpt.toJson()],
     if (suggestedTitle != null) 'suggestedTitle': suggestedTitle,
     if (personalNotes.isNotEmpty) 'personalNotes': personalNotes,
+    if (overview != null) 'overview': overview,
+    if (topics.isNotEmpty)
+      'topics': [for (final topic in topics) topic.toJson()],
+    if (model != null) 'model': model,
   };
 
   factory MeetingNotes.fromJson(Map<String, dynamic> json) {
@@ -200,6 +311,12 @@ class MeetingNotes {
       ],
       suggestedTitle: json['suggestedTitle'] as String?,
       personalNotes: json['personalNotes'] as String? ?? '',
+      overview: json['overview'] is String ? json['overview'] as String : null,
+      topics: [
+        for (final topic in json['topics'] is List ? json['topics'] as List : const [])
+          ?MeetingTopic.fromJson(topic),
+      ],
+      model: json['model'] is String ? json['model'] as String : null,
     );
   }
 }
@@ -248,6 +365,87 @@ void saveMeetingNotes(
 
 String _digest(Object? parts) =>
     sha256.convert(utf8.encode(jsonEncode(parts))).toString();
+
+/// The id of a line taken from the transcript: the same passage always gets the same one.
+String noteId(double start, String sourceText) =>
+    _digest([start.toStringAsFixed(3), sourceText]);
+
+/// Read, change and save the notes in one locked step, so an edit made on another screen (or by
+/// another copy of the app) in between is kept. [change] returns null to leave them alone.
+MeetingNotes? editMeetingNotes(
+  Meeting meeting,
+  MeetingNotes? Function(MeetingNotes? current) change,
+) => editMeetingMetadata(meeting.folder, (metadata, save) {
+  final existing = metadata[_notesKey];
+  final updated = change(
+    existing == null
+        ? null
+        : MeetingNotes.fromJson(existing as Map<String, dynamic>),
+  );
+  if (updated == null) return null;
+  metadata[_notesKey] = updated.toJson();
+  save();
+  return updated;
+});
+
+/// Change one line of the summary. Throws a StateError when it is not there any more.
+MeetingNotes updateMeetingNote(
+  Meeting meeting,
+  String id,
+  MeetingNoteExcerpt Function(MeetingNoteExcerpt line) update,
+) => editMeetingNotes(meeting, (current) {
+  if (current == null || !current.excerpts.any((entry) => entry.id == id)) {
+    throw StateError('This line changed. Open the meeting again to see the current summary.');
+  }
+  return current.copyWith(
+    excerpts: [
+      for (final entry in current.excerpts)
+        entry.id == id ? update(entry) : entry,
+    ],
+  );
+})!;
+
+/// Put a line on the summary by hand: typed, or picked from the transcript, when [start] and
+/// [sourceText] say where it was said. A passage that is already listed is kept, not repeated.
+MeetingNotes addMeetingNote(
+  Meeting meeting, {
+  required MeetingNoteKind kind,
+  required String text,
+  double? start,
+  String? sourceText,
+  String? speaker,
+  String? owner,
+  DateTime? due,
+}) => editMeetingNotes(meeting, (current) {
+  final notes = current ?? generateMeetingNotes(meeting);
+  final line = text.trim();
+  if (line.isEmpty) throw const FormatException('Type something first.');
+  final said = sourceText?.trim() ?? '';
+  final fromTranscript = start != null && said.isNotEmpty;
+  final id = fromTranscript
+      ? noteId(start, said)
+      : 'added-${_digest([DateTime.now().microsecondsSinceEpoch, notes.excerpts.length, line])}';
+  final entry = MeetingNoteExcerpt(
+    id: id,
+    kind: kind,
+    sourceText: fromTranscript ? said : line,
+    start: fromTranscript ? start : 0,
+    speaker: speaker,
+    editedText: fromTranscript && line != said ? line : null,
+    approved: kind == MeetingNoteKind.action,
+    hasSource: fromTranscript,
+    owner: owner,
+    due: due,
+    added: true,
+  );
+  return notes.copyWith(
+    excerpts: [
+      for (final other in notes.excerpts)
+        if (other.id != id) other,
+      entry,
+    ],
+  );
+})!;
 
 String meetingNotesSourceDigest(Meeting meeting) => _digest([
   for (final turn in meeting.turns)
@@ -573,8 +771,7 @@ MeetingNotes generateMeetingNotes(
   final available = previous == null
       ? const <String>{}
       : {
-          for (final source in sources)
-            _digest([source.start.toStringAsFixed(3), source.text]),
+          for (final source in sources) noteId(source.start, source.text),
         };
   final excerpts = <MeetingNoteExcerpt>[];
   final overview = <_Source>[];
@@ -588,7 +785,7 @@ MeetingNotes generateMeetingNotes(
   };
 
   void addExcerpt(MeetingNoteKind kind, _Source source) {
-    final excerptId = _digest([source.start.toStringAsFixed(3), source.text]);
+    final excerptId = noteId(source.start, source.text);
     final reviewed = prior.remove(excerptId);
     // A previously confirmed action outranks a changed heuristic.
     if (reviewed?.editedText != null) kind = reviewed!.kind;
@@ -757,46 +954,6 @@ MeetingNotes generateMeetingNotes(
     excerpts: excerpts,
     personalNotes: previous?.personalNotes ?? '',
   );
-}
-
-String exportMeetingNotes(Meeting meeting, MeetingNotes notes) {
-  final lines = <String>['# ${meeting.title}', ''];
-  if (notes.isStale(meeting)) {
-    lines.addAll(['Transcript changed since these notes were generated.', '']);
-  }
-  final highlights = notes.highlights;
-  void writeEntry(MeetingNoteExcerpt excerpt, {bool lead = false}) {
-    final source = excerpt.hasSource
-        ? [excerpt.start, ...excerpt.relatedStarts].map(clock).join(', ')
-        : 'source changed';
-    final label = lead ? '**${excerpt.kind.label}** · ' : '';
-    lines.add('- $label[$source] ${excerpt.text}');
-  }
-
-  if (highlights.isNotEmpty) {
-    lines.add('## At a glance');
-    for (final entry in highlights) {
-      writeEntry(entry, lead: true);
-    }
-    lines.add('');
-  }
-  for (final kind in MeetingNoteKind.values) {
-    final entries = notes.excerpts
-        .where(
-          (excerpt) => excerpt.kind == kind && !highlights.contains(excerpt),
-        )
-        .toList();
-    if (entries.isEmpty) continue;
-    lines.add('## ${kind.label}');
-    for (final excerpt in entries) {
-      writeEntry(excerpt);
-    }
-    lines.add('');
-  }
-  if (notes.personalNotes.trim().isNotEmpty) {
-    lines.addAll(['## My notes', notes.personalNotes.trim(), '']);
-  }
-  return lines.join('\n');
 }
 
 /// The line under a meeting in the list: its first highlight. A transcript edit can make a stored

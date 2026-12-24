@@ -151,6 +151,24 @@ void setFollowUpCompleted(MeetingFollowUp item, bool completed) {
   );
 }
 
+/// Check off or reopen a follow-up on the summary. Checking off one the app only suggested keeps it.
+void setActionDone(Meeting meeting, String id, bool done) {
+  if (done) {
+    updateMeetingNote(meeting, id, (entry) => entry.copyWith(approved: true));
+  }
+  final existing = readMeetingHistory(meeting);
+  final ids = {...existing.completed};
+  if (!(done ? ids.add(id) : ids.remove(id))) return;
+  _save(
+    meeting,
+    MeetingHistory(
+      series: existing.series,
+      completed: ids,
+      carryovers: existing.carryovers,
+    ),
+  );
+}
+
 void carryFollowUp(Meeting target, MeetingFollowUp item) {
   if (target.folder == item.meeting.folder) return;
   final sourceMeeting = readMeeting(Directory(item.meeting.folder));
@@ -250,7 +268,7 @@ Iterable<MeetingNoteExcerpt> _approvedActions(Meeting meeting) =>
     );
 
 bool _isApprovedAction(MeetingNoteExcerpt excerpt) =>
-    excerpt.kind == MeetingNoteKind.action && excerpt.approved;
+    excerpt.kind == MeetingNoteKind.action && excerpt.approved && !excerpt.removed;
 
 List<MeetingFollowUp> meetingFollowUps(Iterable<Meeting> meetings) {
   final result = <MeetingFollowUp>[];
