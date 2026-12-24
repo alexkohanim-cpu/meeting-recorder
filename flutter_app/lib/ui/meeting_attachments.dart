@@ -216,7 +216,7 @@ class _AttachmentsDialogState extends State<_AttachmentsDialog> {
 
     return AlertDialog(
       title: Text(
-        bookmark == null ? 'Meeting attachments' : 'Bookmark attachments',
+        bookmark == null ? 'Meeting attachments' : 'Files for this note',
       ),
       content: SizedBox(
         width: 500,
@@ -242,7 +242,7 @@ class _AttachmentsDialogState extends State<_AttachmentsDialog> {
                       subtitle: !available
                           ? const Text('Not downloaded on this device')
                           : bookmark == null && time != null
-                          ? Text('Bookmark at $time')
+                          ? Text('Note at $time')
                           : null,
                       onTap: available ? () => _open(item, context) : null,
                       trailing: canEdit

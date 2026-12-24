@@ -22,6 +22,7 @@ import '../record/player.dart';
 import '../record/recorder.dart';
 import 'library_search.dart';
 import 'library_welcome.dart';
+import 'live_notes.dart';
 import 'follow_ups.dart';
 import 'meeting_list.dart';
 import 'meeting_view.dart';
@@ -44,6 +45,7 @@ import 'settings.dart';
 import 'summary_model.dart';
 import 'summary_queue.dart';
 import 'summary_settings.dart';
+import 'summary_upkeep.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -231,7 +233,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _recording.addListener(() {
       setState(() {});
       _summaries.look();
+      _makeWay();
     });
+    SummaryModel.instance.recording = () => recorder?.busy ?? false;
     () async {
       final p = await Paths.resolve();
       final s = await Settings.load();
@@ -288,6 +292,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       timer = Timer.periodic(const Duration(seconds: 4), (_) {
         if (r.busy || !_visible) return; // the meeting being recorded comes first; Stop looks again
         refresh();
+        _refreshSummaries();
         r.refreshMics();
         _checkModels();
       });
@@ -328,6 +333,39 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       entries = lib.entries;
       openFollowUps = entries.fold(0, (n, e) => n + e.openFollowUps);
     });
+    if (lib.complete) _refreshSummaries();
+  }
+
+  /// Nothing that needs the computer or the meetings is going on.
+  bool get _quiet =>
+      mounted && _visible && !(recorder?.busy ?? false) && jobs.isEmpty && allJob == null && SummaryModel.instance.run == null;
+
+  /// Meetings recorded with an earlier version, or synced from one, get today's quick summary, so the
+  /// list and the follow-ups are useful without opening each of them.
+  final _summaryTried = <String>{};
+  bool _refreshingSummaries = false;
+  Future<void> _refreshSummaries() async {
+    if (_refreshingSummaries || !_quiet) return;
+    final old = [for (final e in entries) if (e.oldSummary && !_summaryTried.contains(e.id)) e.meeting];
+    if (old.isEmpty) return;
+    _refreshingSummaries = true;
+    var changed = 0;
+    try {
+      await Future.delayed(const Duration(seconds: 1)); // opening the app comes first
+      changed = await refreshQuickSummaries(old, idle: () => _quiet, onDone: (m) => _summaryTried.add(m.id));
+    } finally {
+      _refreshingSummaries = false;
+    }
+    if (changed == 0 || !mounted) return;
+    refresh();
+    meetingSync?.soon();
+  }
+
+  /// A recording needs the computer more than a summary someone asked for a minute ago.
+  void _makeWay() {
+    if (!(recorder?.busy ?? false) || SummaryModel.instance.run == null) return;
+    SummaryModel.instance.stop();
+    toast('The summary stopped to leave the computer to the recording. Write it again afterwards.');
   }
 
   Meeting? get current => meetings.where((m) => m.id == selected).firstOrNull;
@@ -795,6 +833,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   void _openHit(SearchHit hit) => _open(hit.entry.meeting, find: hit.found);
 
+  void _markMoment() {
+    final made = LiveNotes.of(recorder!).mark();
+    toast(made == null ? 'Could not save the mark. Try again.' : 'Marked at ${clock(made.seconds)}');
+  }
+
   void _searchLibrary() {
     final text = search.field.text;
     search.focus.requestFocus();
@@ -992,6 +1035,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           SingleActivator(key, control: true): _searchLibrary,
           SingleActivator(key, meta: true): _searchLibrary,
         },
+        // Also while another meeting is open; the recording's own page takes the keys first.
+        if (recorder?.busy ?? false) ...markShortcuts(_markMoment),
       },
       child: Focus(
         autofocus: true,

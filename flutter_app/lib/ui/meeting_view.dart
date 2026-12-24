@@ -864,8 +864,8 @@ class _MeetingViewState extends State<MeetingView> {
       padding: const EdgeInsets.fromLTRB(24, 12, 24, 36),
       children: [
         section(
-          'Important moments',
-          'Save a timestamp and a note.',
+          'My notes',
+          'Notes and marked moments, with their time.',
           BookmarksButton(
             folder: m.folder,
             position: () => player.path != null && player.path == m.playable ? player.position : null,
@@ -1091,6 +1091,7 @@ class _MeetingViewState extends State<MeetingView> {
                     canEdit: _canEdit,
                     onChanged: widget.onChanged,
                     onOpenSource: openTranscriptFrom,
+                    onNameVoice: nameSpeaker,
                   ),
                   _MeetingPage.files => filesAndLinks(context),
                   _MeetingPage.transcript => transcript(context),

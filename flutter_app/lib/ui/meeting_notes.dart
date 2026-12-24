@@ -149,11 +149,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
   /// Write the quick summary without being asked when there is none, when the transcript changed since,
   /// or when an older version of the app wrote it. One written by a model is only replaced on request.
   void ensureSummary() {
-    final current = notes;
-    final old =
-        current == null ||
-        current.model == null && (stale || current.revision < quickSummaryRevision);
-    if (!old || writing || run != null || !widget.canEdit || meeting.turns.isEmpty) return;
+    if (writing || run != null || !widget.canEdit || !needsQuickSummary(meeting, notes)) return;
     final transcript = meetingNotesSourceDigest(meeting);
     if (tried == transcript) return;
     tried = transcript;

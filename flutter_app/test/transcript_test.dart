@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meeting_recorder/engine/library.dart';
 import 'package:meeting_recorder/engine/meeting_notes.dart';
 import 'package:meeting_recorder/record/player.dart';
+import 'package:meeting_recorder/ui/meeting_notes.dart';
 import 'package:meeting_recorder/ui/meeting_view.dart';
 import 'package:meeting_recorder/ui/transcript_search.dart';
 import 'package:path/path.dart' as p;
@@ -165,7 +166,7 @@ void main() {
 
   testWidgets('Ctrl+F opens the search from any page, steps through every match and wraps around', (t) async {
     await show(t, _meeting(review));
-    expect(find.text('Generate summary'), findsOneWidget);
+    expect(find.byType(MeetingSummary), findsOneWidget);
     await ctrl(t, LogicalKeyboardKey.keyF);
     expect(find.text('Find in transcript'), findsOneWidget);
     await t.enterText(find.byType(TextField), 'room plan');
@@ -216,8 +217,8 @@ void main() {
 
   testWidgets('a meeting the library found by its title opens on the summary', (t) async {
     await show(t, _meeting(review), find: 'Synthetic review');
-    expect(find.text('Generate summary'), findsOneWidget);
-    expect(find.byType(TextField), findsNothing);
+    expect(find.byType(MeetingSummary), findsOneWidget);
+    expect(find.byType(TranscriptSearchBar), findsNothing);
     expect(MeetingView.findInOpenTranscript(), isTrue);
     await t.pumpAndSettle();
     expect(find.text('Find in transcript'), findsOneWidget);
@@ -231,9 +232,10 @@ void main() {
     await t.tap(find.text('Transcript'));
     await t.pumpAndSettle();
     List<MeetingNoteExcerpt> lines() => [...?readMeetingNotes(readMeeting(folder)!)?.shown.where((e) => e.added)];
+    final before = changes; // the summary wrote itself when the meeting opened
     await choose(t, 1, 'Add to follow-ups');
     expect(find.text('Added to follow-ups'), findsOneWidget);
-    expect(changes, 1);
+    expect(changes, before + 1);
     final line = lines().single;
     expect((line.kind, line.text, line.start, line.owner, line.due, line.approved),
         (MeetingNoteKind.action, review[1], 3.5, 'Riley Chen', DateTime(2026, 12, 24), true));

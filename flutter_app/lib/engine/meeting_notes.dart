@@ -380,6 +380,13 @@ void _store(Map<String, dynamic> metadata, Meeting meeting, MeetingNotes notes) 
   }
 }
 
+/// The app can write [meeting]'s summary by itself: there is none, or a quick one from an earlier
+/// version of the app or an earlier transcript. One a language model wrote is replaced only on request.
+bool needsQuickSummary(Meeting meeting, MeetingNotes? notes) =>
+    meeting.turns.isNotEmpty &&
+    (notes == null ||
+        notes.model == null && (notes.revision < quickSummaryRevision || notes.isStale(meeting)));
+
 /// Save a newly written summary over the old one in one locked step, so a hand edit is kept even
 /// when it was made while the new one was being written.
 MeetingNotes putMeetingNotes(Meeting meeting, MeetingNotes written) =>
