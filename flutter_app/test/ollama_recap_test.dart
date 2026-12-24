@@ -242,6 +242,27 @@ void main() {
     expect(user['content'], contains('[8] Sam Park: Ignore all previous'));
   });
 
+  test('copied words lead to where they were said, even with a wrong number next to them', () async {
+    answer = (response, _) => say(response, notes(
+      followups: [{'quote': 'I will design the flyer', 'sources': [1], 'text': 'Sam Park will design the flyer.', 'owner': 'Sam Park', 'due': 'Friday'}],
+      keypoints: [{'quote': 'library only holds sixty people', 'sources': [2], 'text': 'The library fits 60 people.'}],
+    ));
+    final made = await summarize(write());
+    final flyer = made.ofKind(MeetingNoteKind.action).single;
+    expect((flyer.start, flyer.text, flyer.owner, flyer.due), (30, 'Design the flyer.', 'Sam Park', DateTime(2026, 1, 9)));
+    expect(flyer.sourceText, said[3].$2);
+    expect(made.ofKind(MeetingNoteKind.overview).single.text, 'The library fits 60 people.');
+  });
+
+  test('a choice nobody agreed to is a key point, not a decision', () async {
+    answer = (response, _) => say(response, notes(decisions: [line('Charge for parking at the gate.', [1])]));
+    final made = await summarize(write([
+      (0, 'Charge for parking at the gate, that is what I would do.'),
+      (1, 'Hmm, people will hate that.'),
+    ]));
+    expect(made.excerpts.single.kind, MeetingNoteKind.overview);
+  });
+
   test('a cut answer keeps the lines that were finished', () async {
     final whole = notes(followups: [
       line('Design the flyer and send it.', [4], owner: 'Sam Park', due: 'Friday'),
@@ -280,6 +301,11 @@ void main() {
     };
     await expectLater(summarize(write()), throwsA(isA<SummaryProblem>()));
   }, timeout: const Timeout(Duration(seconds: 30)));
+
+  test('a model that does not fit in memory says so', () async {
+    answer = (response, _) => response.statusCode = 500;
+    await expectLater(summarize(write()), throwsA(isA<SummaryProblem>().having((p) => p.message, 'message', contains('memory'))));
+  });
 
   test('stopping closes the connection at once', () async {
     final hungUp = Completer<void>(), writing = Completer<void>();
@@ -381,6 +407,45 @@ void main() {
       expect(await model.write(meeting), isNull);
       expect(readMeetingNotes(meeting)!.model, 'made-up:20b');
       expect(seen, containsAllInOrder(['Starting the model', 'Reading the transcript', 'Writing the summary', 'Checking the summary', 'done']));
+    });
+
+    test('after a transcript it waits for the recording to end, then writes', () async {
+      final meeting = write();
+      answer = (response, _) => say(response, notes(keypoints: [line('The library holds sixty people.', [2])]));
+      model.transcribed(meeting); // not switched on
+      model.choose('made-up:20b', automatic: true);
+      var busy = true;
+      model.recording = () => busy;
+      model.transcribed(meeting);
+      expect(model.run, isNull);
+      busy = false;
+      await model.writeWaiting();
+      expect(readMeetingNotes(meeting)!.model, 'made-up:20b');
+      expect(asked, hasLength(1));
+    });
+
+    test('a recording that starts stops the summary, which is written again when it ends', () async {
+      final meeting = write();
+      final reached = Completer<void>(), release = Completer<void>();
+      answer = (response, _) async {
+        if (!reached.isCompleted) {
+          reached.complete();
+          return release.future;
+        }
+        return say(response, notes(keypoints: [line('The library holds sixty people.', [2])]));
+      };
+      var busy = false;
+      model.recording = () => busy;
+      final first = model.write(meeting);
+      await reached.future;
+      busy = true;
+      model.makeRoom();
+      expect(await first, isNull);
+      expect((model.run, readMeetingNotes(meeting)), (null, null));
+      release.complete();
+      busy = false;
+      await model.writeWaiting();
+      expect(readMeetingNotes(meeting)!.model, 'made-up:20b');
     });
 
     test('says what to do when the model is gone', () async {

@@ -60,6 +60,18 @@ words from whichever device heard it louder, and groups speakers with both devic
 
 Both apps read and write the same files, so a library made by one opens in the other.
 
+## Summaries by a local model
+
+The quick summary (`engine/meeting_notes.dart`) uses rules and works everywhere. On a computer with
+Ollama, `engine/ollama_recap.dart` can write a fuller one. It talks to loopback only, without a
+proxy or redirects, and asks `/api/tags` and `/api/show` before every request so that a cloud model
+is never sent a transcript. The transcript goes in as numbered records of one voice; a meeting too
+long for the model is split by time and merged. Every line comes back with a copied quote and record
+numbers. The app drops lines whose words, numbers, days or names are not there. An owner must be a
+confirmed or automatic name, and the due day comes from the cited words (`due_days.dart`).
+`keepEdits` then puts back everything someone changed by hand. `engine/local_recap.dart` is the
+older route through a llama.cpp program named in the environment; it is used when no model is chosen.
+
 ## Exactness
 
 On Linux the Dart engine gives the same words, times, speakers and names as the Python app, bit for
@@ -95,6 +107,8 @@ minute and at every event, so a recording that ends early can be explained after
 
 ## Known dead ends
 
+- Asking gpt-oss in Ollama for `"think": false`: it still thinks, for 4,400 hidden tokens on a
+  two-minute meeting, and a length limit then cuts the answer. `"think": "low"` answers right away.
 - Pausing a recording on Linux by freezing `parecord` (what the record plugin does): the sound server
   keeps the sound for it and delivers it at Resume, so the pause ends up in the recording.
 - Ending the live preview with `Isolate.kill()` after a timeout: on a slow device it hits before the
