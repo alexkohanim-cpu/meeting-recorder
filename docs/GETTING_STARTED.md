@@ -43,12 +43,13 @@ internet). You can record meanwhile; the transcript is written when the models a
 1. Set **Speakers** to the number of people talking, or leave it on Auto.
 2. Press **Record**, and **Stop and transcribe** at the end. The transcript appears a few minutes later
    (about a tenth of the meeting's length on a recent laptop; plug it in for long ones). While it
-   records you can type notes, or press **Mark this moment** (Ctrl+M) to find a point again.
+   records you can type notes, or press **Mark this moment** (Ctrl+M, on a Mac ⌘⇧M) to find a point
+   again.
 3. On **Transcript**, click a speaker's name at the top to name them. The app remembers that voice and
    names them by itself in later sessions. Strong matches backed by two earlier named meetings appear
-   automatically.
-   Tap a name to correct it or teach another example. A **?** marks a less certain suggestion.
-   Only names you type or explicitly confirm teach the library. Voice sync is separate from meeting sync.
+   automatically. Tap a name to correct it or teach another example. A **?** marks a less certain
+   suggestion. Only names you type or explicitly confirm teach the library. Voice sync is separate from
+   meeting sync.
 
 **The summary** is written by itself after the transcript: follow-ups, decisions, open questions, key
 points and topics. Click a line to hear the moment it was said. The app picks the lines by fixed
@@ -83,8 +84,8 @@ I'm Jordan") are then spelled right.
 - Tell people you are recording, and that the app recognises voices. Some places require everyone's
   consent.
 - **Finding something:** Ctrl+K searches the names, summaries and words of all meetings, Ctrl+F the
-  transcript you have open. The **…** beside a passage corrects it, gives it to someone else or adds it
-  to the follow-ups.
+  transcript you have open (⌘K and ⌘F on a Mac). The **…** beside a passage corrects it, gives it to
+  someone else or adds it to the follow-ups.
 - On a phone or iPad, the app keeps meetings in its own storage. **Share transcript**, or **Share
   transcript and recording**, in a meeting's ⋮ menu sends it to Gmail, Drive, Files or any other app.
   **Share** on the summary sends the summary.

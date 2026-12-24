@@ -32,6 +32,9 @@ Status: ✅ done and checked · 🔎 built, not yet checked on a device · 🔨 
 
 ## Meeting notes and references
 
+The Python app has none of this. It all works from the finished transcript, so words, speakers and
+names still come out the same in both apps.
+
 | Feature | Desktop reference | Status |
 | --- | --- | --- |
 | Quick summary written by itself after the transcript: follow-ups with owner and due day, decisions, open questions, key points, topics, time per speaker, title; copied as plain text | Flutter meeting notes UI | Flutter-only: rules over the saved transcript (`engine/meeting_notes.dart`, `recap_outcomes.dart`, `meeting_outline.dart`, `due_days.dart`), no change to speech recognition. Each line plays the moment it was said; follow-ups are suggestions until someone keeps them. Summaries by an earlier version are written again, up to 60 days back while the app is idle and otherwise when opened. What someone edited, ticked, added or removed stays (test/summary_rules_test.dart, keep_edits_test.dart, summary_upkeep_test.dart, summary_screen_test.dart) |
