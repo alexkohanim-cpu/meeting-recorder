@@ -295,6 +295,31 @@ void main() {
     expect(asked, isEmpty);
   });
 
+  test('no proxy is used and no redirect is followed', () async {
+    final elsewhere = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final away = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => elsewhere.close(force: true));
+    addTearDown(() => away.close(force: true));
+    final reached = <String>[];
+    elsewhere.listen((request) {
+      reached.add('${request.uri}');
+      request.response.close();
+    });
+    away.listen((request) => request.response.redirect(Uri.parse('http://127.0.0.1:${elsewhere.port}${request.uri.path}')));
+
+    answer = (response, _) => say(response, notes(keypoints: [line('The library holds sixty people.', [2])]));
+    await HttpOverrides.runZoned(
+      () => summarize(write()),
+      findProxyFromEnvironment: (_, _) => 'PROXY 127.0.0.1:${elsewhere.port}',
+    );
+    expect(asked, hasLength(1));
+
+    ollama = Ollama(base: Uri.parse('http://127.0.0.1:${away.port}'));
+    expect(await ollama.models(), isEmpty);
+    await expectLater(summarize(write()), throwsA(isA<SummaryProblem>()));
+    expect(reached, isEmpty);
+  });
+
   test('gives up when the model goes quiet', () async {
     answer = (response, _) async {
       await say(response, '{"title":', finish: false);
