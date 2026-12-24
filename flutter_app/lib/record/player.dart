@@ -76,7 +76,7 @@ class Player extends ChangeNotifier {
   bool get _alive => _h != null && SoLoud.instance.getIsValidVoiceHandle(_h!);
 
   Future<void> playFrom(double seconds) async {
-    if (_src == null) return;
+    if (_src == null || _disposed) return;
     final s = SoLoud.instance;
     if (!_alive) {
       _h = s.play(_src!, paused: true);
@@ -165,6 +165,7 @@ class Player extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _timer?.cancel(); // a tick may be due before the unload below gets its turn
     unawaited(_loading.then((_) => _unload()));
     super.dispose();
   }
