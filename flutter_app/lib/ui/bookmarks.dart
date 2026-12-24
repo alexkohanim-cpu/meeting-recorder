@@ -126,6 +126,7 @@ class _BookmarksDialogState extends State<_BookmarksDialog> {
     }
     final canEdit = widget.canEdit() && readError == null;
     return AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       title: const Text('My notes'),
       content: SizedBox(
         width: 480,
@@ -149,9 +150,12 @@ class _BookmarksDialogState extends State<_BookmarksDialog> {
                   ],
                 ),
               if (bookmarks.isEmpty && readError == null)
-                const Text('No notes yet. Add one here, or type them while you record.'),
+                const Text('No notes with a time yet. Type one while you record, or add one here. '
+                    'Notes typed on the Summary page stay there.'),
               for (final bookmark in bookmarks)
                 ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  horizontalTitleGap: 8,
                   leading: widget.onJump == null
                       ? null
                       : IconButton(
