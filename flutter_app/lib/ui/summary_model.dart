@@ -51,7 +51,8 @@ class SummaryRun {
     if (total == 0) return 'Starting the model';
     if (writer is! _OllamaWriter) return total == 1 ? 'Writing the summary' : 'Writing part $step of $total';
     if (step == total) return 'Writing the summary';
-    final parts = total ~/ 2, part = (step + 1) ~/ 2;
+    final parts = total ~/ 3, part = (step + 1) ~/ 2;
+    if (part > parts) return 'Checking the notes';
     final reading = step.isOdd;
     if (parts == 1) return reading ? 'Reading the transcript' : 'Taking notes';
     return reading ? 'Reading part $part of $parts' : 'Taking notes on part $part of $parts';

@@ -66,14 +66,27 @@ The quick summary (`engine/meeting_notes.dart`) uses rules and works everywhere.
 Ollama, `engine/ollama_recap.dart` can write a fuller one. It talks to loopback only, without a proxy
 or redirects, and asks `/api/tags` and `/api/show` before every request so that a cloud model is never
 sent a transcript. The transcript goes in as numbered records of one voice, in parts of about a quarter of an
-hour (4,500 tokens): with more at once a 20B model skims, and finds one corrected mistake of ten. Each
-part gets three questions. First what happened. Then what is left to do, or in a class what the teacher
-should come back to; asked for both at once, a model hardly looks for the second. Here most lists must
-have at least one entry, because left free a model returns the same list empty or full at random. That
-makes it fill some with things that do not matter, so the third question goes through its own lines:
-who still has to do this, did anybody settle that, was it still a problem at the end? What it takes
-back is left out. The words come before the question and the context size never changes, so Ollama
-keeps the model loaded and reads each part once.
+hour (4,500 tokens): with more at once a 20B model skims, and finds one corrected mistake of ten. The
+words come before the question and the context size never changes, so Ollama keeps the model loaded and
+reads each part once. Each part gets two or three questions:
+
+1. What happened.
+2. Only in a class: every answer a student gave, right or wrong, with what was said and what is right,
+   both copied from the transcript. Asked only for the mistakes, a model finds some in every part, also
+   where everybody was right; with a place for the right answers it stops making them up. A mistake
+   is kept when both halves were really said, the second one with the first or soon after it.
+3. What is left to do. Asked together with the first question, a model hardly looks for it. Most lists
+   must have at least one entry here, because left free a model returns the same list empty or full at
+   random. That makes it add things that do not matter, so in a class it says of each what it is: a case
+   made up for an exercise, a task for the next turn of a game and a question that was answered are left
+   out.
+
+When all parts are done, it looks at each note once more, one at a time and with only the few lines around
+it: is this still open, or a made-up case, a turn in a game, a joke? With the whole part in front of it, or
+with other notes beside it, a 20B model takes a quiz card for a real problem. The question names the answers
+to choose from, because a model does not see which ones the form allows. What turns out not to matter is left
+out, and a task goes to the one who has it, unless that person said "I'll do it" themselves: the words count
+more than the model. The lists are cut to their length only after this.
 
 Every line comes back with a copied quote and record numbers. The app drops a line when fewer than half
 of its words were said close to those records (30% is enough when the quote is exact), or when a
