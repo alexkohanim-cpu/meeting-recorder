@@ -59,6 +59,8 @@ void main() {
 
   (Meeting, double?)? opened;
   var changes = 0;
+  String? person; // as this device remembers it
+  setUp(() => person = null);
 
   Future<void> open(WidgetTester tester, List<Meeting> meetings, {Size size = const Size(1200, 900), double text = 1}) async {
     opened = null;
@@ -80,6 +82,8 @@ void main() {
                 meetings: () => meetings,
                 onChanged: () async => changes++,
                 openMeeting: (meeting, seconds) => opened = (meeting, seconds),
+                person: person,
+                onPerson: (name) => person = name,
               ),
               child: const Text('Open list'),
             ),
@@ -192,6 +196,51 @@ void main() {
     expect(find.text('No date (10)'), findsOneWidget);
   });
 
+  testWidgets('opens on the person chosen last, with everyone one tap away', (tester) async {
+    final garden = meeting('Garden review', 3, [
+      line('Print the map', owner: 'Casey Morgan'),
+      line('Order seeds', owner: 'Jordan Lee'),
+      line('Clean the shed', owner: 'Riley Chen'),
+      line('Call the office', owner: 'sam park'),
+    ]);
+    Future<void> reopen() async {
+      await tester.tap(find.byType(CloseButton));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open list'));
+      await tester.pumpAndSettle();
+    }
+
+    await open(tester, [garden], size: const Size(360, 740), text: 2);
+    expect(find.text('No date (4)'), findsOneWidget);
+    await tester.ensureVisible(find.text('sam park'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('sam park'));
+    await tester.pumpAndSettle();
+    expect(person, 'sam park');
+
+    person = 'Sam Park'; // the same person, spelled as another meeting has it
+    await reopen();
+    expect(find.text('No date (1)'), findsOneWidget);
+    expect(find.text('Call the office'), findsOneWidget);
+    expect(tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'sam park')).selected, isTrue);
+    // Next to Everyone, not off the end of the row.
+    final places = [for (final chip in tester.widgetList<ChoiceChip>(find.byType(ChoiceChip))) (chip.label as Text).data];
+    expect(places, ['Everyone', 'sam park', 'Casey Morgan', 'Jordan Lee', 'Riley Chen']);
+
+    updateMeetingNote(garden, 'Call the office', (entry) => entry.copyWith(removed: true));
+    await reopen();
+    expect(find.text('Sam Park has nothing open.'), findsOneWidget);
+    expect(find.text('Print the map'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('Show everyone'));
+    await tester.pumpAndSettle();
+    expect(find.text('No date (3)'), findsOneWidget);
+    expect(person, isNull);
+    await reopen();
+    expect(find.text('No date (3)'), findsOneWidget);
+    expect(find.text('Sam Park'), findsNothing);
+  });
+
   testWidgets('edits a line, and copies the list', (tester) async {
     String? copied;
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
@@ -281,7 +330,9 @@ void main() {
   });
 
   testWidgets('says what makes follow-ups appear', (tester) async {
+    person = 'Sam Park';
     await open(tester, []);
+    expect(find.byType(ChoiceChip), findsNothing);
     expect(find.textContaining('No follow-ups yet.'), findsOneWidget);
   });
 

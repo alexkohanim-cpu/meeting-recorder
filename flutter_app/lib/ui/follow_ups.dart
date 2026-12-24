@@ -11,11 +11,14 @@ import 'follow_up_tile.dart';
 
 /// Every meeting's follow-ups in one place: what is open, whose it is, when it is due.
 /// [openMeeting] opens a meeting, at a time in seconds when there is a source.
+/// It opens on [person], and [onPerson] hears who is chosen (null for everyone).
 Future<void> showFollowUps(
   BuildContext context, {
   required List<Meeting> Function() meetings,
   required Future<void> Function() onChanged,
   required void Function(Meeting meeting, double? seconds) openMeeting,
+  String? person,
+  void Function(String? person)? onPerson,
 }) async {
   // Turning a tablet or resizing the window must not lose the filters and the place in the list.
   final page = GlobalKey();
@@ -23,7 +26,7 @@ Future<void> showFollowUps(
     context: context,
     useSafeArea: false,
     builder: (context) {
-      final list = _FollowUpsPage(meetings, onChanged, key: page);
+      final list = _FollowUpsPage(meetings, onChanged, person, onPerson, key: page);
       return MediaQuery.sizeOf(context).width < 700
           ? Dialog.fullscreen(child: list)
           : Dialog(
@@ -41,10 +44,12 @@ String meetingLabel(Meeting meeting) =>
     '${meeting.id.contains('-conflict-') ? ' · Conflicting copy' : ''}';
 
 class _FollowUpsPage extends StatefulWidget {
-  const _FollowUpsPage(this.meetings, this.onChanged, {super.key});
+  const _FollowUpsPage(this.meetings, this.onChanged, this.person, this.onPerson, {super.key});
 
   final List<Meeting> Function() meetings;
   final Future<void> Function() onChanged;
+  final String? person;
+  final void Function(String? person)? onPerson;
 
   @override
   State<_FollowUpsPage> createState() => _FollowUpsPageState();
@@ -63,7 +68,7 @@ class _FollowUpsPageState extends State<_FollowUpsPage> {
   List<String> _people = const [];
   int _listed = 0; // before filtering
 
-  String? _person;
+  late String? _person = widget.person;
   final _folded = <FollowUpGroup, bool>{};
   ({String text, String? owner, DateTime? due})? _unsaved;
 
@@ -105,13 +110,30 @@ class _FollowUpsPageState extends State<_FollowUpsPage> {
     ];
     _listed = listed.length;
     _people = followUpOwners(listed);
-    if (!_people.contains(_person)) _person = null;
+    if (listed.isEmpty) _person = null;
+    final (first, chosen) = (widget.person, _person);
+    // The one it opened with stands first: on a phone, a row to swipe must not hide whose list this is.
+    // Someone chosen stays there when the last line of theirs is gone.
+    _people = [
+      if (first != null && listed.isNotEmpty) _people.where((name) => _same(name, first)).firstOrNull ?? first,
+      ..._people.where((name) => !_same(name, first)),
+      if (chosen != null && !_same(chosen, first) && !_people.any((name) => _same(name, chosen))) chosen,
+    ];
+    _person = _people.where((name) => _same(name, chosen)).firstOrNull;
     _groups = groupFollowUps(listed, _today, owner: _person, text: _search.text);
     _rows = [
       for (final MapEntry(key: group, value: items) in _groups.entries)
         if (items.isNotEmpty) ...[group, if (!_isFolded(group)) ...items],
     ];
   });
+
+  static bool _same(String name, String? other) => name.toLowerCase() == other?.toLowerCase();
+
+  void _choose(String? person) {
+    _person = person;
+    widget.onPerson?.call(person);
+    _arrange();
+  }
 
   bool _isFolded(FollowUpGroup group) =>
       _search.text.trim().isEmpty &&
@@ -316,10 +338,7 @@ class _FollowUpsPageState extends State<_FollowUpsPage> {
         ChoiceChip(
           label: Text(name ?? 'Everyone'),
           selected: _person == name,
-          onSelected: (_) {
-            _person = name;
-            _arrange();
-          },
+          onSelected: (_) => _choose(name),
         ),
     ];
     return Padding(
@@ -363,13 +382,23 @@ class _FollowUpsPageState extends State<_FollowUpsPage> {
           if (_open.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 24),
-              child: Text(
-                _listed == 0
-                    ? 'No follow-ups yet. Keep one on a meeting’s summary, or add one here.'
-                    : _person != null || _search.text.trim().isNotEmpty
-                    ? 'Nothing open matches.'
-                    : 'Nothing is open right now.',
-                style: theme.textTheme.bodyLarge,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 12,
+                children: [
+                  Text(
+                    _listed == 0
+                        ? 'No follow-ups yet. Keep one on a meeting’s summary, or add one here.'
+                        : _search.text.trim().isNotEmpty
+                        ? 'Nothing open matches.'
+                        : _person != null
+                        ? '$_person has nothing open.'
+                        : 'Nothing is open right now.',
+                    style: theme.textTheme.bodyLarge,
+                  ),
+                  if (_person != null)
+                    FilledButton.tonal(onPressed: () => _choose(null), child: const Text('Show everyone')),
+                ],
               ),
             ),
         ],

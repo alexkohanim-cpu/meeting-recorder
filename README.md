@@ -67,9 +67,10 @@ check-in, troubleshooting or training.
 
 **Follow-ups of all meetings.** **Follow-ups** under the search box lists what is still open (Overdue,
 This week, Later, No date), then Suggested and Done from the last 30 days. Choose a person to see only
-theirs, tick what is done, press **Copy list** for an e-mail, or **Add follow-up**. Click one to open
-its meeting at that moment. For meetings that repeat, open **Related meetings** in the meeting's ⋮
-menu and give them the same series name: it lists the earlier ones and what is still open from each.
+theirs; next time the list opens on that person, with **Everyone** beside it. Tick what is done, press
+**Copy list** for an e-mail, or **Add follow-up**. Click one to open its meeting at that moment. For
+meetings that repeat, open **Related meetings** in the meeting's ⋮ menu and give them the same series
+name: it lists the earlier ones and what is still open from each.
 
 **The … menu beside a passage** (also a right-click, or a long press) copies it, with or without the
 name and time, adds it to the follow-ups, the decisions or your notes, and gives it to someone else.
