@@ -263,6 +263,59 @@ void main() {
     await close(t);
   }, skip: skip);
 
+  testWidgets('a window made narrow and wide again: the meeting stays open where it was', (t) async {
+    final folder = ([for (final d in notes.listSync()) d.path]..sort()).last;
+    File('$folder/audio.wav').writeAsBytesSync(wavBytes(List.filled(16000, .1)));
+    File('$folder/transcript.json').writeAsStringSync(jsonEncode({
+      'title': 'Meeting 0',
+      'seconds': 600.0,
+      'turns': [
+        for (var i = 0; i < 80; i++) {'spk': i % 2, 'start': i * 7.0, 'end': i * 7.0 + 5, 'text': 'Passage number $i.'}
+      ],
+    }));
+    bool on(String page) => t.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, page)).selected;
+    Future<void> width(double w) async {
+      await t.binding.setSurfaceSize(Size(w, 800));
+      await t.pumpAndSettle();
+      expect(find.byType(MeetingView), findsOneWidget);
+      expect(find.byType(BackButton), w < 720 ? findsOneWidget : findsNothing);
+      expect(find.byType(MeetingList), w < 720 ? findsNothing : findsOneWidget);
+    }
+
+    await open(t, const Size(1000, 800));
+    final home = t.state(find.byType(HomePage)) as dynamic;
+    home.openMeetingReference(readMeeting(Directory(folder))!, 280.0);
+    await settle(t, () => find.text('Passage number 40.').evaluate().isNotEmpty);
+    for (final w in [600.0, 1000.0]) {
+      await width(w);
+      expect(on('Transcript'), isTrue);
+      expect(find.text('Passage number 40.'), findsOneWidget);
+    }
+    await t.tap(find.text('Files & links'));
+    for (final w in [600.0, 1000.0]) {
+      await width(w);
+      expect(on('Files & links'), isTrue, reason: 'the passage it was opened at is not played again');
+    }
+    await width(600);
+    await t.tap(find.text('Summary'));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField), 'Bring the ladder');
+    await width(1000);
+    expect(find.text('Bring the ladder'), findsOneWidget, reason: 'typed just before the window changed');
+    expect(home.player.path, isNotNull);
+
+    // Closed on a phone, then turned: the meeting is beside the list again, and quiet.
+    home.openMeetingReference(readMeeting(Directory(folder))!, 280.0);
+    await settle(t, () => on('Transcript'));
+    await width(600);
+    await t.tap(find.byType(BackButton));
+    await t.pumpAndSettle();
+    await width(1000);
+    expect(on('Summary'), isTrue);
+    expect(t.takeException(), isNull);
+    await close(t);
+  }, skip: skip);
+
   testWidgets('the sound of a meeting ends with its page on a phone, and plays again after a recording could not start', (t) async {
     for (final d in notes.listSync()) {
       File('${d.path}/audio.wav').writeAsBytesSync(wavBytes(List.filled(16000, .1)));

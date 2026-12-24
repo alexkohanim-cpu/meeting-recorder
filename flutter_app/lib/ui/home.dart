@@ -125,6 +125,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   /// The window is wide enough for the list and a meeting side by side (else a meeting is a page).
   bool _wide = true;
   String? _pageOpen; // the meeting shown as its own page, if any
+  Route<void>? _page;
+  bool _toPage = false; // the window became narrow: the meeting beside the list is to be a page
+  ({String id, MeetingPlace place})? _place; // where someone is in the open meeting
   ({String id, double seconds, int serial})? _sourcePassage;
   int _passageSerial = 0;
   ({String id, String words, int serial})? _found; // the meeting opened from the search, and what was found there
@@ -133,17 +136,49 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   /// transcript) come before the library's.
   final _meetingFocus = FocusScopeNode();
 
+  MeetingPlace _placeIn(String id) {
+    if (_place?.id != id) _place = (id: id, place: MeetingPlace());
+    return _place!.place;
+  }
+
+  /// The meeting is closed, or moves: what it was opened for is done, and must not be done again.
+  void _opened() {
+    _sourcePassage = null;
+    _found = null;
+  }
+
+  /// The window has room for the list again: the page gives its place to the meeting beside it.
+  void _besideList() {
+    final page = _page;
+    if (!mounted || page == null || !page.isCurrent) return;
+    _page = null;
+    _opened();
+    selected = _pageOpen;
+    Navigator.of(context).removeRoute(page);
+    // One frame later: what was being typed on the page is saved when it goes, and is then read again.
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        if (!mounted) return;
+        setState(() => _pageOpen = null);
+        _meetingFocus.requestFocus();
+      })
+      ..scheduleFrame();
+  }
+
   void openPage(Meeting m) {
     if (_pageOpen != null) return;
     _pageOpen = m.id;
-    Navigator.of(context)
-        .push(MaterialPageRoute(
+    final page = _page = MaterialPageRoute<void>(
             builder: (_) => ValueListenableBuilder<int>(
                   valueListenable: _changed,
                   builder: (_, _, _) => CallbackShortcuts(bindings: _shortcuts(page: true), child: Scaffold(
                     // A meeting has the way back in its own first line; a recording has no title to put it beside.
                     appBar: recorder != null && recorder!.folder == meetings.where((x) => x.id == _pageOpen).firstOrNull?.folder ? AppBar() : null,
-                    body: SafeArea(bottom: false, child: Column(children: [
+                    body: SafeArea(bottom: false, child: LayoutBuilder(builder: (context, size) {
+                      if (size.maxWidth >= 720 && (ModalRoute.of(context)?.isCurrent ?? true)) {
+                        WidgetsBinding.instance.addPostFrameCallback((_) => _besideList());
+                      }
+                      return Column(children: [
                       // Reading another meeting on a phone: the recording stays in sight, one tap away
                       if (_recordingMeeting != null && _recordingMeeting!.id != _pageOpen)
                         Padding(
@@ -154,15 +189,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           ),
                         ),
                       Expanded(child: detail(meetings.where((x) => x.id == _pageOpen).firstOrNull ?? m, page: true)),
-                    ])),
+                    ]);
+                    })),
                   )),
-                )))
-        .whenComplete(() {
-          _pageOpen = null;
-          if (!mounted) return;
-          unawaited(player.unload()); // the list has no button to stop it
-          _retryAfterClosingMeeting();
-        });
+                ));
+    Navigator.of(context).push(page).whenComplete(() {
+      if (_page != page) return; // the meeting is still open, beside the list
+      _page = null;
+      _pageOpen = null;
+      _place = null;
+      _opened();
+      if (!mounted) return;
+      unawaited(player.unload()); // the list has no button to stop it
+      _retryAfterClosingMeeting();
+    });
   }
 
   void openMeetingReference(Meeting meeting, double? seconds) {
@@ -1044,10 +1084,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       find: _found?.id == m.id ? _found!.words : null,
       findSerial: _found?.id == m.id ? _found!.serial : 0,
       sourcePassage: source == null ? null : (seconds: source.seconds, serial: source.serial),
+      place: _placeIn(m.id),
       onBack: page ? () => Navigator.of(context).maybePop() : null,
       onClose: !_wide ? null : () async {
         await player.unload();
         if (!mounted || selected != m.id) return;
+        _place = null;
         setState(() => selected = null);
         _retryAfterClosingMeeting();
       },
@@ -1095,6 +1137,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    final onTop = ModalRoute.of(context)?.isCurrent ?? true;
     return CallbackShortcuts(
       bindings: _shortcuts(),
       child: Focus(
@@ -1103,9 +1146,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           body: SafeArea(
             child: LayoutBuilder(builder: (context, size) {
               final wide = size.maxWidth >= 720;
+              if (wide != _wide) _toPage = !wide && current != null;
               _wide = wide;
+              if (_toPage && onTop) { // else when the question on top of this window is answered
+                _toPage = false;
+                _opened();
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  final m = current;
+                  if (mounted && !_wide && m != null) openPage(m);
+                });
+              }
               if (!wide) return list(context, wide: false);
-              final m = current;
+              final m = _pageOpen == null ? current : null; // a page on its way here comes in the next frame
               return Row(children: [
                 SizedBox(width: 360, child: list(context, wide: true)),
                 const VerticalDivider(width: 1),
@@ -1114,7 +1166,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     node: _meetingFocus,
                     child: m != null
                         ? detail(m)
-                        : library?.started == true
+                        : library?.started == true && _pageOpen == null
                             ? welcome()
                             : const SizedBox.shrink(),
                   ),

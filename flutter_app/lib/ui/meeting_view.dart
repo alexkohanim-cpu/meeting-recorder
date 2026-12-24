@@ -48,6 +48,15 @@ String _withKey(String label, String key) => onMobile ? label : '$label ($key)';
 /// Lines of text stay short enough to read on a wide screen.
 const _readingWidth = 760.0;
 
+/// Where someone is in the open meeting. The window keeps it while the meeting moves between its place
+/// beside the list and a page of its own.
+class MeetingPlace {
+  _MeetingPage _page = _MeetingPage.summary;
+  int _top = 0; // the first passage in sight, and how far down it is
+  double _topAt = 0;
+  bool _follow = true;
+}
+
 class MeetingView extends StatefulWidget {
   const MeetingView({
     super.key,
@@ -64,6 +73,7 @@ class MeetingView extends StatefulWidget {
     this.onOpenSeries,
     this.onClose,
     this.onBack,
+    this.place,
     this.sourcePassage,
     this.find,
     this.findSerial = 0,
@@ -81,6 +91,7 @@ class MeetingView extends StatefulWidget {
 
   /// Set when the meeting is a page of its own (phones): its first line then also has the way back.
   final VoidCallback? onBack;
+  final MeetingPlace? place;
   final bool libraryBusy;
   final VoidCallback onTranscribe, onChanged, onDeleted, onLearn, onRespeak, onAddSecond;
   final ({double seconds, int serial})? sourcePassage;
@@ -114,12 +125,13 @@ class _MeetingViewState extends State<MeetingView> {
   bool picking = false; // choosing the words someone else said
   int? anchor; // the first of them
   bool _allVoices = false;
-  int _top = 0; // where the transcript was when another page was opened
-  double _topAt = 0;
   bool editingTitle = false;
   late final title = TextEditingController(text: widget.meeting.title);
-  bool follow = true;
-  _MeetingPage page = _MeetingPage.summary;
+  late final place = widget.place ?? MeetingPlace();
+  bool get follow => place._follow;
+  set follow(bool on) => place._follow = on;
+  _MeetingPage get page => place._page;
+  set page(_MeetingPage next) => place._page = next;
   int lastFollowed = -1;
 
   Meeting get m => widget.meeting;
@@ -133,6 +145,8 @@ class _MeetingViewState extends State<MeetingView> {
     _words();
     player.load(m.playable);
     player.addListener(_onPlayer);
+    positions.itemPositions.addListener(_keepPlace);
+    if (player.path != null && player.path == m.playable) _onPlayer(); // it plays on from where it was
     _openSourcePassage();
     _findFromLibrary();
     _takeKeys();
@@ -291,14 +305,16 @@ class _MeetingViewState extends State<MeetingView> {
 
   void show(_MeetingPage next) {
     if (next == page) return;
-    final top = positions.itemPositions.value.where((p) => p.itemTrailingEdge > 0);
-    if (page == _MeetingPage.transcript && top.isNotEmpty) {
-      final first = top.reduce((a, b) => a.index < b.index ? a : b);
-      _top = first.index;
-      _topAt = first.itemLeadingEdge;
-    }
     lastFollowed = -1; // still playing: the transcript opens at the part being heard
     setState(() => page = next);
+  }
+
+  void _keepPlace() {
+    final top = positions.itemPositions.value.where((p) => p.itemTrailingEdge > 0);
+    if (top.isEmpty) return;
+    final first = top.reduce((a, b) => a.index < b.index ? a : b);
+    place._top = first.index;
+    place._topAt = first.itemLeadingEdge;
   }
 
   /// Open the search over the transcript, from whichever page is shown.
@@ -1098,8 +1114,8 @@ class _MeetingViewState extends State<MeetingView> {
             child: ScrollablePositionedList.builder(
               itemScrollController: items,
               itemPositionsListener: positions,
-              initialScrollIndex: _top.clamp(0, m.turns.length),
-              initialAlignment: _topAt,
+              initialScrollIndex: place._top.clamp(0, m.turns.length),
+              initialAlignment: place._topAt,
               padding: const EdgeInsets.fromLTRB(24, 14, 24, 36),
               itemCount: _header + m.turns.length,
               itemBuilder: (context, i) => i < _header ? transcriptHeading(context) : passage(context, i - _header, canEdit),
