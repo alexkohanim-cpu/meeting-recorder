@@ -802,7 +802,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
       _Quiet(
         current.model == null
             ? 'Quick summary, made on this device. Tap a line to check the exact words.'
-            : 'Written by ${modelLabel(current.model!)} on this computer. Tap a line to check the exact words.',
+            : 'Written by ${modelLabel(current.model!)} on your computer. Tap a line to check the exact words.',
       ),
       if (modelsHere && models.writer() == null)
         TextButton(onPressed: () => showSummarySettings(context), child: const Text('Get better summaries'))

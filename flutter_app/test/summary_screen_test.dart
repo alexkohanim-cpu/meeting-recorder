@@ -352,7 +352,7 @@ void main() {
       });
       await tester.pump();
       expect(find.text('The garden opens in April.'), findsOneWidget);
-      expect(find.textContaining('Written by made-up 20b on this computer'), findsOneWidget);
+      expect(find.textContaining('Written by made-up 20b on your computer'), findsOneWidget);
       expect(saved().excerpts.where((line) => line.approved), hasLength(1), reason: 'what was kept stays');
       await tester.ensureVisible(find.text('Do this after every meeting'));
       await tester.tap(find.text('Do this after every meeting'));
