@@ -1120,6 +1120,7 @@ class _MeetingViewState extends State<MeetingView> {
       },
       child: Focus(
         focusNode: keys,
+        autofocus: widget.onBack != null, // a page just opened has no focus yet for _takeKeys to find
         includeSemantics: false, // else a screen reader takes the whole page for one thing
         onKeyEvent: _playerKeys,
         child: Listener(

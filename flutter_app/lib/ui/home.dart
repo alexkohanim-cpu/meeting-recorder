@@ -140,7 +140,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         .push(MaterialPageRoute(
             builder: (_) => ValueListenableBuilder<int>(
                   valueListenable: _changed,
-                  builder: (_, _, _) => Scaffold(
+                  builder: (_, _, _) => CallbackShortcuts(bindings: _shortcuts(page: true), child: Scaffold(
                     // A meeting has the way back in its own first line; a recording has no title to put it beside.
                     appBar: recorder != null && recorder!.folder == meetings.where((x) => x.id == _pageOpen).firstOrNull?.folder ? AppBar() : null,
                     body: SafeArea(bottom: false, child: Column(children: [
@@ -155,7 +155,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         ),
                       Expanded(child: detail(meetings.where((x) => x.id == _pageOpen).firstOrNull ?? m, page: true)),
                     ])),
-                  ),
+                  )),
                 )))
         .whenComplete(() {
           _pageOpen = null;
@@ -810,7 +810,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (!mounted || r.folder != folder) return; // stopped again already
       setState(() {
         selected = meetings.where((x) => x.folder == folder).firstOrNull?.id ?? selected;
-        if (!_wide) {
+        if (_pageOpen != null) {
+          _pageOpen = selected; // started with the keyboard from a meeting's own page
+        } else if (!_wide) {
           // a phone: show the recording (timer, meter, live text) instead of leaving the list up
           final m = meetings.where((x) => x.folder == folder).firstOrNull;
           if (m != null) WidgetsBinding.instance.addPostFrameCallback((_) => openPage(m));
@@ -887,6 +889,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   void _searchLibrary() {
+    if (_pageOpen != null) Navigator.of(context).pop(); // the search is above the list
     final text = search.field.text;
     search.focus.requestFocus();
     search.field.selection = TextSelection(baseOffset: 0, extentOffset: text.length); // typing starts a new search
@@ -1076,21 +1079,24 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return CallbackShortcuts(
-      bindings: {
+  /// The keys of the whole window. A meeting opened as its own page is not inside this one and needs them itself.
+  Map<ShortcutActivator, VoidCallback> _shortcuts({bool page = false}) => {
         // Once per press: held down, it would start and stop recordings one after another.
         const SingleActivator(LogicalKeyboardKey.keyR, control: true, includeRepeats: false): toggleRecord,
         const SingleActivator(LogicalKeyboardKey.keyR, meta: true, includeRepeats: false): toggleRecord,
         // A meeting that can search its transcript takes Ctrl+F first; Ctrl+K is always the library.
-        for (final key in [LogicalKeyboardKey.keyF, LogicalKeyboardKey.keyK]) ...{
+        for (final key in [if (!page) LogicalKeyboardKey.keyF, LogicalKeyboardKey.keyK]) ...{
           SingleActivator(key, control: true): _searchLibrary,
           SingleActivator(key, meta: true): _searchLibrary,
         },
         // Also while another meeting is open; the recording's own page takes the keys first.
         if (recorder?.busy ?? false) ...markShortcuts(_markMoment),
-      },
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    return CallbackShortcuts(
+      bindings: _shortcuts(),
       child: Focus(
         autofocus: true,
         child: Scaffold(

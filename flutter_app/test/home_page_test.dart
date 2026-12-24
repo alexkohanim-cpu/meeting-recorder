@@ -19,6 +19,7 @@ import 'package:meeting_recorder/ui/meeting_list.dart';
 import 'package:meeting_recorder/ui/meeting_notes.dart' show MeetingSummary;
 import 'package:meeting_recorder/ui/meeting_view.dart';
 import 'package:meeting_recorder/ui/record_bar.dart';
+import 'package:meeting_recorder/ui/recording_panel.dart';
 import 'package:record/record.dart';
 
 /// A microphone that opens and stays silent.
@@ -58,6 +59,13 @@ Future<Recorder> open(WidgetTester t, Size size) async {
   await t.pumpWidget(const MaterialApp(home: HomePage()));
   await settle(t, () => find.byType(RecordBar).evaluate().isNotEmpty && find.text('Opening your meetings…').evaluate().isEmpty);
   return t.widget<RecordBar>(find.byType(RecordBar)).recorder;
+}
+
+Future<void> ctrl(WidgetTester t, LogicalKeyboardKey key) async {
+  await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+  await t.sendKeyEvent(key);
+  await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+  await t.pump();
 }
 
 /// Its timers stop with it.
@@ -300,6 +308,28 @@ void main() {
     await t.sendKeyEvent(LogicalKeyboardKey.keyR); // pressed again: Stop
     await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await settle(t, () => !recorder.busy);
+    await close(t);
+  }, skip: skip);
+
+  testWidgets('a narrow window: Ctrl+K and Ctrl+R also work on a page of its own', (t) async {
+    final real = RecordPlatform.instance;
+    addTearDown(() => RecordPlatform.instance = real);
+    RecordPlatform.instance = _Mic();
+    final recorder = await open(t, const Size(600, 900));
+    await t.tap(find.text('Meeting 0'));
+    await t.pumpAndSettle();
+    await ctrl(t, LogicalKeyboardKey.keyK);
+    await t.pumpAndSettle();
+    expect(find.byType(MeetingView), findsNothing);
+    expect(t.widget<EditableText>(find.byType(EditableText)).focusNode.hasPrimaryFocus, isTrue);
+
+    await t.tap(find.text('Meeting 1'));
+    await t.pumpAndSettle();
+    await ctrl(t, LogicalKeyboardKey.keyR);
+    await settle(t, () => recorder.busy && find.byType(RecordingPanel).evaluate().isNotEmpty);
+    await ctrl(t, LogicalKeyboardKey.keyR);
+    await settle(t, () => !recorder.busy);
+    expect(t.takeException(), isNull);
     await close(t);
   }, skip: skip);
 
