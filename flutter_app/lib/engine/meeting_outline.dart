@@ -40,7 +40,8 @@ rid charge per itself themselves ourselves yourselves yourself himself herself a
 against onto upon near old cheap cheaper faster slower tiny similar bye goodbye correctly hearing speaking comfortable exciting excited impossible technical simple simply single slash dot
 dash com www http minus equals plus percent dollars bucks monday tuesday wednesday thursday friday saturday sunday
 january february march april june july august september october november december folks dude bro ladies gentlemen
-hmm mhm uhh umm ooh aha haha lol god side
+hmm mhm uhh umm ooh aha haha lol god side red green blue yellow orange purple black white light dark achieving pieces
+turns gig girl girls boy boys guy lady eat offering
 '''
         .split(_whiteSpace)
         .toSet();
@@ -48,8 +49,8 @@ hmm mhm uhh umm ooh aha haha lol god side
 // Subjects that need company: "class list" says less than "lab schedule".
 final _broad =
     '''
-account area board book box business class classes code computer data date dates details document documents email emails
-file files form forms group groups home information item items kids level list lists meeting meetings message money name
+account area board book box business class classes code computer course courses data date dates details document documents email emails
+file files form forms group groups home information item items kids lecture lesson level list lists meeting meetings message money name
 names note notes office page pages paper phone process program programs project report reports room school screen section
 service space staff state student students stuff system systems teacher teachers team test tests ticket time title topic
 training website
@@ -175,14 +176,18 @@ String? _title(List<_Source> sources, List<_Phrase> phrases, List<(MeetingTopic,
     if (supportingSections.length >= 2) return _displayTitle(topic);
   }
 
+  // One that names a part of the meeting is typical of it, not only frequent.
+  final titles = {for (final (_, phrase) in topics) phrase};
+  final long = sources.length >= 50;
+  int turns(_Phrase phrase) => {for (final i in phrase.at) sources[i].turn}.length;
   double worth(_Phrase phrase) {
     final parts = {for (final i in phrase.at) section(sources[i])};
     if (useCoverage && !parts.any((part) => part > 0)) return 0;
+    // Said in one breath, or a broad word now and then: the day says more than such a title.
+    if (long && turns(phrase) < (phrase.words.any(_broad.contains) ? 4 : 2)) return 0;
     return math.sqrt(phrase.at.length) * (1 + parts.length) * phrase.weight;
   }
 
-  // One that names a part of the meeting is typical of it, not only frequent.
-  final titles = {for (final (_, phrase) in topics) phrase};
   final ranked = [
     for (final phrase in phrases) (phrase, worth(phrase) * (titles.contains(phrase) ? 1.3 : 1)),
   ]..sort((a, b) {
@@ -192,10 +197,10 @@ String? _title(List<_Source> sources, List<_Phrase> phrases, List<(MeetingTopic,
   if (ranked.isEmpty || ranked.first.$2 == 0) return null;
   final first = ranked.first.$1;
   final title = _displayTitle(first.label);
-  if (sources.length < 50) return title;
+  if (!long) return title;
   for (final (other, score) in ranked.skip(1)) {
     if (score < ranked.first.$2 * .5) break;
-    if (other.at.length >= 3 && !other.words.any(first.words.contains)) return '$title · ${other.label}';
+    if (turns(other) >= 3 && !other.words.any(first.words.contains)) return '$title · ${other.label}';
   }
   return title;
 }

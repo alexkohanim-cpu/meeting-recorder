@@ -274,6 +274,15 @@ void main() {
     expect([for (final e in notes.ofKind(MeetingNoteKind.overview)) e.text], [said[2], said[7]]);
   });
 
+  test('something said in one breath is no title', () {
+    List<Said> talk(String again) => [
+      for (var i = 0; i < 60; i++) (i % 2, i == 20 ? 'The garlic bread is burning. $again' : 'The alpha$i went by.'),
+      (0, again.isEmpty ? 'Our garlic bread needs a new oven.' : 'Good.'),
+    ];
+    expect(generateMeetingNotes(meeting(talk('That garlic bread is black.'))).suggestedTitle, isNull);
+    expect(generateMeetingNotes(meeting(talk(''))).suggestedTitle, 'Garlic bread');
+  });
+
   test('a long meeting is split into parts named after what was said', () {
     final said = long();
     final notes = generateMeetingNotes(meeting(said, step: 20));
