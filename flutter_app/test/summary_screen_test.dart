@@ -450,8 +450,8 @@ void main() {
       copied,
       'Garden planning\nMonday, January 5, 2026, 9:00 AM · 10 min\n\n'
       'The group planned the spring garden.\n\n'
-      'Follow-ups\n- Send the budget to Riley (Jordan Lee)\n\n'
-      'Possible follow-ups (not confirmed)\n- Print the posters for the reading day\n\n'
+      'Follow-ups\n- Jordan Lee: Send the budget to Riley\n\n'
+      'Possible follow-ups (not confirmed)\n- Print the posters for the reading day (said by Jordan Lee)\n\n'
       'This summary was made automatically, so a line can be wrong.\n',
     );
 
@@ -715,7 +715,11 @@ void main() {
         promises(write(talk));
         await show(tester, size: const Size(360, 640), text: 2, dark: dark);
         final voice = find.text('Speaker 2').first;
-        await tester.scrollUntilVisible(voice, 100, scrollable: find.byType(Scrollable).first);
+        for (var i = 0; i < 40 && find.text('Speaker 2').evaluate().isEmpty; i++) {
+          await tester.drag(find.byType(Scrollable).first, const Offset(0, -100));
+          await tester.pump();
+        }
+        await tester.ensureVisible(voice);
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
         await expectLater(tester, meetsGuideline(textContrastGuideline));
