@@ -296,6 +296,21 @@ void main() {
     expect((typed.text, typed.selection.baseOffset), ('Call Sam\nAsk Riley\n', 8));
   });
 
+  testWidgets('my notes that cannot be saved stay in the field and are tried again', (tester) async {
+    save(write());
+    final file = File('${folder.path}/meeting.json'), good = file.readAsStringSync();
+    await show(tester);
+    file.writeAsStringSync('{');
+    await tester.enterText(find.byType(TextField), 'Ask about parking');
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.textContaining('could not be saved yet'), findsOneWidget);
+    await show(tester, meeting: readMeeting(folder)); // the library read the folder again
+    expect(find.text('Ask about parking'), findsOneWidget);
+    file.writeAsStringSync(good);
+    await tester.pump(const Duration(seconds: 5));
+    expect(saved().personalNotes, 'Ask about parking');
+  });
+
   testWidgets('notes typed while recording are listed with their time', (tester) async {
     save(write());
     addMeetingBookmark(folder.path, 125, note: 'Check the shed');

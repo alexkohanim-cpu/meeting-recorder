@@ -215,7 +215,9 @@ class _MeetingSummaryState extends State<MeetingSummary> {
       if (about == null) notes = saved;
       WidgetsBinding.instance.addPostFrameCallback((_) => changed());
     } catch (_) {
-      if (mounted) say('Your notes could not be saved yet. Copy them, then try again.');
+      if (about != null || !context.mounted) return;
+      saveMine = Timer(const Duration(seconds: 5), keepMine); // tried again; until then load() leaves the words alone
+      say('Your notes could not be saved yet. Copy them, then try again.');
     }
   }
 
