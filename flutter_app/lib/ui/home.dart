@@ -1052,6 +1052,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         context,
         current: m,
         meetings: meetings,
+        series: {for (final e in entries) e.meeting.folder: e.series},
         onChanged: () async {
           await refresh();
           meetingSync?.soon();

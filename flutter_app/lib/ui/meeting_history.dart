@@ -15,6 +15,7 @@ Future<void> showMeetingHistory(
   BuildContext context, {
   required Meeting current,
   required List<Meeting> meetings,
+  Map<String, MeetingSeries> series = const {}, // by folder, for the meetings already read
   required Future<void> Function() onChanged,
   required void Function(Meeting, double?) openMeeting,
 }) async {
@@ -23,6 +24,7 @@ Future<void> showMeetingHistory(
     builder: (_) => _HistoryDialog(
       current: current,
       meetings: meetings,
+      series: series,
       onChanged: onChanged,
     ),
   );
@@ -54,11 +56,13 @@ class _HistoryDialog extends StatefulWidget {
   const _HistoryDialog({
     required this.current,
     required this.meetings,
+    required this.series,
     required this.onChanged,
   });
 
   final Meeting current;
   final List<Meeting> meetings;
+  final Map<String, MeetingSeries> series;
   final Future<void> Function() onChanged;
 
   @override
@@ -69,7 +73,7 @@ class _HistoryDialogState extends State<_HistoryDialog> {
   static const _shown = 10;
 
   late final TextEditingController _series;
-  late final List<String> _names = meetingSeriesNames(widget.meetings);
+  late final List<String> _names = meetingSeriesNames(widget.meetings, known: widget.series);
   String _saved = '';
   String? _label;
   List<(Meeting, List<FollowUp>)> _earlier = const [];
@@ -92,20 +96,30 @@ class _HistoryDialogState extends State<_HistoryDialog> {
     super.dispose();
   }
 
-  /// Read what the dialog shows, once and after a change: it asks every meeting for its series.
+  /// Read what the dialog shows, once and after a change.
   void _read() {
     final history = readMeetingHistory(widget.current);
     _saved = history.series;
     _label = meetingSeriesLabel(widget.current);
-    final previous = previousSeriesMeetings(widget.current, widget.meetings);
-    _earlier = [for (final meeting in previous) (meeting, readFollowUps(meeting))];
+    final previous = previousSeriesMeetings(widget.current, widget.meetings, known: widget.series);
+    _earlier = [
+      for (final (i, meeting) in previous.indexed)
+        (meeting, _all || i < _shown ? readFollowUps(meeting) : const []),
+    ];
     _preview = previous.isEmpty ? null : recapPreview(previous.first);
     if (history.carryovers.isEmpty) {
       _carried = const [];
       return;
     }
     final series = {for (final meeting in previous) meeting.folder};
-    final all = [for (final meeting in widget.meetings) ...readFollowUps(meeting)];
+    // Only a meeting one of them names can have it, under its own folder or as a copy.
+    bool named(Meeting meeting) => history.carryovers.any(
+      (from) => from.folder == meeting.id || from.started.isAtSameMomentAs(meeting.started),
+    );
+    final all = [
+      for (final meeting in widget.meetings)
+        if (named(meeting)) ...readFollowUps(meeting),
+    ];
     _carried = [
       for (final item in all)
         if (!series.contains(item.meeting.folder) && !item.suggested && history.includes(item, all)) item,
@@ -165,7 +179,10 @@ class _HistoryDialogState extends State<_HistoryDialog> {
                 Align(
                   alignment: AlignmentDirectional.centerStart,
                   child: TextButton(
-                    onPressed: () => setState(() => _all = true),
+                    onPressed: () => setState(() {
+                      _all = true;
+                      _read();
+                    }),
                     child: Text('Show all ${_earlier.length} meetings'),
                   ),
                 ),

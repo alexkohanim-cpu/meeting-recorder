@@ -338,4 +338,44 @@ void main() {
     expect(find.text('Follow-ups'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('related meetings: a long series reads the older ones when they are asked for', (tester) async {
+    final current = meeting('Garden today', 0, []);
+    final earlier = [for (var week = 1; week <= 12; week++) meeting('Garden $week', week * 7, [line('Water bed $week')])];
+    for (final each in [current, ...earlier]) {
+      setMeetingSeries(each, 'Garden Planning');
+    }
+    tester.view.physicalSize = const Size(1200, 4000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showMeetingHistory(
+                context,
+                current: current,
+                meetings: [current, ...earlier],
+                series: {for (final each in earlier) each.folder: readMeetingSeries(each)},
+                onChanged: () async {},
+                openMeeting: (_, _) {},
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(box('Water bed 10'), findsOneWidget);
+    expect(find.text('Water bed 11'), findsNothing);
+    await tester.tap(find.text('Show all 12 meetings'));
+    await tester.pumpAndSettle();
+    await tester.tap(box('Water bed 12'));
+    await tester.pumpAndSettle();
+    expect(readMeetingHistory(earlier.last).completed, {'Water bed 12'});
+    expect(box('Water bed 11'), findsOneWidget);
+  });
 }

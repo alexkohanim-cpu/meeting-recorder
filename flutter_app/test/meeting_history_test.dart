@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meeting_recorder/engine/library.dart';
+import 'package:meeting_recorder/engine/library_index.dart';
 import 'package:meeting_recorder/engine/meeting_history.dart';
 import 'package:meeting_recorder/engine/meeting_metadata.dart';
 import 'package:meeting_recorder/engine/meeting_notes.dart';
@@ -223,6 +224,38 @@ void main() {
       setMeetingSeries(meetings[i], name);
     }
     expect(meetingSeriesNames(meetings), ['Book club', 'Garden Planning']);
+  });
+
+  test('the list knows each series, so finding the earlier meetings reads no files', () {
+    final current = meeting('2025-03-17_100000', 17);
+    final typed = meeting('2025-03-10_100000', 10);
+    final invited = meeting('2025-03-05_100000', 5);
+    setMeetingSeries(current, 'Garden Planning');
+    setMeetingSeries(typed, 'garden  planning');
+    final instant = invited.started.toUtc().toIso8601String();
+    writeMeetingMetadataValue(invited.folder, 'recorderCalendar', {
+      'version': 1,
+      'uid': 'a' * 64,
+      'title': 'Open library',
+      'start': instant,
+      'originalStart': instant,
+      'series': 'Open library',
+    });
+    final known = {
+      for (final entry in scanChanges(root.path, const {}).changed) entry.meeting.folder: entry.series,
+    };
+    expect(known[invited.folder]?.label, 'Open library');
+
+    final all = [current, typed, invited];
+    for (final each in [typed, invited]) {
+      File(p.join(each.folder, 'meeting.json')).deleteSync();
+    }
+    expect(previousSeriesMeetings(current, all, known: known), [typed]);
+    expect(meetingSeriesNames(all, known: known), ['Garden Planning', 'Open library']);
+
+    // One the list has not read yet is looked up in its file.
+    setMeetingSeries(typed, 'Garden Planning');
+    expect(previousSeriesMeetings(current, all), [typed]);
   });
 
   group('the list over all meetings', () {

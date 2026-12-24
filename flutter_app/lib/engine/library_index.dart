@@ -9,14 +9,14 @@ import 'package:path/path.dart' as p;
 import 'bookmarks.dart' show readMeetingBookmarks;
 import 'dates.dart';
 import 'library.dart';
-import 'meeting_history.dart' show openFollowUpCount;
+import 'meeting_history.dart' show MeetingSeries, openFollowUpCount, readMeetingSeries;
 import 'meeting_notes.dart' show MeetingNotes, needsQuickSummary, readMeetingNotes, recapPreview;
 
 final _conflictCopy = RegExp(r'-conflict-[0-9a-f]{10}(?:-[0-9]+)?$');
 
 /// A meeting with what its row and the search need, worked out once when its files change.
 class LibraryEntry {
-  LibraryEntry._(this.meeting, this.people, this.ready, this.preview, this.openFollowUps, this.summary, this.searchText, this.oldSummary);
+  LibraryEntry._(this.meeting, this.people, this.ready, this.preview, this.openFollowUps, this.summary, this.searchText, this.oldSummary, this.series);
 
   /// Reads the meeting's files: never on the UI thread for a whole library.
   factory LibraryEntry.of(Meeting m) {
@@ -31,6 +31,7 @@ class LibraryEntry {
       summary,
       [m.title, dateWords(m.started), ...m.names.values, ...summary, for (final t in m.turns) '${t['text']}'].join('\n').toLowerCase(),
       needsQuickSummary(m, notes),
+      readMeetingSeries(m),
     );
   }
 
@@ -42,6 +43,7 @@ class LibraryEntry {
   final List<String> summary; // every line of the summary and every note typed while recording, as written
   final String searchText; // all a search looks through, in lower case
   final bool oldSummary; // the app can write a better one by itself
+  final MeetingSeries series; // which meetings it belongs with
 
   String get id => meeting.id;
   bool get conflictCopy => _conflictCopy.hasMatch(id);
