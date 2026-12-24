@@ -315,6 +315,8 @@ and download on this device. Each count is for one transfer pass. An edited titl
 summary counts as a meeting update even when the audio already exists in Drive.
 A quick summary the app writes by itself does not: every device writes its own, and it goes
 along with the next change to the meeting.
+Update the app on all your devices: versions up to 0.4 store a meeting's sound once more with every
+change that arrives.
 A check with no changes keeps the previous transfer history. Turning off sync clears it.
 
 Meeting sync has its own opt-in. It includes existing recordings, meeting details, speaker
