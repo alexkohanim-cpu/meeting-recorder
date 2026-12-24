@@ -765,11 +765,11 @@ MeetingNotes generateMeetingNotes(
   final talk = _Talk(meeting, sources);
   final kinds = <_Source, MeetingNoteKind>{};
   final tasks = <_Source, _Task>{};
-  for (final source in sources) {
+  for (final (i, source) in sources.indexed) {
     var kind = _kind(source.text, template);
     if (!_settledKinds.contains(kind)) {
       final task = _task(source, talk);
-      if (task != null) {
+      if (task != null && (task.sure || !_inProcedure(sources, i))) {
         tasks[source] = task;
         kind = MeetingNoteKind.action;
       }

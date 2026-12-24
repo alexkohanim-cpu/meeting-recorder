@@ -80,6 +80,12 @@ void main() {
       }
     });
 
+    test('a procedure read out loud is not a follow-up', () {
+      const step = 'I will update the signed form.';
+      expect(lines([(0, 'We are nearly done. $step')], MeetingNoteKind.action), hasLength(1));
+      expect(lines([(0, 'The customer asks for a refund. $step')], MeetingNoteKind.action), isEmpty);
+    });
+
     test('someone agreeing right after makes a request count', () {
       const ask = (0, 'Can you make a flyer?');
       expect(lines([ask, (1, 'The parking lot was full this morning again.')], MeetingNoteKind.action), isEmpty);
@@ -102,6 +108,12 @@ void main() {
       expect(found.single.due, DateTime(2026, 12, 24));
       expect(found.single.relatedStarts, [0.0]);
     });
+  });
+
+  test('a day that belongs to something else is not the due day', () {
+    final line = lines([(0, "I'll update the garden brochure, and then we publish it on Friday.")], MeetingNoteKind.action).single;
+    expect((line.text, line.due), ('Update the garden brochure', null));
+    expect(lines([(0, "On Friday I'll send the brochure to Riley.")], MeetingNoteKind.action).single.due, DateTime(2026, 12, 25));
   });
 
   group('owner', () {
@@ -185,6 +197,8 @@ void main() {
       const ask = (0, 'Who approves the catering budget?');
       expect(open([ask, (1, 'That goes through the front office every spring.')]), isEmpty);
       expect(open([ask, (1, "I don't know, we have to ask the front office.")]), hasLength(1));
+      expect(open([ask, (1, 'No.')]), isEmpty);
+      expect(open([ask, (0, 'Because last time we had to pay for it with our own money.')]), isEmpty);
       expect(open([ask]), hasLength(1));
     });
 
