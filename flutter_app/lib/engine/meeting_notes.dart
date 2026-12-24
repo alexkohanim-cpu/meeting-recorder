@@ -317,13 +317,17 @@ class MeetingNotes {
     if (json['version'] != 1) {
       throw const FormatException('Unsupported notes format.');
     }
+    final excerpts = [
+      for (final excerpt in json['excerpts'] as List)
+        MeetingNoteExcerpt.fromJson(excerpt as Map<String, dynamic>),
+    ];
+    // Version 0.4 does not say that a language model wrote the lines, but the model's have other ids.
+    final byModel = json['revision'] == null &&
+        excerpts.any((e) => !e.touched && !e.id.startsWith('added-') && e.id != noteId(e.start, e.sourceText));
     return MeetingNotes(
       sourceDigest: json['sourceDigest'] as String,
       template: MeetingNotesTemplate.values.byName(json['template'] as String),
-      excerpts: [
-        for (final excerpt in json['excerpts'] as List)
-          MeetingNoteExcerpt.fromJson(excerpt as Map<String, dynamic>),
-      ],
+      excerpts: excerpts,
       suggestedTitle: json['suggestedTitle'] as String?,
       personalNotes: json['personalNotes'] as String? ?? '',
       overview: json['overview'] is String ? json['overview'] as String : null,
@@ -331,7 +335,7 @@ class MeetingNotes {
         for (final topic in json['topics'] is List ? json['topics'] as List : const [])
           ?MeetingTopic.fromJson(topic),
       ],
-      model: json['model'] is String ? json['model'] as String : null,
+      model: json['model'] is String ? json['model'] as String : (byModel ? 'a language model' : null),
       revision: json['revision'] is int ? json['revision'] as int : 1,
     );
   }

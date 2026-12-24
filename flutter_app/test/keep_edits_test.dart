@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meeting_recorder/engine/library.dart';
 import 'package:meeting_recorder/engine/meeting_history.dart';
@@ -116,6 +117,31 @@ void main() {
     final mine = read.shown.where((e) => e.added).single;
     expect((mine.text, mine.owner, mine.hasSource), ('Book the room', 'Sam Park', false));
     expect(read.excerpts.last == mine || read.ofKind(MeetingNoteKind.action).last.id == mine.id, isTrue);
+  });
+
+  test('a summary a language model wrote is not replaced by itself after version 0.4 saved it', () {
+    final meeting = write();
+    String id(String kind, String summary) =>
+        sha256.convert(utf8.encode(jsonEncode([kind, 0.0, said[0], summary]))).toString();
+    writeMeetingMetadataValue(folder.path, 'recorderNotes', {
+      'version': 1,
+      'sourceDigest': meetingNotesSourceDigest(meeting),
+      'template': 'general',
+      'excerpts': [
+        for (final (kind, summary) in [('action', 'Send Riley the budget'), ('overview', 'The budget is nearly done')])
+          {'id': id(kind, summary), 'kind': kind, 'summary': summary, 'sourceText': said[0], 'start': 0.0},
+      ],
+      'personalNotes': 'Ask about parking.',
+    });
+    final notes = readMeetingNotes(meeting)!;
+    expect((notes.model, needsQuickSummary(meeting, notes)), ('a language model', false));
+    // The app's own summary, saved by 0.4, is still brought up to date.
+    putMeetingNotes(meeting, generateMeetingNotes(meeting));
+    editMeetingMetadata(folder.path, (metadata, save) {
+      (metadata['recorderNotes'] as Map).remove('revision');
+      save();
+    });
+    expect(needsQuickSummary(meeting, readMeetingNotes(meeting)), isTrue);
   });
 
   test('picking a passage for another heading keeps the line someone wrote about it', () {
