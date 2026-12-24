@@ -278,6 +278,16 @@ void main() {
       expect(followUpGroup(item(old, 'x'), later), FollowUpGroup.noDate);
     });
 
+    test('a long list works out what day it is once, not for every line', () {
+      final source = meeting('source', 10);
+      final day = _CountingDay(today);
+      final groups = groupFollowUps([
+        for (var i = 0; i < 100; i++) item(source, 'line $i', due: DateTime(2025, 3, 11 + i % 7), kept: i.isEven, done: i % 5 == 0),
+      ], day);
+      expect(groups.values.expand((list) => list), hasLength(100));
+      expect(day.asked, lessThan(2));
+    });
+
     test('sorts by due day, narrows by person and words, and writes a list to paste', () {
       final older = meeting('older', 3), newer = meeting('newer', 10);
       final items = [
@@ -353,4 +363,28 @@ void main() {
       );
     },
   );
+}
+
+/// A day that counts how often it is asked which year it is in.
+class _CountingDay implements DateTime {
+  _CountingDay(this._day);
+  final DateTime _day;
+  int asked = 0;
+
+  @override
+  int get year {
+    asked++;
+    return _day.year;
+  }
+
+  @override
+  int get month => _day.month;
+  @override
+  int get day => _day.day;
+  @override
+  int get microsecondsSinceEpoch => _day.microsecondsSinceEpoch;
+  @override
+  bool get isUtc => _day.isUtc;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
