@@ -2,7 +2,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 import 'package:flutter_soloud/flutter_soloud.dart';
-import 'package:material_ui/material_ui.dart' show ChangeNotifier;
+import 'package:material_ui/material_ui.dart' show ChangeNotifier, debugPrint;
 
 class Player extends ChangeNotifier {
   AudioSource? _src;
@@ -27,7 +27,8 @@ class Player extends ChangeNotifier {
       await s.init();
       return true;
     } catch (e) {
-      error = 'Sound output is not available: $e';
+      debugPrint('Sound output: $e');
+      error = 'The app found no speakers or headphones to play this on. Connect some, then open the meeting again.';
       if (!_disposed) notifyListeners();
       return false;
     }
@@ -53,7 +54,9 @@ class Player extends ChangeNotifier {
       _keepPitch();
       error = null;
     } catch (e) {
-      error = 'Could not open the recording: $e';
+      debugPrint('Recording: ${e.runtimeType}');
+      error = 'This recording could not be opened. Its sound file may be missing or damaged. '
+          'The transcript and notes are still here.';
     }
     if (!_disposed) notifyListeners();
   }
