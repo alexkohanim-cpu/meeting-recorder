@@ -45,7 +45,7 @@ const _notesKey = 'recorderNotes';
 /// they do not know, but nothing they do not know inside the summary, so it is kept beside it as well.
 const _besideKey = 'recorderNotesBeside';
 const _newInSummary = ['overview', 'topics', 'model', 'revision'];
-const _newInLine = ['owner', 'due', 'added', 'removed'];
+const _newInLine = ['outcome', 'summary', 'relatedStarts', 'owner', 'due', 'added', 'removed']; // the first three: since 0.4
 
 /// Raise this when the quick summary gets better: meetings written by an earlier one are written again
 /// when they are opened, keeping every hand edit.
@@ -379,14 +379,14 @@ MeetingNotes? notesIn(Map<String, dynamic> metadata) {
   Map<String, dynamic> whole(Map<String, dynamic> line) {
     here.add(line['id']);
     final ours = lines[line['id']];
-    if (ours == null || _newInLine.any(line.containsKey)) return line;
+    if (ours == null) return line;
     // Someone who edits or keeps a line in the older version, which still shows it, wants it back.
     final wanted = ours['removed'] == true &&
         (line['editedText'] != ours['editedText'] || line['approved'] == true && ours['approved'] != true);
     return {
       ...line,
       for (final key in _newInLine)
-        if (ours.containsKey(key) && !(wanted && key == 'removed')) key: ours[key],
+        if (ours.containsKey(key) && !line.containsKey(key) && !(wanted && key == 'removed')) key: ours[key],
     };
   }
 
@@ -411,7 +411,7 @@ String _summaryId(Map<String, dynamic> notes) => _digest([
   notes['template'],
   notes['suggestedTitle'],
   for (final line in notes['excerpts'] as List)
-    [(line as Map)['id'], line['kind'], line['outcome'], line['summary']],
+    [(line as Map)['id'], line['kind']],
 ]);
 
 /// The same summary always gives the same bytes: two devices that write it agree.
@@ -425,9 +425,9 @@ void _write(Map<String, dynamic> metadata, MeetingNotes notes) {
       if (data.containsKey(key)) key: data[key],
     'lines': [
       for (final line in notes.excerpts)
-        if (line.touched || line.owner != null || line.due != null)
+        if (line.toJson() case final all when line.touched || _newInLine.any(all.containsKey))
           {
-            for (final MapEntry(:key, :value) in line.toJson().entries)
+            for (final MapEntry(:key, :value) in all.entries)
               if (line.removed || key == 'id' || _newInLine.contains(key)) key: value,
           },
     ],
