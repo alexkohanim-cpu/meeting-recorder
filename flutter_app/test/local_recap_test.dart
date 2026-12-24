@@ -188,6 +188,33 @@ void main() {
     },
   );
 
+  test('keeps owners, due days, added and removed lines', () async {
+    saveMeetingNotes(meeting, generateMeetingNotes(meeting));
+    final promise = readMeetingNotes(meeting)!.ofKind(MeetingNoteKind.action).single;
+    updateMeetingNote(meeting, promise.id, (e) => e.copyWith(owner: 'Sam Park', due: DateTime(2026, 1, 7), approved: true));
+    addMeetingNote(meeting, kind: MeetingNoteKind.action, text: 'Book the piano.');
+    final deferred = readMeetingNotes(meeting)!.ofKind(MeetingNoteKind.deferred).single;
+    updateMeetingNote(meeting, deferred.id, (e) => e.copyWith(removed: true));
+
+    final notes = await generateLocalRecap(
+      meeting,
+      readMeetingNotes(meeting),
+      (_) async => result([
+        item('decision', 'Use the central library for the workshop.', [2, 3]),
+        item('action', 'Jordan Lee will probably send the workshop invitation Wednesday.', [4]),
+        item('deferred', 'Bus reservation deferred until attendance is known.', [5]),
+      ]),
+      progress,
+      model: 'made-up-4b',
+    );
+
+    final actions = notes.ofKind(MeetingNoteKind.action).toList();
+    expect([for (final e in actions) (e.owner, e.due)], [('Sam Park', DateTime(2026, 1, 7)), (null, null)]);
+    expect(actions.last.text, 'Book the piano.');
+    expect(notes.ofKind(MeetingNoteKind.deferred), isEmpty);
+    expect(notes.model, 'made-up-4b');
+  });
+
   test('an interrupted model cannot replace a saved summary', () async {
     final old = generateMeetingNotes(meeting);
     saveMeetingNotes(meeting, old);

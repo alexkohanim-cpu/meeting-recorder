@@ -64,3 +64,11 @@ to the local executable you selected via standard input. Use only an executable
 you trust. The app requests offline inference, does not send audio, and does not
 fall back to a hosted service. Generated notes are part of the meeting metadata
 and follow the same optional sync settings.
+
+### Summaries by a model in Ollama (optional)
+
+In **Summaries** settings you can pick a language model you already have in Ollama. This is off until
+you choose one. The app then sends the transcript and the confirmed names to Ollama on the same
+computer (`127.0.0.1`) and to no other address; it ignores an Ollama address on another computer.
+Before every summary it checks with Ollama that the model runs on this computer, and refuses one
+that Ollama would run in its cloud. The app never sends audio to Ollama.
