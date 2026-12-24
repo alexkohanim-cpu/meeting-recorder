@@ -120,9 +120,11 @@ void main() {
     final entry = read().single;
     final hit = findIn(entry, searchWords(' ROOM  projector '))!;
     expect((hit.text, hit.seconds, hit.speaker), ('The new room needs a projector.', 10.0, 'Sam Park'));
+    expect(hit.found, 'room needs a projector');
+    expect(findIn(entry, searchWords('new Room'))!.found, 'new room');
     expect(findIn(entry, ['projector', 'zebra']), isNull);
     final title = findIn(entry, ['budget'])!;
-    expect((title.text, title.seconds), (null, null));
+    expect((title.text, title.seconds, title.found), (null, null, null));
     expect(findIn(entry, ['sam'])!.text, isNull);
     addMeetingNote(entry.meeting, kind: MeetingNoteKind.action, text: 'Order the blue chairs');
     final line = findIn(read().single, ['blue', 'chairs'])!;

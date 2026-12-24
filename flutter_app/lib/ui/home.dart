@@ -42,9 +42,8 @@ import 'devices_help.dart';
 import 'names_dialog.dart';
 import 'settings.dart';
 import 'summary_model.dart';
+import 'summary_queue.dart';
 import 'summary_settings.dart';
-
-Meeting? _readFolder(String folder) => readMeeting(Directory(folder));
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -125,7 +124,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   String? _pageOpen; // the meeting shown as its own page, if any
   ({String id, double seconds, int serial})? _sourcePassage;
   int _passageSerial = 0;
-  ({String id, String query})? _found; // the meeting opened from the search, and what was looked for
+  ({String id, String words})? _found; // the meeting opened from the search, and what was found there
 
   /// Holds the keyboard while a meeting is open beside the list, so its own shortcuts (Ctrl+F in the
   /// transcript) come before the library's.
@@ -173,19 +172,19 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _open(meeting, seconds: seconds);
   }
 
-  /// [find]: what the library search was looking for, for the meeting to show.
+  /// [find]: the words a search found, for the meeting to show.
   void _open(Meeting meeting, {double? seconds, String? find}) {
     if (selected != meeting.id) _retryAfterClosingMeeting();
     setState(() {
       selected = meeting.id;
       if (_pageOpen != null) _pageOpen = meeting.id;
-      _found = find == null ? null : (id: meeting.id, query: find);
+      _found = find == null ? null : (id: meeting.id, words: find);
       _sourcePassage = seconds == null
           ? null
           : (id: meeting.id, seconds: seconds, serial: ++_passageSerial);
     });
     if (!_wide && _pageOpen == null) return openPage(meeting);
-    if (_wide) WidgetsBinding.instance.addPostFrameCallback((_) => _meetingFocus.requestFocus());
+    if (_wide) _meetingFocus.requestFocus(); // before the meeting is built, so it can take the keys itself
   }
 
   /// Long-press on a meeting in the list: delete it without opening it.
@@ -231,7 +230,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _recording.addListener(() {
       setState(() {});
-      _writeSummaries();
+      _summaries.look();
     });
     () async {
       final p = await Paths.resolve();
@@ -244,7 +243,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           s.set('summary_auto', automatic);
         },
       );
-      SummaryModel.instance.addListener(_writeSummaries);
       if (!mounted) return;
       // The list first: finding the microphones can take a second.
       setState(() {
@@ -302,7 +300,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _previewRest?.cancel();
     _recoverLater?.cancel();
     preview?.stop();
-    SummaryModel.instance.removeListener(_writeSummaries);
+    _summaries.dispose();
     timer?.cancel();
     meetingSync?.dispose();
     recorder?.removeListener(_onRecorder);
@@ -374,51 +372,28 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     });
     refresh();
     meetingSync?.soon();
-    unawaited(_writeSummaries());
+    unawaited(_summaries.look());
   }
 
   Future<void> _summarize(Meeting meeting) async {
     try {
-      if (await writeQuickSummary(meeting.folder) && SummaryModel.instance.automatic) _toSummarize.add(meeting.folder);
+      if (await writeQuickSummary(meeting.folder)) _summaries.add(meeting.folder);
     } catch (_) {
       // A failed summary should leave the finished transcript ready to use.
       if (mounted) toast('The transcript is ready, but not its summary. Open the meeting and write the summary there.');
     }
   }
 
-  /// Meetings waiting for the chosen model's summary. It needs most of the computer, so it runs when
-  /// nothing is being recorded or transcribed, and makes way for a recording.
-  final _toSummarize = <String>{};
-  String? _summarizing;
-
-  Future<void> _writeSummaries() async {
-    final model = SummaryModel.instance, now = _summarizing;
-    if (now != null) {
-      if ((recorder?.busy ?? false) && model.run?.folder == now) {
-        _toSummarize.add(now); // again from the start once the recording is done
-        model.stop();
-      }
-      return;
-    }
-    if (!mounted || _toSummarize.isEmpty || !model.automatic || model.run != null || jobs.isNotEmpty || (recorder?.busy ?? false)) return;
-    final folder = _summarizing = _toSummarize.first;
-    _toSummarize.remove(folder);
-    try {
-      final meeting = await compute(_readFolder, folder);
-      if (meeting != null && mounted && jobs.isEmpty && !(recorder?.busy ?? false)) {
-        final error = await model.write(meeting);
-        if (error != null && mounted) toast('${meeting.title}: $error');
-      } else if (meeting != null) {
-        _toSummarize.add(folder);
-      }
-    } finally {
-      _summarizing = null;
-    }
-    if (!mounted) return;
-    refresh();
-    meetingSync?.soon();
-    unawaited(_writeSummaries());
-  }
+  late final _summaries = SummaryQueue(
+    model: SummaryModel.instance,
+    recording: () => recorder?.busy ?? false,
+    transcribing: () => jobs.isNotEmpty,
+    onDone: (meeting, error) {
+      if (error != null) toast('${meeting.title}: $error');
+      refresh();
+      meetingSync?.soon();
+    },
+  );
 
   Future<void> transcribeMeeting(Meeting m) => meetingJob(m, JobKind.transcribe, 'Starting');
   Future<void> respeakMeeting(Meeting m) => meetingJob(m, JobKind.respeak, 'Telling speakers apart');
@@ -755,7 +730,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           if (m != null) WidgetsBinding.instance.addPostFrameCallback((_) => openPage(m));
         }
       });
-      if (_wide) WidgetsBinding.instance.addPostFrameCallback((_) => _meetingFocus.requestFocus());
+      if (_wide) _meetingFocus.requestFocus();
       await _startPreview();
     };
   }
@@ -818,8 +793,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     await _detachPreview();
   }
 
-  /// Only words that were said can be shown in the transcript.
-  void _openHit(SearchHit hit) => _open(hit.entry.meeting, find: hit.seconds == null ? null : search.query);
+  void _openHit(SearchHit hit) => _open(hit.entry.meeting, find: hit.found);
 
   void _searchLibrary() {
     final text = search.field.text;
@@ -973,7 +947,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       error: errors[m.id],
       missingModels: _missing,
       modelsFolder: paths?.models ?? '',
-      find: _found?.id == m.id ? _found!.query : null,
+      find: _found?.id == m.id ? _found!.words : null,
       sourcePassage: source == null ? null : (seconds: source.seconds, serial: source.serial),
       onClose: !_wide ? null : () async {
         await player.unload();
@@ -1032,9 +1006,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 SizedBox(width: 360, child: list(context, wide: true)),
                 const VerticalDivider(width: 1),
                 Expanded(
-                  child: m == null
-                      ? (library?.started == true ? welcome() : const SizedBox.shrink())
-                      : FocusScope(node: _meetingFocus, child: detail(m)),
+                  child: FocusScope(
+                    node: _meetingFocus,
+                    child: m != null
+                        ? detail(m)
+                        : library?.started == true
+                            ? welcome()
+                            : const SizedBox.shrink(),
+                  ),
                 ),
               ]);
             }),
