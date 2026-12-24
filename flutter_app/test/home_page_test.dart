@@ -20,6 +20,7 @@ import 'package:meeting_recorder/ui/meeting_list.dart';
 import 'package:meeting_recorder/ui/meeting_notes.dart' show MeetingSummary;
 import 'package:meeting_recorder/ui/meeting_view.dart';
 import 'package:meeting_recorder/ui/record_bar.dart';
+import 'package:meeting_recorder/ui/recording_panel.dart';
 import 'package:record/record.dart';
 
 /// A microphone that opens and stays silent.
@@ -59,6 +60,13 @@ Future<Recorder> open(WidgetTester t, Size size) async {
   await t.pumpWidget(const MaterialApp(home: HomePage()));
   await settle(t, () => find.byType(RecordBar).evaluate().isNotEmpty && find.text('Opening your meetings…').evaluate().isEmpty);
   return t.widget<RecordBar>(find.byType(RecordBar)).recorder;
+}
+
+Future<void> ctrl(WidgetTester t, LogicalKeyboardKey key) async {
+  await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+  await t.sendKeyEvent(key);
+  await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+  await t.pump();
 }
 
 /// Its timers stop with it.
@@ -220,10 +228,61 @@ void main() {
     await close(t);
   }, skip: skip);
 
+  final models = Directory('${env['MEETING_DATA'] ?? '${env['XDG_DATA_HOME']}/meeting-recorder'}/models');
+
+  /// The names of the speech models, without the models.
+  void putModels() {
+    for (final m in modelFiles) {
+      File(m.proof == null ? '${models.path}/${m.name}' : '${models.path}/${m.name}/${m.proof}').createSync(recursive: true);
+    }
+    for (final file in missingModels(models.path)) {
+      File('${models.path}/$file').createSync(recursive: true);
+    }
+  }
+
+  testWidgets('recordings left without a transcript are offered in one line, and written one after the other', (t) async {
+    putModels();
+    addTearDown(() => models.deleteSync(recursive: true));
+    final earlier = DateTime.now().subtract(const Duration(minutes: 5));
+    Directory recording(int daysAgo, String time, {DateTime? written}) {
+      final day = DateTime.now().subtract(Duration(days: daysAgo)).toIso8601String().substring(0, 10);
+      final folder = Directory('${notes.path}/${day}_$time')..createSync();
+      File('${folder.path}/audio.wav')
+        ..writeAsBytesSync(wavBytes(List.filled(1600, .1)))
+        ..setLastModifiedSync(written ?? earlier);
+      return folder;
+    }
+    final two = [recording(1, '100000'), recording(2, '100000')];
+    recording(40, '100000'); // too long ago to bring up again
+    final elsewhere = recording(3, '100000'); // another computer is writing this one
+    File('${elsewhere.path}/.working').writeAsStringSync(jsonEncode({'pid': 1, 'host': 'another-computer', 'what': 'transcribing'}));
+    recording(3, '110000', written: DateTime.now().add(const Duration(seconds: 6))); // still being recorded in another window
+
+    for (final size in const [Size(1100, 800), Size(360, 640)]) {
+      await open(t, size);
+      await settle(t, () => find.text('2 recordings have no transcript yet.').evaluate().isNotEmpty);
+      expect(t.takeException(), isNull);
+      if (size.width < 720) break;
+      await t.tap(find.descendant(of: find.byType(MeetingList), matching: find.byTooltip('Close')));
+      await t.pump();
+      expect(find.textContaining('no transcript yet.'), findsNothing);
+      await close(t);
+    }
+    final home = t.state(find.byType(HomePage)) as dynamic;
+    await t.tap(find.text('Write them now'));
+    await settle(t, () {
+      expect((home.jobs as Map).length, lessThan(2), reason: 'one after the other');
+      return (home.errors as Map).length == 2; // there is no speech engine in a test
+    });
+    expect((home.errors as Map).keys.toSet(), {for (final d in two) d.path.split('/').last});
+    await t.pump();
+    expect(find.textContaining('no transcript yet.'), findsNothing, reason: 'each says on its own page what went wrong');
+    await close(t);
+  }, skip: skip);
+
   testWidgets('a recording made before the speech models are here waits for them, without an error', (t) async {
     final folder = Directory('${notes.path}/${DateTime.now().toIso8601String().substring(0, 10)}_235900')..createSync();
     File('${folder.path}/audio.wav').writeAsBytesSync(const []);
-    final models = Directory('${env['MEETING_DATA'] ?? '${env['XDG_DATA_HOME']}/meeting-recorder'}/models');
     if (models.existsSync()) models.deleteSync(recursive: true);
     addTearDown(() => models.existsSync() ? models.deleteSync(recursive: true) : null);
     await open(t, const Size(1100, 800));
@@ -234,18 +293,79 @@ void main() {
     unawaited(home.transcribeMeeting(made) as Future<void>); // what Stop does
     await settle(t, () => (home.jobs as Map).isEmpty);
     expect(home.errors, isEmpty);
-    await settle(t, () => find.textContaining('press Download models').evaluate().isNotEmpty);
+    final button = find.descendant(of: find.byType(MeetingView), matching: find.widgetWithText(FilledButton, 'Download models'));
+    await settle(t, () => button.evaluate().isNotEmpty);
     expect(find.textContaining('The transcript failed'), findsNothing);
 
     // The download ends: the transcript starts by itself. (There is no speech engine in a test, so it fails.)
-    for (final m in modelFiles) {
-      File(m.proof == null ? '${models.path}/${m.name}' : '${models.path}/${m.name}/${m.proof}').createSync(recursive: true);
-    }
-    for (final file in missingModels(models.path)) {
-      File('${models.path}/$file').createSync(recursive: true);
-    }
+    putModels();
     unawaited(home.getModels() as Future<void>);
     await settle(t, () => (home.errors as Map).containsKey(made.id));
+    await close(t);
+  }, skip: skip);
+
+  testWidgets("a phone without the speech models: a meeting's own page has the download", (t) async {
+    final folder = Directory('${notes.path}/${DateTime.now().toIso8601String().substring(0, 10)}_235900')..createSync();
+    File('${folder.path}/audio.wav').writeAsBytesSync(const []);
+    if (models.existsSync()) models.deleteSync(recursive: true);
+    addTearDown(() => models.existsSync() ? models.deleteSync(recursive: true) : null);
+    await open(t, const Size(360, 640));
+    final home = t.state(find.byType(HomePage)) as dynamic;
+    home.openMeetingReference(readMeeting(folder)!, null);
+    await t.pumpAndSettle();
+    final button = find.widgetWithText(FilledButton, 'Download models');
+    expect(button, findsOneWidget);
+    expect(find.text('Finish transcript'), findsNothing);
+    expect(t.takeException(), isNull);
+
+    void downloading(double? part) => home.setState(() {
+          home.allJob = part == null ? null : 'Downloading speech models';
+          home.allFraction = part;
+        });
+    downloading(.4);
+    await t.pump();
+    expect(find.text('Downloading speech models… 40%'), findsOneWidget);
+    expect(button, findsNothing);
+    downloading(null);
+    await t.pump();
+
+    putModels(); // nothing left to fetch: the download ends at once, and this meeting's transcript starts by itself
+    await t.ensureVisible(button);
+    await t.pump();
+    await t.tap(button);
+    await settle(t, () => (home.errors as Map).containsKey(folder.path.split('/').last));
+    await close(t);
+  }, skip: skip);
+
+  testWidgets('a damaged transcript is written again from the recording, and the damaged file is kept', (t) async {
+    putModels();
+    addTearDown(() => models.deleteSync(recursive: true));
+    final folders = [for (final d in notes.listSync()) d.path]..sort(), folder = folders.last, silent = folders[10];
+    const torn = '{"title": "Garden day", "turns": [{"spk": 0, "sta';
+    for (final f in [folder, silent]) {
+      File('$f/transcript.json').writeAsStringSync(torn);
+    }
+    File('$folder/transcript.md').writeAsStringSync('Jordan Lee: Hello there.');
+    File('$folder/transcript-damaged.json').writeAsStringSync('an earlier one');
+    File('$folder/audio.wav').writeAsBytesSync(wavBytes(List.filled(1600, .1)));
+
+    await open(t, const Size(1100, 800));
+    final home = t.state(find.byType(HomePage)) as dynamic, id = folder.split('/').last;
+    final button = find.widgetWithText(FilledButton, 'Write the transcript again');
+    home.openMeetingReference(readMeeting(Directory(silent))!, null);
+    await t.pumpAndSettle();
+    expect(find.textContaining('There is no recording here'), findsOneWidget);
+    expect(button, findsNothing);
+    home.openMeetingReference(readMeeting(Directory(folder))!, null);
+    await t.pumpAndSettle();
+    await t.tap(button);
+    await settle(t, () => (home.errors as Map).containsKey(id)); // there is no speech engine in a test
+    expect(File('$folder/transcript.json').existsSync(), isFalse, reason: 'the new one starts from nothing');
+    expect(File('$folder/transcript-damaged-2.json').readAsStringSync(), torn);
+    expect(File('$folder/transcript-damaged-2.md').readAsStringSync(), contains('Jordan Lee'));
+    expect(File('$folder/transcript-damaged.json').readAsStringSync(), 'an earlier one');
+    await settle(t, () => find.text('Try again').evaluate().isNotEmpty);
+    expect(t.takeException(), isNull);
     await close(t);
   }, skip: skip);
 
@@ -299,6 +419,59 @@ void main() {
     await close(t);
   }, skip: skip);
 
+  testWidgets('a window made narrow and wide again: the meeting stays open where it was', (t) async {
+    final folder = ([for (final d in notes.listSync()) d.path]..sort()).last;
+    File('$folder/audio.wav').writeAsBytesSync(wavBytes(List.filled(16000, .1)));
+    File('$folder/transcript.json').writeAsStringSync(jsonEncode({
+      'title': 'Meeting 0',
+      'seconds': 600.0,
+      'turns': [
+        for (var i = 0; i < 80; i++) {'spk': i % 2, 'start': i * 7.0, 'end': i * 7.0 + 5, 'text': 'Passage number $i.'}
+      ],
+    }));
+    bool on(String page) => t.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, page)).selected;
+    Future<void> width(double w) async {
+      await t.binding.setSurfaceSize(Size(w, 800));
+      await t.pumpAndSettle();
+      expect(find.byType(MeetingView), findsOneWidget);
+      expect(find.byType(BackButton), w < 720 ? findsOneWidget : findsNothing);
+      expect(find.byType(MeetingList), w < 720 ? findsNothing : findsOneWidget);
+    }
+
+    await open(t, const Size(1000, 800));
+    final home = t.state(find.byType(HomePage)) as dynamic;
+    home.openMeetingReference(readMeeting(Directory(folder))!, 280.0);
+    await settle(t, () => find.text('Passage number 40.').evaluate().isNotEmpty);
+    for (final w in [600.0, 1000.0]) {
+      await width(w);
+      expect(on('Transcript'), isTrue);
+      expect(find.text('Passage number 40.'), findsOneWidget);
+    }
+    await t.tap(find.text('Files & links'));
+    for (final w in [600.0, 1000.0]) {
+      await width(w);
+      expect(on('Files & links'), isTrue, reason: 'the passage it was opened at is not played again');
+    }
+    await width(600);
+    await t.tap(find.text('Summary'));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField), 'Bring the ladder');
+    await width(1000);
+    expect(find.text('Bring the ladder'), findsOneWidget, reason: 'typed just before the window changed');
+    expect(home.player.path, isNotNull);
+
+    // Closed on a phone, then turned: the meeting is beside the list again, and quiet.
+    home.openMeetingReference(readMeeting(Directory(folder))!, 280.0);
+    await settle(t, () => on('Transcript'));
+    await width(600);
+    await t.tap(find.byType(BackButton));
+    await t.pumpAndSettle();
+    await width(1000);
+    expect(on('Summary'), isTrue);
+    expect(t.takeException(), isNull);
+    await close(t);
+  }, skip: skip);
+
   testWidgets('the sound of a meeting ends with its page on a phone, and plays again after a recording could not start', (t) async {
     for (final d in notes.listSync()) {
       File('${d.path}/audio.wav').writeAsBytesSync(wavBytes(List.filled(16000, .1)));
@@ -344,6 +517,28 @@ void main() {
     await t.sendKeyEvent(LogicalKeyboardKey.keyR); // pressed again: Stop
     await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await settle(t, () => !recorder.busy);
+    await close(t);
+  }, skip: skip);
+
+  testWidgets('a narrow window: Ctrl+K and Ctrl+R also work on a page of its own', (t) async {
+    final real = RecordPlatform.instance;
+    addTearDown(() => RecordPlatform.instance = real);
+    RecordPlatform.instance = _Mic();
+    final recorder = await open(t, const Size(600, 900));
+    await t.tap(find.text('Meeting 0'));
+    await t.pumpAndSettle();
+    await ctrl(t, LogicalKeyboardKey.keyK);
+    await t.pumpAndSettle();
+    expect(find.byType(MeetingView), findsNothing);
+    expect(t.widget<EditableText>(find.byType(EditableText)).focusNode.hasPrimaryFocus, isTrue);
+
+    await t.tap(find.text('Meeting 1'));
+    await t.pumpAndSettle();
+    await ctrl(t, LogicalKeyboardKey.keyR);
+    await settle(t, () => recorder.busy && find.byType(RecordingPanel).evaluate().isNotEmpty);
+    await ctrl(t, LogicalKeyboardKey.keyR);
+    await settle(t, () => !recorder.busy);
+    expect(t.takeException(), isNull);
     await close(t);
   }, skip: skip);
 

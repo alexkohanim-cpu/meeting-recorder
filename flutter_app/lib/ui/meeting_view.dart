@@ -49,6 +49,15 @@ String _withKey(String label, String key) => onMobile ? label : '$label ($key)';
 /// Lines of text stay short enough to read on a wide screen.
 const _readingWidth = 760.0;
 
+/// Where someone is in the open meeting. The window keeps it while the meeting moves between its place
+/// beside the list and a page of its own.
+class MeetingPlace {
+  _MeetingPage _page = _MeetingPage.summary;
+  int _top = 0; // the first passage in sight, and how far down it is
+  double _topAt = 0;
+  bool _follow = true;
+}
+
 class MeetingView extends StatefulWidget {
   const MeetingView({
     super.key,
@@ -62,9 +71,11 @@ class MeetingView extends StatefulWidget {
     required this.onAddSecond,
     required this.missingModels,
     required this.modelsFolder,
+    this.getModels,
     this.onOpenSeries,
     this.onClose,
     this.onBack,
+    this.place,
     this.sourcePassage,
     this.find,
     this.findSerial = 0,
@@ -78,10 +89,12 @@ class MeetingView extends StatefulWidget {
   final String? error;
   final List<String> missingModels;
   final String modelsFolder;
+  final Widget? getModels; // while models are missing: the button that downloads them, then its progress
   final VoidCallback? onOpenSeries, onClose;
 
   /// Set when the meeting is a page of its own (phones): its first line then also has the way back.
   final VoidCallback? onBack;
+  final MeetingPlace? place;
   final bool libraryBusy;
   final VoidCallback onTranscribe, onChanged, onDeleted, onLearn, onRespeak, onAddSecond;
   final ({double seconds, int serial})? sourcePassage;
@@ -115,12 +128,13 @@ class _MeetingViewState extends State<MeetingView> {
   bool picking = false; // choosing the words someone else said
   int? anchor; // the first of them
   bool _allVoices = false;
-  int _top = 0; // where the transcript was when another page was opened
-  double _topAt = 0;
   bool editingTitle = false;
   late final title = TextEditingController(text: widget.meeting.title);
-  bool follow = true;
-  _MeetingPage page = _MeetingPage.summary;
+  late final place = widget.place ?? MeetingPlace();
+  bool get follow => place._follow;
+  set follow(bool on) => place._follow = on;
+  _MeetingPage get page => place._page;
+  set page(_MeetingPage next) => place._page = next;
   int lastFollowed = -1;
 
   Meeting get m => widget.meeting;
@@ -130,10 +144,13 @@ class _MeetingViewState extends State<MeetingView> {
   void initState() {
     super.initState();
     _current = this;
+    if (m.damaged) page = _MeetingPage.transcript; // which says so, and can write it again
     _elsewhere = workingOn(m.folder) != null;
     _words();
     player.load(m.playable);
     player.addListener(_onPlayer);
+    positions.itemPositions.addListener(_keepPlace);
+    if (player.path != null && player.path == m.playable) _onPlayer(); // it plays on from where it was
     _openSourcePassage();
     _findFromLibrary();
     _takeKeys();
@@ -292,14 +309,16 @@ class _MeetingViewState extends State<MeetingView> {
 
   void show(_MeetingPage next) {
     if (next == page) return;
-    final top = positions.itemPositions.value.where((p) => p.itemTrailingEdge > 0);
-    if (page == _MeetingPage.transcript && top.isNotEmpty) {
-      final first = top.reduce((a, b) => a.index < b.index ? a : b);
-      _top = first.index;
-      _topAt = first.itemLeadingEdge;
-    }
     lastFollowed = -1; // still playing: the transcript opens at the part being heard
     setState(() => page = next);
+  }
+
+  void _keepPlace() {
+    final top = positions.itemPositions.value.where((p) => p.itemTrailingEdge > 0);
+    if (top.isEmpty) return;
+    final first = top.reduce((a, b) => a.index < b.index ? a : b);
+    place._top = first.index;
+    place._topAt = first.itemLeadingEdge;
   }
 
   /// Open the search over the transcript, from whichever page is shown.
@@ -865,9 +884,19 @@ class _MeetingViewState extends State<MeetingView> {
         ]),
       if (m.speakerOrder.isNotEmpty) const Divider(height: 28),
       status(context),
-      if (m.damaged)
-        const Text('The transcript of this meeting is damaged and cannot be read. The recording itself was not touched.')
-      else if (m.ready && m.turns.isEmpty) const Text('No speech was found in this recording.'),
+      if (m.damaged && widget.job == null) ...[
+        Text('The transcript of this meeting is damaged and cannot be read. '
+            '${m.playable == null && m.audioToTranscribe == null ? 'There is no recording here to write it again from.' : 'The recording is still here, so the app can write the transcript again. It keeps the damaged file too.'}'),
+        const SizedBox(height: 12),
+        if (m.playable != null || m.audioToTranscribe != null)
+          if (widget.missingModels.isNotEmpty)
+            ?widget.getModels
+          else
+            FilledButton.icon(
+                icon: const Icon(Icons.subtitles),
+                label: const Text('Write the transcript again'),
+                onPressed: _canEdit ? widget.onTranscribe : null),
+      ] else if (m.ready && m.turns.isEmpty) const Text('No speech was found in this recording.'),
     ]);
   }
 
@@ -1032,7 +1061,7 @@ class _MeetingViewState extends State<MeetingView> {
       if (audio == null)
         const Text("This meeting has no recording this app can read yet. Finish it in the desktop app.")
       else if (widget.missingModels.isNotEmpty)
-        Text('The speech models are not on this device yet: press Download models at the top of the list.')
+        widget.getModels ?? const Text('The speech models are not on this device yet.')
       else
         FilledButton.icon(
             icon: const Icon(Icons.subtitles),
@@ -1105,8 +1134,8 @@ class _MeetingViewState extends State<MeetingView> {
             child: ScrollablePositionedList.builder(
               itemScrollController: items,
               itemPositionsListener: positions,
-              initialScrollIndex: _top.clamp(0, m.turns.length),
-              initialAlignment: _topAt,
+              initialScrollIndex: place._top.clamp(0, m.turns.length),
+              initialAlignment: place._topAt,
               padding: const EdgeInsets.fromLTRB(24, 14, 24, 36),
               itemCount: _header + m.turns.length,
               itemBuilder: (context, i) => i < _header ? transcriptHeading(context) : passage(context, i - _header, canEdit),
@@ -1127,6 +1156,7 @@ class _MeetingViewState extends State<MeetingView> {
       },
       child: Focus(
         focusNode: keys,
+        autofocus: widget.onBack != null, // a page just opened has no focus yet for _takeKeys to find
         includeSemantics: false, // else a screen reader takes the whole page for one thing
         onKeyEvent: _playerKeys,
         child: Listener(
@@ -1361,6 +1391,24 @@ class _PassageState extends State<Passage> {
         ),
       ),
     );
+  }
+}
+
+/// Before a damaged transcript is written again: it stays in the folder as transcript-damaged.json, with the
+/// readable copy that belongs to it. Returns an error or null.
+String? setDamagedAside(String folder) {
+  try {
+    if (readMeeting(Directory(folder))?.damaged != true) return 'This transcript can be read again.'; // sync brought it back
+    File at(String name) => File(pth.join(folder, name));
+    var kept = 'transcript-damaged';
+    for (var n = 2; at('$kept.json').existsSync() || at('$kept.md').existsSync(); n++) {
+      kept = 'transcript-damaged-$n';
+    }
+    if (at('transcript.md').existsSync()) at('transcript.md').copySync(at('$kept.md').path);
+    at('transcript.json').renameSync(at('$kept.json').path);
+    return null;
+  } on FileSystemException {
+    return 'Could not keep a copy of the damaged file, so nothing was changed. Check the free space and try again.';
   }
 }
 

@@ -126,6 +126,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   /// The window is wide enough for the list and a meeting side by side (else a meeting is a page).
   bool _wide = true;
   String? _pageOpen; // the meeting shown as its own page, if any
+  Route<void>? _page;
+  bool _toPage = false; // the window became narrow: the meeting beside the list is to be a page
+  ({String id, MeetingPlace place})? _place; // where someone is in the open meeting
   ({String id, double seconds, int serial})? _sourcePassage;
   int _passageSerial = 0;
   ({String id, String words, int serial})? _found; // the meeting opened from the search, and what was found there
@@ -134,17 +137,49 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   /// transcript) come before the library's.
   final _meetingFocus = FocusScopeNode();
 
+  MeetingPlace _placeIn(String id) {
+    if (_place?.id != id) _place = (id: id, place: MeetingPlace());
+    return _place!.place;
+  }
+
+  /// The meeting is closed, or moves: what it was opened for is done, and must not be done again.
+  void _opened() {
+    _sourcePassage = null;
+    _found = null;
+  }
+
+  /// The window has room for the list again: the page gives its place to the meeting beside it.
+  void _besideList() {
+    final page = _page;
+    if (!mounted || page == null || !page.isCurrent) return;
+    _page = null;
+    _opened();
+    selected = _pageOpen;
+    Navigator.of(context).removeRoute(page);
+    // One frame later: what was being typed on the page is saved when it goes, and is then read again.
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        if (!mounted) return;
+        setState(() => _pageOpen = null);
+        _meetingFocus.requestFocus();
+      })
+      ..scheduleFrame();
+  }
+
   void openPage(Meeting m) {
     if (_pageOpen != null) return;
     _pageOpen = m.id;
-    Navigator.of(context)
-        .push(MaterialPageRoute(
+    final page = _page = MaterialPageRoute<void>(
             builder: (_) => ValueListenableBuilder<int>(
                   valueListenable: _changed,
-                  builder: (_, _, _) => Scaffold(
+                  builder: (_, _, _) => CallbackShortcuts(bindings: _shortcuts(page: true), child: Scaffold(
                     // A meeting has the way back in its own first line; a recording has no title to put it beside.
                     appBar: recorder != null && recorder!.folder == meetings.where((x) => x.id == _pageOpen).firstOrNull?.folder ? AppBar() : null,
-                    body: SafeArea(bottom: false, child: Column(children: [
+                    body: SafeArea(bottom: false, child: LayoutBuilder(builder: (context, size) {
+                      if (size.maxWidth >= 720 && (ModalRoute.of(context)?.isCurrent ?? true)) {
+                        WidgetsBinding.instance.addPostFrameCallback((_) => _besideList());
+                      }
+                      return Column(children: [
                       // Reading another meeting on a phone: the recording stays in sight, one tap away
                       if (_recordingMeeting != null && _recordingMeeting!.id != _pageOpen)
                         Padding(
@@ -155,15 +190,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           ),
                         ),
                       Expanded(child: detail(meetings.where((x) => x.id == _pageOpen).firstOrNull ?? m, page: true)),
-                    ])),
-                  ),
-                )))
-        .whenComplete(() {
-          _pageOpen = null;
-          if (!mounted) return;
-          unawaited(player.unload()); // the list has no button to stop it
-          _retryAfterClosingMeeting();
-        });
+                    ]);
+                    })),
+                  )),
+                ));
+    Navigator.of(context).push(page).whenComplete(() {
+      if (_page != page) return; // the meeting is still open, beside the list
+      _page = null;
+      _pageOpen = null;
+      _place = null;
+      _opened();
+      if (!mounted) return;
+      unawaited(player.unload()); // the list has no button to stop it
+      _retryAfterClosingMeeting();
+    });
   }
 
   void openMeetingReference(Meeting meeting, double? seconds) {
@@ -451,6 +491,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       _waitingForModels.add(m.id); // an attempt could only fail; the meeting says what is missing
       return;
     }
+    if (m.damaged && !jobs.containsKey(m.id)) {
+      final error = setDamagedAside(m.folder);
+      if (error != null) {
+        refresh();
+        return toast(error);
+      }
+    }
     await meetingJob(m, JobKind.transcribe, 'Starting');
   }
 
@@ -555,11 +602,62 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (!mounted) return;
     setState(() => allJob = null);
     if (_missing.isNotEmpty) return;
+    await _writeWaiting();
+  }
+
+  /// One after the other: each transcript needs over 1 GB of memory.
+  Future<void> _writeWaiting() async {
     for (final id in _waitingForModels.toList()) {
       _waitingForModels.remove(id);
-      final m = meetings.where((m) => m.id == id && !m.ready).firstOrNull;
+      final m = meetings.where((m) => m.id == id && (!m.ready || m.damaged)).firstOrNull;
       if (m != null && mounted) await transcribeMeeting(m);
     }
+  }
+
+  bool _unwrittenClosed = false; // the line about them was closed, until the app starts again
+
+  /// Recordings of the last 30 days whose transcript was never written: the app was closed before the
+  /// speech models were here, say. One that failed says so on its own page.
+  List<Meeting> get _unwritten {
+    if (_unwrittenClosed || _modelsMissing || _settling || jobs.isNotEmpty || allJob != null || (recorder?.busy ?? true)) return const [];
+    final now = DateTime.now(), since = now.subtract(const Duration(days: 30));
+    return [
+      for (final e in entries)
+        if (!e.ready && e.meeting.started.isAfter(since) && e.meeting.working == null && !errors.containsKey(e.id))
+          if (e.meeting.audioToTranscribe case final audio? when !_growing(audio, now)) e.meeting,
+    ];
+  }
+
+  /// Written to a moment ago: another window is still recording it (see recoverUnfinished).
+  static bool _growing(String audio, DateTime now) {
+    try {
+      return now.difference(File(audio).lastModifiedSync()).abs() < const Duration(seconds: 10);
+    } on FileSystemException {
+      return true;
+    }
+  }
+
+  Widget _unwrittenLine(BuildContext context, List<Meeting> unwritten) {
+    final one = unwritten.length == 1;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 8, 8, 0),
+      child: Row(children: [
+        Expanded(
+          child: Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            Text(one ? '1 recording has no transcript yet.' : '${unwritten.length} recordings have no transcript yet.',
+                style: Theme.of(context).textTheme.bodyMedium),
+            TextButton(
+              onPressed: () {
+                _waitingForModels.addAll([for (final m in unwritten) m.id]);
+                unawaited(_writeWaiting());
+              },
+              child: Text(one ? 'Write it now' : 'Write them now'),
+            ),
+          ]),
+        ),
+        IconButton(tooltip: 'Close', icon: const Icon(Icons.close), onPressed: () => setState(() => _unwrittenClosed = true)),
+      ]),
+    );
   }
 
   /// The app closed during a recording last time: say so, and that the sound is safe.
@@ -591,8 +689,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  Widget modelsCard(BuildContext context) => Card(
-        margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+  /// [meeting]: on that meeting's own page, whose transcript is written when the models are here.
+  Widget modelsCard(BuildContext context, {Meeting? meeting}) => Card(
+        margin: meeting == null ? const EdgeInsets.fromLTRB(12, 8, 12, 0) : EdgeInsets.zero,
         child: Padding(
           padding: const EdgeInsets.all(12),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -608,10 +707,24 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 child: Text(modelError!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
               ),
             const SizedBox(height: 8),
-            FilledButton.icon(icon: const Icon(Icons.download), label: const Text('Download models'), onPressed: getModels),
+            FilledButton.icon(
+              icon: const Icon(Icons.download),
+              label: const Text('Download models'),
+              onPressed: () {
+                if (meeting != null) _waitingForModels.add(meeting.id);
+                getModels();
+              },
+            ),
           ]),
         ),
       );
+
+  /// What the download, or other work on all meetings, is doing.
+  Widget allProgress(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(allFraction == null ? '$allJob…' : '$allJob… ${(allFraction! * 100).round()}%', style: Theme.of(context).textTheme.bodySmall),
+        const SizedBox(height: 4),
+        LinearProgressIndicator(value: allFraction),
+      ]);
 
   static const _playsElsewhere = 'Check that it plays in another app, then add it again.';
 
@@ -817,7 +930,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (!mounted || r.folder != folder) return; // stopped again already
       setState(() {
         selected = meetings.where((x) => x.folder == folder).firstOrNull?.id ?? selected;
-        if (!_wide) {
+        if (_pageOpen != null) {
+          _pageOpen = selected; // started with the keyboard from a meeting's own page
+        } else if (!_wide) {
           // a phone: show the recording (timer, meter, live text) instead of leaving the list up
           final m = meetings.where((x) => x.folder == folder).firstOrNull;
           if (m != null) WidgetsBinding.instance.addPostFrameCallback((_) => openPage(m));
@@ -894,6 +1009,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   void _searchLibrary() {
+    if (_pageOpen != null) Navigator.of(context).pop(); // the search is above the list
     final text = search.field.text;
     search.focus.requestFocus();
     search.field.selection = TextSelection(baseOffset: 0, extentOffset: text.length); // typing starts a new search
@@ -967,7 +1083,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       );
 
   Widget list(BuildContext context, {required bool wide}) {
-    final reading = library?.started != true;
+    final reading = library?.started != true, unwritten = _unwritten;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       // Looking for something on a phone: the keyboard leaves room for little else.
       ListenableBuilder(
@@ -978,11 +1094,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (allJob != null)
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(allFraction == null ? '$allJob…' : '$allJob… ${(allFraction! * 100).round()}%', style: Theme.of(context).textTheme.bodySmall),
-            const SizedBox(height: 4),
-            LinearProgressIndicator(value: allFraction),
-          ]),
+          child: allProgress(context),
         ),
       if (meetings.isNotEmpty)
         Padding(
@@ -1009,6 +1121,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             if (!wide) tools(context),
             if (_modelsMissing && allJob == null) modelsCard(context),
             if (recovered.isNotEmpty) recoveredCard(context),
+            if (unwritten.isNotEmpty) _unwrittenLine(context, unwritten),
           ],
           empty: reading
               ? const Padding(padding: EdgeInsets.all(32), child: Center(child: Text('Opening your meetings…')))
@@ -1045,13 +1158,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       error: errors[m.id],
       missingModels: _missing,
       modelsFolder: paths?.models ?? '',
+      getModels: _missing.isEmpty ? null : allJob != null ? allProgress(context) : modelsCard(context, meeting: m),
       find: _found?.id == m.id ? _found!.words : null,
       findSerial: _found?.id == m.id ? _found!.serial : 0,
       sourcePassage: source == null ? null : (seconds: source.seconds, serial: source.serial),
+      place: _placeIn(m.id),
       onBack: page ? () => Navigator.of(context).maybePop() : null,
       onClose: !_wide ? null : () async {
         await player.unload();
         if (!mounted || selected != m.id) return;
+        _place = null;
         setState(() => selected = null);
         _retryAfterClosingMeeting();
       },
@@ -1083,21 +1199,25 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return CallbackShortcuts(
-      bindings: {
+  /// The keys of the whole window. A meeting opened as its own page is not inside this one and needs them itself.
+  Map<ShortcutActivator, VoidCallback> _shortcuts({bool page = false}) => {
         // Once per press: held down, it would start and stop recordings one after another.
         const SingleActivator(LogicalKeyboardKey.keyR, control: true, includeRepeats: false): toggleRecord,
         const SingleActivator(LogicalKeyboardKey.keyR, meta: true, includeRepeats: false): toggleRecord,
         // A meeting that can search its transcript takes Ctrl+F first; Ctrl+K is always the library.
-        for (final key in [LogicalKeyboardKey.keyF, LogicalKeyboardKey.keyK]) ...{
+        for (final key in [if (!page) LogicalKeyboardKey.keyF, LogicalKeyboardKey.keyK]) ...{
           SingleActivator(key, control: true): _searchLibrary,
           SingleActivator(key, meta: true): _searchLibrary,
         },
         // Also while another meeting is open; the recording's own page takes the keys first.
         if (recorder?.busy ?? false) ...markShortcuts(_markMoment),
-      },
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final onTop = ModalRoute.of(context)?.isCurrent ?? true;
+    return CallbackShortcuts(
+      bindings: _shortcuts(),
       child: Focus(
         autofocus: true,
         includeSemantics: false, // else a screen reader takes the whole window for one thing
@@ -1105,9 +1225,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           body: SafeArea(
             child: LayoutBuilder(builder: (context, size) {
               final wide = size.maxWidth >= 720;
+              if (wide != _wide) _toPage = !wide && current != null;
               _wide = wide;
+              if (_toPage && onTop) { // else when the question on top of this window is answered
+                _toPage = false;
+                _opened();
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  final m = current;
+                  if (mounted && !_wide && m != null) openPage(m);
+                });
+              }
               if (!wide) return list(context, wide: false);
-              final m = current;
+              final m = _pageOpen == null ? current : null; // a page on its way here comes in the next frame
               return Row(children: [
                 SizedBox(width: 360, child: list(context, wide: true)),
                 const VerticalDivider(width: 1),
@@ -1116,7 +1245,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     node: _meetingFocus,
                     child: m != null
                         ? detail(m)
-                        : library?.started == true
+                        : library?.started == true && _pageOpen == null
                             ? welcome()
                             : const SizedBox.shrink(),
                   ),
