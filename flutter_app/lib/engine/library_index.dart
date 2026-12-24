@@ -1,12 +1,75 @@
 // The meeting list without re-reading the whole library. The window looks for changes every few
 // seconds (a synced folder, another app); parsing every transcript each time cost a core on a Mac
 // with 65 meetings. Here a pass compares file sizes and times, and reads only the meetings that changed.
+// A first pass has everything to read, so it hands over the newest meetings first, then ever larger
+// batches. All reading, and everything a row or a search needs, happens off the UI thread.
 import 'dart:io';
 import 'dart:isolate';
 import 'package:path/path.dart' as p;
+import 'dates.dart';
 import 'library.dart';
+import 'meeting_history.dart' show openFollowUpCount;
+import 'meeting_notes.dart' show MeetingNotes, readMeetingNotes, recapPreview;
 
-typedef LibraryChanges = ({Map<String, String> signatures, List<Meeting> changed, Map<String, String> previews});
+final _conflictCopy = RegExp(r'-conflict-[0-9a-f]{10}(?:-[0-9]+)?$');
+
+/// A meeting with what its row and the search need, worked out once when its files change.
+class LibraryEntry {
+  LibraryEntry._(this.meeting, this.people, this.ready, this.preview, this.openFollowUps, this.summary, this.searchText);
+
+  /// Reads the meeting's files: never on the UI thread for a whole library.
+  factory LibraryEntry.of(Meeting m) {
+    final notes = readMeetingNotes(m);
+    final summary = notes == null ? const <String>[] : _summaryLines(notes);
+    return LibraryEntry._(
+      m,
+      _peopleLine(m),
+      m.ready,
+      recapPreview(m),
+      notes == null ? 0 : openFollowUpCount(m),
+      summary,
+      [m.title, dateWords(m.started), ...m.names.values, ...summary, for (final t in m.turns) '${t['text']}'].join('\n').toLowerCase(),
+    );
+  }
+
+  final Meeting meeting;
+  final String people; // "Jordan Lee, Sam Park", else "3 people"
+  final bool ready; // has a transcript
+  final String? preview; // the recap line
+  final int openFollowUps;
+  final List<String> summary; // every line of the summary, as written
+  final String searchText; // all a search looks through, in lower case
+
+  String get id => meeting.id;
+  bool get conflictCopy => _conflictCopy.hasMatch(id);
+
+  static List<String> _summaryLines(MeetingNotes notes) => [
+        ?notes.overview,
+        for (final line in notes.shown) line.owner == null ? line.text : '${line.owner}: ${line.text}',
+        for (final topic in notes.topics) topic.summary == null ? topic.title : '${topic.title}: ${topic.summary}',
+        if (notes.personalNotes.trim().isNotEmpty) notes.personalNotes.trim(),
+      ];
+
+  /// Names someone confirmed say more than a number; guesses are left out until confirmed.
+  static String _peopleLine(Meeting m) {
+    final int count;
+    try {
+      (count, _) = m.people;
+    } catch (_) {
+      return ''; // a damaged transcript must not cost the list its other meetings
+    }
+    final named = {
+      for (final spk in m.speakerOrder)
+        if ((m.names['$spk']?.isNotEmpty ?? false) && (!m.guessed.containsKey('$spk') || m.automatic.contains('$spk'))) m.names['$spk']!,
+    }.toList();
+    if (named.isEmpty) return count == 0 ? '' : '$count ${count == 1 ? 'person' : 'people'}';
+    final more = count - named.length.clamp(0, 2);
+    return named.take(2).join(', ') + (more > 0 ? ' +$more' : '');
+  }
+}
+
+/// [waiting]: folders that also changed but were left for the next batch.
+typedef LibraryChanges = ({Map<String, String> signatures, List<LibraryEntry> changed, Set<String> waiting});
 
 /// What readMeeting depends on, as text: equal signatures mean an identical Meeting.
 String meetingSignature(Directory d) {
@@ -32,39 +95,56 @@ String meetingSignature(Directory d) {
   return out.toString();
 }
 
-/// Read the meetings whose signature differs from [known] (folder name -> signature),
-/// and with [previewOf] (a top-level function) the line shown under each of them.
-LibraryChanges scanChanges(String notes, Map<String, String> known, [String? Function(Meeting)? previewOf]) {
+/// Read the meetings whose signature differs from [known] (folder name -> signature), newest first
+/// and at most [limit] of them.
+LibraryChanges scanChanges(String notes, Map<String, String> known, {int? limit}) {
   final signatures = <String, String>{};
-  final changed = <Meeting>[], previews = <String, String>{};
+  final changed = <LibraryEntry>[], waiting = <String>{};
   final dir = Directory(notes);
-  if (!dir.existsSync()) return (signatures: signatures, changed: changed, previews: previews);
-  for (final e in dir.listSync()) {
+  if (!dir.existsSync()) return (signatures: signatures, changed: changed, waiting: waiting);
+  // Folder names start with the date and time: the newest sort last.
+  final folders = [
+    for (final e in dir.listSync())
+      if (e is Directory && !p.basename(e.path).startsWith('.')) e,
+  ]..sort((a, b) => b.path.compareTo(a.path));
+  for (final e in folders) {
     final id = p.basename(e.path);
-    if (e is! Directory || id.startsWith('.')) continue;
     final signature = meetingSignature(e); // taken before reading: a write in between is seen next time
     if (known[id] == signature) {
       signatures[id] = signature;
       continue;
     }
+    if (limit != null && changed.length >= limit) {
+      waiting.add(id);
+      continue;
+    }
     final m = readMeeting(e);
     if (m == null) continue;
     signatures[id] = signature;
-    changed.add(m);
-    final preview = previewOf?.call(m);
-    if (preview != null) previews[m.id] = preview;
+    changed.add(LibraryEntry.of(m));
   }
-  return (signatures: signatures, changed: changed, previews: previews);
+  return (signatures: signatures, changed: changed, waiting: waiting);
 }
 
 class LibraryIndex {
-  LibraryIndex(this.notes, {this.previewOf});
+  LibraryIndex(this.notes, {this.onChanged});
   final String notes;
-  final String? Function(Meeting)? previewOf;
-  Map<String, String> previews = const {}; // meeting id -> the line under it
+
+  /// Called after every batch that changed the list, before [refresh] completes.
+  final void Function()? onChanged;
+
+  /// Enough rows to fill a tall window, few enough to be there at once.
+  static const firstBatch = 8;
 
   /// Newest first. A meeting that did not change stays the same object, so an open one is not rebuilt.
+  List<LibraryEntry> entries = const [];
   List<Meeting> meetings = const [];
+
+  /// The first batch has been read: an empty list means there are no meetings.
+  bool started = false;
+
+  /// Every meeting has been read once.
+  bool complete = false;
   Map<String, String> _signatures = const {};
   Future<bool>? _running, _next;
 
@@ -84,25 +164,40 @@ class LibraryIndex {
   Future<bool> _start() => _running = _pass().whenComplete(() => _running = null);
 
   Future<bool> _pass() async {
-    final result = await _scan(notes, _signatures, previewOf);
-    final gone = _signatures.keys.any((id) => !result.signatures.containsKey(id));
-    _signatures = result.signatures;
-    if (result.changed.isEmpty && !gone) return false;
-    final fresh = {for (final m in result.changed) m.id: m};
-    previews = {
-      for (final e in previews.entries)
-        if (_signatures.containsKey(e.key) && !fresh.containsKey(e.key)) e.key: e.value,
-      ...result.previews,
+    var different = false;
+    for (var limit = firstBatch;; limit *= 2) {
+      final result = await _scan(notes, _signatures, limit);
+      final done = result.waiting.isEmpty || result.changed.isEmpty;
+      final news = !started || (done && !complete);
+      started = true;
+      if (done) complete = true;
+      final merged = _merge(result);
+      different |= merged;
+      if (merged || news) onChanged?.call();
+      if (done) return different;
+    }
+  }
+
+  bool _merge(LibraryChanges result) {
+    // One that changed but was not read again yet stays as it was until its batch comes.
+    final kept = {
+      ...result.signatures,
+      for (final id in result.waiting) id: ?_signatures[id],
     };
-    meetings = [
-      for (final m in meetings)
-        if (_signatures.containsKey(m.id) && !fresh.containsKey(m.id)) m,
+    final gone = _signatures.keys.any((id) => !kept.containsKey(id));
+    _signatures = kept;
+    if (result.changed.isEmpty && !gone) return false;
+    final fresh = {for (final e in result.changed) e.id};
+    entries = [
+      for (final e in entries)
+        if (kept.containsKey(e.id) && !fresh.contains(e.id)) e,
       ...result.changed,
-    ]..sort((a, b) => b.started.compareTo(a.started));
+    ]..sort((a, b) => b.meeting.started.compareTo(a.meeting.started));
+    meetings = [for (final e in entries) e.meeting];
     return true;
   }
 
   // Static: the closure must not carry this object (and every meeting) into the isolate.
-  static Future<LibraryChanges> _scan(String notes, Map<String, String> known, String? Function(Meeting)? previewOf) =>
-      Isolate.run(() => scanChanges(notes, known, previewOf));
+  static Future<LibraryChanges> _scan(String notes, Map<String, String> known, int limit) =>
+      Isolate.run(() => scanChanges(notes, known, limit: limit));
 }
