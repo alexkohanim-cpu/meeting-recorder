@@ -1,6 +1,13 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../engine/dates.dart';
 import '../engine/library.dart';
+import '../engine/meeting_history.dart';
+import '../engine/meeting_notes.dart';
+import 'follow_up_tile.dart';
 
 /// Every meeting's follow-ups in one place: what is open, whose it is, when it is due.
 /// [openMeeting] opens a meeting, at a time in seconds when there is a source.
@@ -9,4 +16,408 @@ Future<void> showFollowUps(
   required List<Meeting> Function() meetings,
   required Future<void> Function() onChanged,
   required void Function(Meeting meeting, double? seconds) openMeeting,
-}) async {}
+}) async {
+  // Turning a tablet or resizing the window must not lose the filters and the place in the list.
+  final page = GlobalKey();
+  final opened = await showDialog<(Meeting, double?)>(
+    context: context,
+    useSafeArea: false,
+    builder: (context) {
+      final list = _FollowUpsPage(meetings, onChanged, key: page);
+      return MediaQuery.sizeOf(context).width < 700
+          ? Dialog.fullscreen(child: list)
+          : Dialog(
+              clipBehavior: Clip.antiAlias,
+              child: SizedBox(width: 760, height: 820, child: list),
+            );
+    },
+  );
+  if (opened != null && context.mounted) openMeeting(opened.$1, opened.$2);
+}
+
+/// "Budget review · Jan 5": where a follow-up comes from.
+String meetingLabel(Meeting meeting) =>
+    '${meeting.title} · ${shortDate(meeting.started, year: meeting.started.year != DateTime.now().year)}'
+    '${meeting.id.contains('-conflict-') ? ' · Conflicting copy' : ''}';
+
+class _FollowUpsPage extends StatefulWidget {
+  const _FollowUpsPage(this.meetings, this.onChanged, {super.key});
+
+  final List<Meeting> Function() meetings;
+  final Future<void> Function() onChanged;
+
+  @override
+  State<_FollowUpsPage> createState() => _FollowUpsPageState();
+}
+
+class _FollowUpsPageState extends State<_FollowUpsPage> {
+  final _messenger = GlobalKey<ScaffoldMessengerState>();
+  final _search = TextEditingController();
+  final _items = <String, List<FollowUp>>{}; // meeting folder -> its lines
+  bool _loading = true;
+
+  // What the list shows, worked out when something changes instead of in every build.
+  DateTime _today = DateTime.now();
+  Map<FollowUpGroup, List<FollowUp>> _groups = const {};
+  List<Object> _rows = const []; // a FollowUpGroup (its heading) or a FollowUp
+  List<String> _people = const [];
+  int _listed = 0; // before filtering
+
+  String? _person;
+  final _folded = <FollowUpGroup, bool>{};
+  ({String text, String? owner, DateTime? due})? _unsaved;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  /// Read every meeting, a few milliseconds at a time so the page opens and scrolls meanwhile.
+  Future<void> _load() async {
+    final meetings = widget.meetings();
+    final slice = Stopwatch()..start();
+    for (final meeting in meetings) {
+      _items[meeting.folder] = readFollowUps(meeting);
+      if (slice.elapsedMilliseconds < 8) continue;
+      await Future<void>.delayed(Duration.zero);
+      if (!mounted) return;
+      slice.reset();
+    }
+    final folders = {for (final meeting in meetings) meeting.folder};
+    _items.removeWhere((folder, _) => !folders.contains(folder));
+    _loading = false;
+    _arrange();
+  }
+
+  void _arrange() => setState(() {
+    _today = DateTime.now();
+    final listed = [
+      for (final items in _items.values)
+        for (final item in items)
+          if (followUpGroup(item, _today) != null) item,
+    ];
+    _listed = listed.length;
+    _people = followUpOwners(listed);
+    if (!_people.contains(_person)) _person = null;
+    _groups = groupFollowUps(listed, _today, owner: _person, text: _search.text);
+    _rows = [
+      for (final MapEntry(key: group, value: items) in _groups.entries)
+        if (items.isNotEmpty) ...[group, if (!_isFolded(group)) ...items],
+    ];
+  });
+
+  bool _isFolded(FollowUpGroup group) =>
+      _search.text.trim().isEmpty &&
+      (_folded[group] ??
+          switch (group) {
+            FollowUpGroup.done => true,
+            FollowUpGroup.suggested => _groups[group]!.length > 5,
+            _ => false,
+          });
+
+  List<FollowUp> get _open => [
+    for (final MapEntry(key: group, value: items) in _groups.entries)
+      if (group != FollowUpGroup.suggested && group != FollowUpGroup.done) ...items,
+  ];
+
+  void _say(String text, [VoidCallback? undo]) => _messenger.currentState!
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        content: Text(text),
+        persist: false,
+        duration: const Duration(seconds: 7),
+        action: undo == null ? null : SnackBarAction(label: 'Undo', onPressed: undo),
+      ),
+    );
+
+  /// Save one change, show it, and offer to take it back. False when it could not be saved.
+  bool _change(Meeting meeting, void Function() write, {String? said, void Function()? undo}) {
+    try {
+      write();
+    } on StateError {
+      _say(meetingBusy(meeting) ?? 'This line changed meanwhile. The list now shows how it is.');
+      unawaited(_load());
+      return false;
+    } on Exception {
+      _say('This could not be saved. Close the list and open it again.');
+      unawaited(_load());
+      return false;
+    }
+    _items[meeting.folder] = readFollowUps(meeting);
+    _arrange();
+    if (said != null) {
+      _say(said, undo == null ? null : () => _change(meeting, undo));
+    }
+    unawaited(widget.onChanged());
+    return true;
+  }
+
+  void _replace(FollowUp item, MeetingNoteExcerpt next, String said) => _change(
+    item.meeting,
+    () => replaceFollowUp(item.meeting, item.line, next),
+    said: said,
+    undo: () => replaceFollowUp(item.meeting, next, item.line),
+  );
+
+  void _tick(FollowUp item, bool done) => _change(
+    item.meeting,
+    () => setActionDone(item.meeting, item.line.id, done),
+    said: done ? 'Done' : 'Back on the list',
+    undo: () => setActionDone(item.meeting, item.line.id, !done),
+  );
+
+  List<String> _peopleOf(Meeting meeting) => {
+    for (final name in meeting.names.values)
+      if (name.trim().isNotEmpty) name.trim(),
+    ..._people,
+  }.toList();
+
+  Future<void> _edit(FollowUp item) async {
+    if (meetingBusy(item.meeting) case final busy?) return _say(busy);
+    final line = item.line;
+    final answer = await askFollowUp(
+      context,
+      text: line.text,
+      owner: line.owner,
+      due: line.due,
+      people: _peopleOf(item.meeting),
+      today: _today,
+    );
+    if (answer == null || !mounted) return;
+    _replace(
+      item,
+      line.copyWith(
+        editedText: answer.text == line.text ? null : answer.text,
+        owner: answer.owner,
+        due: answer.due,
+        approved: true,
+      ),
+      'Saved',
+    );
+  }
+
+  Future<void> _add() async {
+    final meetings = [
+      for (final meeting in widget.meetings())
+        if (meeting.working == null) meeting,
+    ].take(30).toList();
+    if (meetings.isEmpty) return _say('Record or import a meeting first.');
+    var meeting = meetings.first;
+    final answer = await askFollowUp(
+      context,
+      title: 'Add follow-up',
+      text: _unsaved?.text ?? '',
+      owner: _unsaved?.owner ?? _person,
+      due: _unsaved?.due,
+      people: _peopleOf(meeting),
+      today: _today,
+      below: DropdownButtonFormField<Meeting>(
+        initialValue: meeting,
+        isExpanded: true,
+        decoration: const InputDecoration(labelText: 'Meeting'),
+        items: [
+          for (final choice in meetings)
+            DropdownMenuItem(
+              value: choice,
+              child: Text(meetingLabel(choice), overflow: TextOverflow.ellipsis),
+            ),
+        ],
+        onChanged: (choice) => meeting = choice!,
+      ),
+    );
+    if (answer == null || !mounted) return;
+    _unsaved = answer; // offered again if this cannot be saved
+    late MeetingNoteExcerpt added;
+    final saved = _change(meeting, () {
+      if (meetingBusy(meeting) case final busy?) throw StateError(busy);
+      added = addMeetingNote(
+        meeting,
+        kind: MeetingNoteKind.action,
+        text: answer.text,
+        owner: answer.owner,
+        due: answer.due,
+      ).excerpts.lastWhere((line) => line.added && line.text == answer.text);
+    });
+    if (!saved) return;
+    _unsaved = null;
+    _say(
+      'Added to ${meeting.title}',
+      () => _change(meeting, () => replaceFollowUp(meeting, added, added.copyWith(removed: true))),
+    );
+  }
+
+  Future<void> _copy() async {
+    await Clipboard.setData(ClipboardData(text: followUpsText(_open, _today)));
+    if (mounted) _say('List copied. Paste it in an e-mail.');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final wide = MediaQuery.sizeOf(context).width >= 700;
+    final copy = _open.isEmpty ? null : _copy;
+    // Its own messenger: a message with Undo on the page below would be out of reach.
+    return ScaffoldMessenger(
+      key: _messenger,
+      child: Scaffold(
+        appBar: AppBar(
+          leading: const CloseButton(),
+          title: const Text('Follow-ups'),
+          actions: [
+            wide
+                ? TextButton.icon(onPressed: copy, icon: const Icon(Icons.copy), label: const Text('Copy list'))
+                : IconButton(onPressed: copy, icon: const Icon(Icons.copy), tooltip: 'Copy list'),
+            const SizedBox(width: 8),
+          ],
+          bottom: !_loading
+              ? null
+              : const PreferredSize(
+                  preferredSize: Size.fromHeight(4),
+                  child: LinearProgressIndicator(semanticsLabel: 'Reading your meetings'),
+                ),
+        ),
+        floatingActionButton: _loading
+            ? null
+            : FloatingActionButton.extended(
+                onPressed: _add,
+                icon: const Icon(Icons.add),
+                label: const Text('Add follow-up'),
+              ),
+        body: _loading && _rows.isEmpty
+            ? const SizedBox.shrink()
+            : ListView.builder(
+                // Room to scroll the last line clear of the button.
+                padding: const EdgeInsets.fromLTRB(8, 0, 8, 96),
+                itemCount: _rows.length + 1,
+                itemBuilder: (context, index) => switch (index == 0 ? null : _rows[index - 1]) {
+                  final FollowUpGroup group => _heading(group),
+                  final FollowUp item => _tile(item),
+                  _ => _top(wide),
+                },
+              ),
+      ),
+    );
+  }
+
+  /// The filters, and what to say when nothing is open.
+  Widget _top(bool wide) {
+    final theme = Theme.of(context);
+    final names = [
+      for (final name in [null, ..._people])
+        ChoiceChip(
+          label: Text(name ?? 'Everyone'),
+          selected: _person == name,
+          onSelected: (_) {
+            _person = name;
+            _arrange();
+          },
+        ),
+    ];
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_listed > 15 || _search.text.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: TextField(
+                controller: _search,
+                decoration: InputDecoration(
+                  prefixIcon: const Icon(Icons.search),
+                  hintText: 'Find a follow-up',
+                  suffixIcon: _search.text.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: 'Clear',
+                          icon: const Icon(Icons.close),
+                          onPressed: () {
+                            _search.clear();
+                            _arrange();
+                          },
+                        ),
+                ),
+                onChanged: (_) => _arrange(),
+              ),
+            ),
+          if (_people.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              // One row to swipe on a phone; a mouse cannot swipe.
+              child: wide
+                  ? Wrap(spacing: 8, runSpacing: 8, children: names)
+                  : SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(spacing: 8, children: names),
+                    ),
+            ),
+          if (_open.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 24),
+              child: Text(
+                _listed == 0
+                    ? 'No follow-ups yet. Keep one on a meeting’s summary, or add one here.'
+                    : _person != null || _search.text.trim().isNotEmpty
+                    ? 'Nothing open matches.'
+                    : 'Nothing is open right now.',
+                style: theme.textTheme.bodyLarge,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _heading(FollowUpGroup group) {
+    final theme = Theme.of(context);
+    // A search shows everything it finds, so there is nothing to fold then.
+    final folds =
+        _search.text.trim().isEmpty && (group == FollowUpGroup.suggested || group == FollowUpGroup.done);
+    final folded = _isFolded(group);
+    final overdue = group == FollowUpGroup.overdue;
+    return Semantics(
+      header: true,
+      expanded: folds ? !folded : null,
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+        title: Text(
+          '${group.label} (${_groups[group]!.length})',
+          style: theme.textTheme.titleMedium!.copyWith(color: overdue ? theme.colorScheme.error : null),
+        ),
+        subtitle: group == FollowUpGroup.suggested
+            ? const Text('Found in your meetings. Keep the ones you want to track.')
+            : null,
+        trailing: folds ? Icon(folded ? Icons.expand_more : Icons.expand_less) : null,
+        onTap: !folds
+            ? null
+            : () {
+                _folded[group] = !folded;
+                _arrange();
+              },
+      ),
+    );
+  }
+
+  Widget _tile(FollowUp item) {
+    final line = item.line;
+    return FollowUpTile(
+      key: ValueKey((item.meeting.folder, line.id)),
+      line: line,
+      done: item.done,
+      today: _today,
+      from: meetingLabel(item.meeting),
+      onDone: item.suggested ? null : (done) => _tick(item, done),
+      onKeep: item.suggested ? () => _replace(item, line.copyWith(approved: true), 'Kept') : null,
+      onEdit: () => _edit(item),
+      onRemove: () => _replace(item, line.copyWith(removed: true), 'Removed'),
+      onOpen: () => Navigator.pop(context, (item.meeting, line.hasSource ? line.start : null)),
+    );
+  }
+}
