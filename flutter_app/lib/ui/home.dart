@@ -648,6 +648,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             Text(one ? '1 recording has no transcript yet.' : '${unwritten.length} recordings have no transcript yet.',
                 style: Theme.of(context).textTheme.bodyMedium),
             TextButton(
+              style: TextButton.styleFrom(padding: EdgeInsets.zero), // in line with the text above it
               onPressed: () {
                 _waitingForModels.addAll([for (final m in unwritten) m.id]);
                 unawaited(_writeWaiting());
