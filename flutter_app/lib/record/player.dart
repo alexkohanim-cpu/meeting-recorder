@@ -11,6 +11,10 @@ class Player extends ChangeNotifier {
   double length = 0;
   double position = 0;
   bool playing = false;
+
+  /// How fast recordings play, kept from one meeting to the next while the app is open.
+  double speed = 1;
+  static const speeds = [1.0, 1.25, 1.5, 1.75, 2.0];
   String? error;
   Timer? _timer;
   Future<void> _loading = Future.value();
@@ -46,6 +50,7 @@ class Player extends ChangeNotifier {
     try {
       _src = await SoLoud.instance.loadFile(file, mode: LoadMode.disk);
       length = SoLoud.instance.getLength(_src!).inMilliseconds / 1000;
+      _keepPitch();
       error = null;
     } catch (e) {
       error = 'Could not open the recording: $e';
@@ -73,7 +78,10 @@ class Player extends ChangeNotifier {
   Future<void> playFrom(double seconds) async {
     if (_src == null) return;
     final s = SoLoud.instance;
-    if (!_alive) _h = s.play(_src!, paused: true);
+    if (!_alive) {
+      _h = s.play(_src!, paused: true);
+      if (speed != 1) _applySpeed(_h!);
+    }
     s.seek(_h!, Duration(milliseconds: (seconds * 1000).round()));
     s.setPause(_h!, false);
     playing = true;
@@ -91,6 +99,40 @@ class Player extends ChangeNotifier {
       notifyListeners();
     } else {
       await playFrom(position >= length - 0.2 ? 0 : position);
+    }
+  }
+
+  /// Play faster or slower with the voice at its own pitch. The engine gives a filter only to sounds
+  /// started after it was switched on, so what is playing starts again where it was.
+  Future<void> setSpeed(double value) async {
+    if (value == speed) return;
+    speed = value;
+    if (_src != null) {
+      final resume = playing && _alive;
+      final old = _h;
+      _h = null;
+      _timer?.cancel();
+      playing = false;
+      if (old != null && SoLoud.instance.getIsValidVoiceHandle(old)) await SoLoud.instance.stop(old);
+      _keepPitch();
+      if (resume && _h == null) await playFrom(position);
+    }
+    if (!_disposed) notifyListeners();
+  }
+
+  void _keepPitch() {
+    try {
+      final filter = _src!.filters.pitchShiftFilter;
+      if (filter.isActive == (speed != 1)) return;
+      speed == 1 ? filter.deactivate() : filter.activate();
+    } catch (_) {} // without it the voice plays faster and higher, which is still usable
+  }
+
+  void _applySpeed(SoundHandle handle) {
+    try {
+      _src!.filters.pitchShiftFilter.timeStretch(handle, speed);
+    } catch (_) {
+      SoLoud.instance.setRelativePlaySpeed(handle, speed);
     }
   }
 

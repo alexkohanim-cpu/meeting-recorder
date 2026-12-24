@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meeting_recorder/engine/preview.dart';
@@ -144,7 +145,8 @@ void main() {
     final spot = ValueNotifier<Spot>((passage: -1, word: -1));
     addTearDown(spot.dispose);
     final asked = <double>[];
-    var menu = -1;
+    final picked = <int>[];
+    var menus = 0, picking = false;
     Widget page(int count) => Column(children: [
           for (var i = 0; i < count; i++)
             Passage(
@@ -157,7 +159,8 @@ void main() {
               words: [for (var k = 0; k < 3; k++) {'w': ['one', 'two', 'three'][k], 't': i * 10.0 + k, 'end': i * 10.0 + k + .9}],
               spot: spot,
               onPlay: asked.add,
-              onWordMenu: (k) => menu = k,
+              onPick: picking ? picked.add : null,
+              onMenu: (_) => menus++,
             ),
         ]);
     await show(t, const Size(800, 900), page(5));
@@ -178,17 +181,24 @@ void main() {
     } finally {
       debugOnRebuildDirtyWidget = null;
     }
-    final text = t.widget<RichText>(find.descendant(
-        of: find.byKey(const ValueKey(3)), matching: find.byWidgetPredicate((w) => w is RichText && w.text.toPlainText() == 'one two three')));
-    final taps = <TapGestureRecognizer>[];
-    text.text.visitChildren((s) {
-      if (s is TextSpan && s.recognizer != null) taps.add(s.recognizer! as TapGestureRecognizer);
-      return true;
-    });
-    taps[2].onTap!();
+    Offset word(int k) {
+      final text = t.renderObject<RenderParagraph>(find.descendant(
+          of: find.byKey(const ValueKey(3)), matching: find.byWidgetPredicate((w) => w is RichText && w.text.toPlainText() == 'one two three')));
+      return text.localToGlobal(text.getBoxesForSelection(TextSelection(baseOffset: k * 4, extentOffset: k * 4 + 3)).first.toRect().center);
+    }
+    await t.tapAt(word(2));
+    await t.pump();
     expect(asked, [32]);
-    taps[1].onSecondaryTap!();
-    expect(menu, 1);
+    await t.tapAt(word(1), buttons: kSecondaryButton);
+    await t.pump();
+    await t.longPressAt(word(1));
+    expect(menus, 2);
+    picking = true; // choosing what someone else said: a tap picks the word instead of playing it
+    await show(t, const Size(800, 900), page(5));
+    await t.tapAt(word(1));
+    await t.pump();
+    expect(picked, [1]);
+    expect(asked, [32]);
     await show(t, const Size(800, 900), page(2)); // fewer passages: the others let go of the notifier
     spot.value = (passage: 4, word: 1);
     await t.pump();
