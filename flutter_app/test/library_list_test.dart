@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meeting_recorder/engine/dates.dart';
 import 'package:meeting_recorder/engine/library.dart';
 import 'package:meeting_recorder/engine/library_index.dart';
+import 'package:meeting_recorder/engine/library_search.dart';
 import 'package:meeting_recorder/engine/meeting_metadata.dart';
 import 'package:meeting_recorder/engine/meeting_notes.dart';
 import 'package:meeting_recorder/engine/quick_summary.dart';
@@ -232,6 +233,23 @@ void main() {
             ])))));
     await t.pumpAndSettle();
     expect(t.getTopLeft(find.text(title)), at);
+  });
+
+  testWidgets('results start at the top, and clearing the search returns to the same place', (t) async {
+    for (var i = 0; i < 40; i++) {
+      write(now.subtract(Duration(days: i)), 'Meeting $i');
+    }
+    await show(t, read());
+    double at() => t.state<ScrollableState>(find.descendant(of: find.byType(MeetingList), matching: find.byType(Scrollable)).first).position.pixels;
+    await t.drag(find.byType(ListView), const Offset(0, -900));
+    await t.pumpAndSettle();
+    final before = at();
+    expect(before, greaterThan(500));
+    await look(t, 'morning');
+    expect(at(), 0);
+    await t.tap(find.byTooltip('Clear search'));
+    await t.pumpAndSettle();
+    expect(at(), before);
   });
 
   testWidgets('double text size in the dark on a small phone', (t) async {

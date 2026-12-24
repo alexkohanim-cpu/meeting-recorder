@@ -4,66 +4,21 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import '../engine/library_index.dart';
-
-/// A meeting a search found, with the sentence that has the words (null when only its title, people
-/// or date do).
-class SearchHit {
-  const SearchHit(this.entry, {this.text, this.seconds, this.speaker});
-  final LibraryEntry entry;
-  final String? text;
-  final double? seconds; // when it was said; null for a line of the summary
-  final String? speaker;
-}
-
-List<String> searchWords(String query) =>
-    query.trim().toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
-
-final _sentences = RegExp(r'(?<=[.?!])\s+');
-
-/// Every word has to be somewhere in the meeting. The sentence shown is the first one said with all
-/// of them, else a summary line with all of them, else the first with the most of them.
-SearchHit? findIn(LibraryEntry entry, List<String> words) {
-  if (words.isEmpty || !words.every(entry.searchText.contains)) return null;
-  int count(String text) {
-    final lower = text.toLowerCase();
-    return words.where(lower.contains).length;
-  }
-
-  final m = entry.meeting;
-  Map<String, dynamic>? best;
-  var most = 0;
-  for (final turn in m.turns) {
-    final n = count('${turn['text']}');
-    if (n <= most) continue;
-    best = turn;
-    most = n;
-    if (n == words.length) break;
-  }
-  if (most < words.length) {
-    final line = entry.summary.where((s) => count(s) == words.length).firstOrNull;
-    if (line != null) return SearchHit(entry, text: line);
-    if (count('${m.title}\n${m.names.values.join('\n')}') == words.length) return SearchHit(entry);
-  }
-  if (best == null) {
-    return SearchHit(entry, text: entry.summary.where((s) => count(s) > 0).firstOrNull);
-  }
-  var sentence = '', found = 0;
-  for (final s in '${best['text']}'.split(_sentences)) {
-    final n = count(s);
-    if (n <= found) continue;
-    sentence = s;
-    found = n;
-  }
-  return SearchHit(entry,
-      text: sentence,
-      seconds: (best['start'] as num?)?.toDouble(),
-      speaker: entry.people.isEmpty ? null : m.nameOf((best['spk'] as num).toInt()));
-}
+import '../engine/library_search.dart';
 
 /// The search over the library: [hits] is null while nothing is searched for.
 class LibrarySearch extends ChangeNotifier {
   final field = TextEditingController();
   final focus = FocusNode();
+
+  /// Someone is searching: the field has the keyboard or holds text.
+  final active = ValueNotifier<bool>(false);
+  LibrarySearch() {
+    void look() => active.value = focus.hasFocus || field.text.isNotEmpty;
+    focus.addListener(look);
+    field.addListener(look);
+  }
+
   List<LibraryEntry> _entries = const [];
   Timer? _typing;
   int _run = 0;
@@ -125,14 +80,16 @@ class LibrarySearch extends ChangeNotifier {
     _typing?.cancel();
     field.dispose();
     focus.dispose();
+    active.dispose();
     super.dispose();
   }
 }
 
 /// The search field, and under it how many meetings were found.
 class LibrarySearchField extends StatelessWidget {
-  const LibrarySearchField({super.key, required this.search});
+  const LibrarySearchField({super.key, required this.search, this.onOpen});
   final LibrarySearch search;
+  final ValueChanged<SearchHit>? onOpen; // Enter opens the first one found
 
   @override
   Widget build(BuildContext context) {
@@ -156,6 +113,10 @@ class LibrarySearchField extends StatelessWidget {
               isDense: true,
             ),
             onChanged: search.typed,
+            onSubmitted: (text) {
+              final first = search.hits?.firstOrNull;
+              if (first != null && search.query == text.trim()) onOpen?.call(first);
+            },
           ),
         ),
         ListenableBuilder(

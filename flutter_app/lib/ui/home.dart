@@ -12,6 +12,7 @@ import '../engine/import.dart';
 import '../engine/job.dart';
 import '../engine/library.dart';
 import '../engine/library_index.dart';
+import '../engine/library_search.dart';
 import '../engine/preview_text.dart';
 import '../engine/meeting_notes.dart' show meetingNotesSourceDigest;
 import '../engine/preview.dart';
@@ -283,6 +284,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           return (_wide && id == selected) || id == _pageOpen;
         }, refresh, hold: () => r.busy);
       });
+      meetingSync!.updateConflicts(entries.where((e) => e.conflictCopy).length); // the list was here first
       unawaited(meetingSync!.start());
       refresh();
       timer = Timer.periodic(const Duration(seconds: 4), (_) {
@@ -377,8 +379,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   Future<void> _summarize(Meeting meeting) async {
     try {
-      await writeQuickSummary(meeting.folder);
-      if (SummaryModel.instance.automatic) _toSummarize.add(meeting.folder);
+      if (await writeQuickSummary(meeting.folder) && SummaryModel.instance.automatic) _toSummarize.add(meeting.folder);
     } catch (_) {
       // A failed summary should leave the finished transcript ready to use.
       if (mounted) toast('The transcript is ready, but not its summary. Open the meeting and write the summary there.');
@@ -404,7 +405,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _toSummarize.remove(folder);
     try {
       final meeting = await compute(_readFolder, folder);
-      if (meeting != null && mounted && !(recorder?.busy ?? false)) {
+      if (meeting != null && mounted && jobs.isEmpty && !(recorder?.busy ?? false)) {
         final error = await model.write(meeting);
         if (error != null && mounted) toast('${meeting.title}: $error');
       } else if (meeting != null) {
@@ -817,6 +818,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     await _detachPreview();
   }
 
+  /// Only words that were said can be shown in the transcript.
+  void _openHit(SearchHit hit) => _open(hit.entry.meeting, find: hit.seconds == null ? null : search.query);
+
   void _searchLibrary() {
     final text = search.field.text;
     search.focus.requestFocus();
@@ -860,10 +864,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
         child: Wrap(spacing: 8, runSpacing: 4, children: [
           if (meetings.isNotEmpty)
-            FilledButton.tonalIcon(
-              onPressed: _showFollowUps,
-              icon: const Icon(Icons.checklist, size: 18),
-              label: Text(openFollowUps == 0 ? 'Follow-ups' : 'Follow-ups · $openFollowUps open'),
+            Tooltip(
+              message: openFollowUps == 0 ? 'What to do from all meetings' : '$openFollowUps still open from all meetings',
+              child: FilledButton.tonalIcon(
+                onPressed: _showFollowUps,
+                icon: const Icon(Icons.checklist, size: 18),
+                label: Text(openFollowUps == 0 ? 'Follow-ups' : 'Follow-ups · $openFollowUps'),
+              ),
             ),
           if (meetings.any((meeting) => meeting.turns.isNotEmpty))
             TextButton.icon(
@@ -890,7 +897,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Widget list(BuildContext context, {required bool wide}) {
     final reading = library?.started != true;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      recordBar(context),
+      // Looking for something on a phone: the keyboard leaves room for little else.
+      ListenableBuilder(
+        listenable: search.active,
+        builder: (context, _) =>
+            !wide && search.active.value && !(recorder?.busy ?? false) ? const SizedBox.shrink() : recordBar(context),
+      ),
       if (allJob != null)
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
@@ -903,9 +915,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (meetings.isNotEmpty)
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-          child: LibrarySearchField(search: search),
+          child: LibrarySearchField(search: search, onOpen: _openHit),
         ),
-      if (wide) tools(context),
+      if (wide)
+        ListenableBuilder(
+          listenable: search,
+          builder: (context, _) => search.hits == null ? tools(context) : const SizedBox.shrink(),
+        ),
       Expanded(
         child: MeetingList(
           entries: entries,
@@ -914,7 +930,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           jobs: jobs,
           recording: recorder?.folder,
           elapsed: recorder?.elapsed,
-          onOpen: (entry, hit) => _open(entry.meeting, find: hit?.seconds == null ? null : search.query),
+          onOpen: (entry, hit) => hit == null ? _open(entry.meeting) : _openHit(hit),
           onLongPress: (entry) => deleteFromList(entry.meeting),
           // These scroll away with the list: on a small phone they left no room for the meetings.
           header: [
@@ -926,15 +942,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               ? const Padding(padding: EdgeInsets.all(32), child: Center(child: Text('Opening your meetings…')))
               : wide
                   ? const Padding(padding: EdgeInsets.all(32), child: Center(child: Text('Your recordings will appear here.')))
-                  : welcome(),
+                  : welcome(record: false), // the button is right above it
         ),
       ),
     ]);
   }
 
-  Widget welcome() => LibraryWelcome(
+  Widget welcome({bool record = true}) => LibraryWelcome(
         empty: meetings.isEmpty,
-        onRecord: recorder?.busy == false ? toggleRecord : null,
+        onRecord: record && recorder?.busy == false ? toggleRecord : null,
         onImport: paths != null && allJob == null && recorder?.busy == false ? importFiles : null,
         onSync: !GoogleAuth.available || meetingSync == null ? null : () => showMeetingSync(context, meetingSync!),
       );

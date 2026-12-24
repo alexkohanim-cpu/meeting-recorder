@@ -69,7 +69,7 @@ void main() {
 
   testWidgets('wide: follow-ups, menu, search opens the meeting at what was looked for', (t) async {
     final recorder = await open(t, const Size(1100, 800));
-    expect(find.text('Follow-ups · 2 open'), findsOneWidget);
+    expect(find.text('Follow-ups · 2'), findsOneWidget);
     expect(find.text('Choose a meeting'), findsOneWidget);
 
     final rebuilt = <Type>[];
@@ -95,17 +95,31 @@ void main() {
     t.testTextInput.enterText('projector');
     await settle(t, () => find.text('1 meeting').evaluate().isNotEmpty);
     expect(find.byType(MeetingRow), findsOneWidget);
-    await t.tap(find.byType(MeetingRow));
+    await t.testTextInput.receiveAction(TextInputAction.search); // Enter opens the first one
     await settle(t, () => find.byType(MeetingView).evaluate().isNotEmpty);
     final view = t.widget<MeetingView>(find.byType(MeetingView));
     expect((view.meeting.title, view.find), ('Meeting 7', 'projector'));
+    expect(find.byType(FocusScope).evaluate().where((e) => (e.widget as FocusScope).focusNode?.hasFocus ?? false).map((e) => e.widget),
+        contains(t.widget(find.ancestor(of: find.byType(MeetingView), matching: find.byType(FocusScope)).first)),
+        reason: "the meeting's own shortcuts come first");
+    expect(find.text('Follow-ups · 2'), findsNothing, reason: 'a search shows only what it found');
     expect(t.takeException(), isNull);
     await close(t);
   }, skip: skip);
 
   testWidgets('a phone: the list, then the meeting as its own page', (t) async {
     await open(t, const Size(360, 640));
-    expect(find.text('Follow-ups · 2 open'), findsOneWidget);
+    expect(find.text('Follow-ups · 2'), findsOneWidget);
+    await t.tap(find.byType(TextField));
+    await t.pump();
+    expect(find.byType(RecordBar), findsNothing, reason: 'room for what is found');
+    await t.enterText(find.byType(TextField), 'projector');
+    await settle(t, () => find.text('1 meeting').evaluate().isNotEmpty);
+    await t.tap(find.byTooltip('Clear search'));
+    FocusManager.instance.primaryFocus?.unfocus();
+    await t.pump();
+    await t.pump();
+    expect(find.byType(RecordBar), findsOneWidget);
     await t.tap(find.text('Meeting 0'));
     await t.pumpAndSettle();
     expect(t.widget<MeetingView>(find.byType(MeetingView)).find, isNull);

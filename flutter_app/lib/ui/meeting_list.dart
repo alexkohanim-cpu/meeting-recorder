@@ -6,6 +6,7 @@ import '../engine/dates.dart';
 import '../engine/job.dart';
 import '../engine/library.dart' show clock;
 import '../engine/library_index.dart';
+import '../engine/library_search.dart';
 import 'library_search.dart';
 
 class MeetingList extends StatefulWidget {
@@ -32,7 +33,7 @@ class MeetingList extends StatefulWidget {
   final Map<String, Progress> jobs;
   final String? recording; // folder of the meeting being recorded
   final ValueListenable<int>? elapsed; // its length so far, in seconds
-  final List<Widget> header; // scrolls away with the list
+  final List<Widget> header; // scrolls away with the list; a search shows only what it found
   final Widget? empty; // shown under the header when there are no meetings
 
   @override
@@ -98,14 +99,16 @@ class _MeetingListState extends State<MeetingList> {
         listenable: widget.search,
         builder: (context, _) {
           _arrange();
-          final top = widget.header.length;
+          final header = _hits == null ? widget.header : const <Widget>[], top = header.length;
           final none = widget.entries.isEmpty && widget.empty != null;
           return ListView.builder(
+            // Results start at the top; clearing the search goes back to where the list was.
+            key: PageStorageKey(_hits == null ? '' : widget.search.query),
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             padding: const EdgeInsets.only(bottom: 16),
             itemCount: top + (none ? 1 : _items.length),
             itemBuilder: (context, i) {
-              if (i < top) return widget.header[i];
+              if (i < top) return header[i];
               if (none) return widget.empty;
               final item = _items[i - top];
               return item is SearchHit ? _row(item) : _Heading(item as String);
