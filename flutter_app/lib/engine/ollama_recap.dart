@@ -312,7 +312,7 @@ class OllamaRecap {
         final piece = jsonDecode(line);
         if (piece is! Map) continue;
         if (Ollama._isRemote(piece)) throw const SummaryProblem('This model does not run on this computer. Choose another in Summary settings.');
-        if (piece['error'] != null) throw const SummaryProblem('The model stopped. It may need more memory than is free. Try a smaller one in Summary settings.');
+        if (piece['error'] != null) throw const HttpException('Ollama stopped');
         final message = piece['message'];
         if (message is Map && [message['content'], message['thinking']].any((t) => t is String && t.isNotEmpty)) {
           if (!started) onFirstWords?.call();
@@ -324,9 +324,9 @@ class OllamaRecap {
     } on TimeoutException {
       client.close(force: true);
       throw const SummaryProblem('The model did not answer for 3 minutes. Try again, or choose a smaller one in Summary settings.');
-    } catch (_) {
+    } on IOException {
       if (_stopped) throw StateError('Stopped');
-      rethrow;
+      throw const SummaryProblem('The model stopped. It may need more memory than is free. Try a smaller one in Summary settings.');
     }
     if (_stopped) throw StateError('Stopped');
     return out.toString();
@@ -652,10 +652,10 @@ class _Checked {
     if (kind == MeetingNoteKind.decision || kind == MeetingNoteKind.action) {
       // "Sam Park will send the flyer" is Sam's follow-up, whatever the model called it.
       for (final person in transcript.people) {
-        final promise = RegExp('^(?:${RegExp.escape(person)}|${RegExp.escape(person.split(' ').first)}) will (?!not\\b)').firstMatch(text);
+        final promise = RegExp('^(${RegExp.escape(person)}|${RegExp.escape(person.split(' ').first)}) will (?!not\\b)').firstMatch(text);
         if (promise == null || promise.end >= text.length) continue;
         kind = MeetingNoteKind.action;
-        if (doer is! String || doer.trim().isEmpty) doer = person;
+        if (doer is! String || doer.trim().isEmpty) doer = promise[1];
         text = text[promise.end].toUpperCase() + text.substring(promise.end + 1);
         break;
       }

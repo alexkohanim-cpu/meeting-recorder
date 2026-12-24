@@ -302,6 +302,11 @@ void main() {
     await expectLater(summarize(write()), throwsA(isA<SummaryProblem>()));
   }, timeout: const Timeout(Duration(seconds: 30)));
 
+  test('a model that does not fit in memory says so', () async {
+    answer = (response, _) => response.statusCode = 500;
+    await expectLater(summarize(write()), throwsA(isA<SummaryProblem>().having((p) => p.message, 'message', contains('memory'))));
+  });
+
   test('stopping closes the connection at once', () async {
     final hungUp = Completer<void>(), writing = Completer<void>();
     answer = (response, _) async {
