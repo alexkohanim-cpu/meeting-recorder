@@ -215,6 +215,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final error = await trash(m.folder);
     if (!mounted) return;
     if (error != null) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
+    if (error == null) SummaryModel.instance.forget(m.folder);
     if (selected == m.id) setState(() => selected = null);
     refresh();
   }
@@ -1026,6 +1027,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         meetingSync?.soon();
       },
       onDeleted: () {
+        SummaryModel.instance.forget(m.folder);
         // Another one may have been opened while this one went to the Trash.
         if (selected == m.id) setState(() => selected = null);
         if (_pageOpen == m.id) Navigator.of(context).pop(); // back to the list, not a deleted meeting
