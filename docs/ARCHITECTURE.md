@@ -64,16 +64,34 @@ Both apps read and write the same files, so a library made by one opens in the o
 ## Summaries by a local model
 
 The quick summary (`engine/meeting_notes.dart`) uses rules and works everywhere. On a computer with
-Ollama, `engine/ollama_recap.dart` can write a fuller one. It talks to loopback only, without a
-proxy or redirects, and asks `/api/tags` and `/api/show` before every request so that a cloud model
-is never sent a transcript. The transcript goes in as numbered records of one voice; a meeting too
-long for the model is split by time and merged. Every line comes back with a copied quote and record
-numbers. The app drops a line when fewer than half of its words were said close to those records
-(30% is enough when the quote is exact), or when a number, day or name in it was not said there. An
-owner must be a confirmed or automatic name, and the due day comes from the cited words
-(`due_days.dart`).
-`keepEdits` then puts back everything someone changed by hand. `engine/local_recap.dart` is the
-older route through a llama.cpp program named in the environment; it is used when no model is chosen.
+Ollama, `engine/ollama_recap.dart` can write a fuller one. It talks to loopback only, without a proxy
+or redirects, and asks `/api/tags` and `/api/show` before every request so that a cloud model is never
+sent a transcript. The transcript goes in as numbered records of one voice, in parts of about a quarter of an
+hour (4,500 tokens): with more at once a 20B model skims, and finds one corrected mistake of ten. Each
+part gets three questions. First what happened. Then what is left to do, or in a class what the teacher
+should come back to; asked for both at once, a model hardly looks for the second. Here most lists must
+have at least one entry, because left free a model returns the same list empty or full at random. That
+makes it fill some with things that do not matter, so the third question goes through its own lines:
+who still has to do this, did anybody settle that, was it still a problem at the end? What it takes
+back is left out. The words come before the question and the context size never changes, so Ollama
+keeps the model loaded and reads each part once.
+
+Every line comes back with a copied quote and record numbers. The app drops a line when fewer than half
+of its words were said close to those records (30% is enough when the quote is exact), or when a
+number, day or name in it was not said there. The owner of a follow-up is one of the voices in that
+part, and the due day comes from the cited words (`due_days.dart`).
+
+The text at the top is written last (`engine/ollama_account.dart`), from the checked lines and a few
+facts instead of the transcript: who spoke, how long, what each part was about. The model first picks
+three to five main topics, then fills in fields such as `decided`, `tasks`, `stuck` and `unanswered`.
+It is only asked for a field when there are lines about it, because otherwise it writes that there was
+nothing, or makes something up. Each sentence is checked on its own: most of its words, and every name
+and number, must be in the notes; a deadline no note has is cut; what it says of a person must be in a
+note of theirs or in their own words. A voice without a name stays "Speaker 2" in the saved text, with
+the voice it stands for beside it, and `MeetingNotes.named` puts in the name when it is shown.
+
+`keepEdits` then puts back everything someone changed by hand. `engine/local_recap.dart` is the older
+route through a llama.cpp program named in the environment; it is used when no model is chosen.
 
 ## Meeting sync
 
@@ -110,6 +128,8 @@ no name yet:
   that says it, "Riley, can you send it?" to Riley, "we need to send it" to nobody. Of several
   sentences the one with the words of the line decides: a promise about something else names nobody.
 - an `owner` equal to the line's `speaker` is the app's own finding, so it follows that voice as well.
+- "Speaker 3" is the voice with that number: a language model writes it for a voice without a name.
+  Changing such a line saves "Speaker 3" again, not the name on the screen, which can still be corrected.
 - any other `owner` was typed or picked, and counts as it is. An empty one: someone took the name off.
 
 `ui/you.dart` holds the name of the person using the device. It is one line in the app's settings file,

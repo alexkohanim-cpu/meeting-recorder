@@ -45,7 +45,7 @@ const _notesKey = 'recorderNotes';
 /// What versions 0.3 and 0.4 leave out when they save a summary. They carry over a key of meeting.json
 /// they do not know, but nothing they do not know inside the summary, so it is kept beside it as well.
 const _besideKey = 'recorderNotesBeside';
-const _newInSummary = ['overview', 'topics', 'model', 'revision'];
+const _newInSummary = ['overview', 'short', 'topics', 'voices', 'model', 'revision'];
 const _newInLine = ['outcome', 'summary', 'relatedStarts', 'owner', 'due', 'added', 'removed']; // the first three: since 0.4
 
 /// Raise this when the quick summary gets better: meetings written by an earlier one are written again
@@ -225,6 +225,9 @@ class MeetingTopic {
   }
 }
 
+/// A voice nobody had named when the summary was written.
+final unnamedVoice = RegExp(r'\bSpeaker (\d{1,3})\b');
+
 class MeetingNotes {
   const MeetingNotes({
     required this.sourceDigest,
@@ -233,7 +236,9 @@ class MeetingNotes {
     this.suggestedTitle,
     this.personalNotes = '',
     this.overview,
+    this.short,
     this.topics = const [],
+    this.voices = const {},
     this.model,
     this.revision = 1,
     this.known = const {},
@@ -245,11 +250,19 @@ class MeetingNotes {
   final String? suggestedTitle;
   final String personalNotes;
 
-  /// Two or three sentences on what the meeting was for and what came of it (a language model only).
+  /// What happened, told in a few short paragraphs: who met and what for, what came of it, who does
+  /// what and what is still open (a language model only).
   final String? overview;
+
+  /// The same in one line, for the list of meetings.
+  final String? short;
 
   /// The meeting's parts in order, to see what was covered and jump there.
   final List<MeetingTopic> topics;
+
+  /// The voices without a name that the text calls "Speaker 2": by that number, which voice of the
+  /// transcript it was and a moment it speaks. [named] puts in the name somebody gave since.
+  final Map<int, ({int spk, double at})> voices;
 
   /// The local language model that wrote this; null for the app's own quick summary.
   final String? model;
@@ -266,6 +279,10 @@ class MeetingNotes {
 
   Iterable<MeetingNoteExcerpt> ofKind(MeetingNoteKind kind) =>
       shown.where((entry) => entry.kind == kind);
+
+  /// What a language model lists as takeaways are mistakes that somebody corrected.
+  String heading(MeetingNoteKind kind) =>
+      kind == MeetingNoteKind.takeaway && model != null ? 'Mistakes caught' : kind.label;
 
   /// Show a single outcome, its context and the next commitment first.
   /// Keep the actual excerpts so playback and edits always target the original.
@@ -301,6 +318,7 @@ class MeetingNotes {
   MeetingNotes copyWith({
     List<MeetingNoteExcerpt>? excerpts,
     String? personalNotes,
+    Map<int, ({int spk, double at})>? voices,
   }) => MeetingNotes(
     sourceDigest: sourceDigest,
     template: template,
@@ -308,11 +326,44 @@ class MeetingNotes {
     excerpts: excerpts ?? this.excerpts,
     personalNotes: personalNotes ?? this.personalNotes,
     overview: overview,
+    short: short,
     topics: topics,
+    voices: voices ?? this.voices,
     model: model,
     revision: revision,
     known: known,
   );
+
+  /// As it is shown: "Speaker 2 will call" says "Sam Park will call" as soon as that voice has a sure
+  /// name, without writing the summary again, and "Speaker 3 will call" when it is the third voice now.
+  /// Not for saving: a name can still be corrected.
+  MeetingNotes named(Meeting meeting) {
+    if (voices.isEmpty) return this;
+    final called = <String, String>{}, unnamed = <int, ({int spk, double at})>{};
+    for (final MapEntry(key: number, value: voice) in voices.entries) {
+      final (:spk, :at) = voice;
+      // That moment is somebody else's now, or the voices are new: then nobody knows who was meant.
+      if (!meeting.turns.any((t) => t['spk'] == spk && (t['start'] as num) <= at && at <= (t['end'] as num? ?? at))) continue;
+      final name = meeting.sureName(spk), now = meeting.speakerOrder.indexOf(spk) + 1;
+      if (name == null) unnamed[now] = voice;
+      called['Speaker $number'] = name ?? 'Speaker $now';
+    }
+    String? fill(String? text) => text?.replaceAllMapped(unnamedVoice, (m) => called[m[0]] ?? m[0]!);
+    return MeetingNotes(
+      sourceDigest: sourceDigest,
+      template: template,
+      suggestedTitle: suggestedTitle,
+      excerpts: [for (final e in excerpts) e.summary == null ? e : e.copyWith(summary: fill(e.summary), owner: fill(e.owner))],
+      personalNotes: personalNotes,
+      overview: fill(overview),
+      short: fill(short),
+      topics: [for (final t in topics) MeetingTopic(title: fill(t.title)!, start: t.start, summary: fill(t.summary))],
+      voices: unnamed,
+      model: model,
+      revision: revision,
+      known: known,
+    );
+  }
 
   Map<String, Object?> toJson() => {
     'version': 1,
@@ -322,8 +373,11 @@ class MeetingNotes {
     if (suggestedTitle != null) 'suggestedTitle': suggestedTitle,
     if (personalNotes.isNotEmpty) 'personalNotes': personalNotes,
     if (overview != null) 'overview': overview,
+    if (short != null) 'short': short,
     if (topics.isNotEmpty)
       'topics': [for (final topic in topics) topic.toJson()],
+    if (voices.isNotEmpty)
+      'voices': {for (final MapEntry(:key, :value) in voices.entries) '$key': [value.spk, value.at]},
     if (model != null) 'model': model,
     if (revision != 1) 'revision': revision,
   };
@@ -346,10 +400,16 @@ class MeetingNotes {
       suggestedTitle: json['suggestedTitle'] as String?,
       personalNotes: json['personalNotes'] as String? ?? '',
       overview: json['overview'] is String ? json['overview'] as String : null,
+      short: json['short'] is String ? json['short'] as String : null,
       topics: [
         for (final topic in json['topics'] is List ? json['topics'] as List : const [])
           ?MeetingTopic.fromJson(topic),
       ],
+      voices: {
+        if (json['voices'] case final Map all)
+          for (final MapEntry(:key, :value) in all.entries)
+            if ((int.tryParse('$key'), value) case (final int number, [final int spk, final num at])) number: (spk: spk, at: at.toDouble()),
+      },
       model: json['model'] is String ? json['model'] as String : (byModel ? 'a language model' : null),
       revision: json['revision'] is int ? json['revision'] as int : 1,
       known: known,
@@ -509,8 +569,9 @@ MeetingNotes? editMeetingNotes(
 /// [fresh] with everything someone did to the summary [before] it was written again: their wording,
 /// ticks, owners, due days, added lines, their own notes, and the lines they removed. A new line about
 /// the same passage does not come back next to the one they corrected or removed.
-MeetingNotes keepEdits(MeetingNotes fresh, MeetingNotes? before, Meeting meeting) {
-  if (before == null) return fresh;
+MeetingNotes keepEdits(MeetingNotes fresh, MeetingNotes? previous, Meeting meeting) {
+  if (previous == null) return fresh;
+  final before = previous.named(meeting); // its "Speaker 2" may be the third voice now
   final same = before.sourceDigest == fresh.sourceDigest;
   // Version 0.4 knew no owners or due days: a follow-up tracked there gets the ones found now.
   final older = before.model == null && before.revision == 1;
@@ -558,7 +619,11 @@ MeetingNotes keepEdits(MeetingNotes fresh, MeetingNotes? before, Meeting meeting
     for (final line in fresh.excerpts)
       if (!covered(line)) line,
   ]..sort(_inOrder);
-  return fresh.copyWith(excerpts: excerpts, personalNotes: before.personalNotes);
+  return fresh.copyWith(
+    excerpts: excerpts,
+    personalNotes: before.personalNotes,
+    voices: {...before.voices, ...fresh.voices},
+  );
 }
 
 int _inOrder(MeetingNoteExcerpt a, MeetingNoteExcerpt b) {
@@ -683,13 +748,20 @@ MeetingNotes updateMeetingNote(
   String id,
   MeetingNoteExcerpt Function(MeetingNoteExcerpt line) update,
 ) => editMeetingNotes(meeting, (current) {
-  if (current == null || !current.excerpts.any((entry) => entry.id == id)) {
+  final shown = current?.named(meeting).excerpts.where((entry) => entry.id == id).firstOrNull;
+  if (current == null || shown == null) {
     throw StateError('This line changed. Open the meeting again to see the current summary.');
   }
+  final next = update(shown);
   return current.copyWith(
     excerpts: [
       for (final entry in current.excerpts)
-        entry.id == id ? update(entry) : entry,
+        entry.id != id
+            ? entry
+            : next.copyWith(
+                summary: next.summary == shown.summary ? entry.summary : null,
+                owner: next.owner == shown.owner ? entry.owner : next.owner,
+              ),
     ],
   );
 })!;
@@ -1126,7 +1198,8 @@ class RecapPreview {
 RecapPreview? previewOf(Meeting meeting, MeetingNotes? notes, FollowUpPeople people, {Set<String> done = const {}}) {
   if (meeting.working != null || meeting.turns.isEmpty) return null;
   if (notes == null) return null;
-  final about = notes.overview?.replaceAll(_whiteSpace, ' ').trim() ?? '';
+  notes = notes.named(meeting);
+  final about = (notes.short ?? notes.overview)?.replaceAll(_whiteSpace, ' ').trim() ?? '';
   if (about.isNotEmpty) return notes.isStale(meeting) ? null : RecapPreview(about);
   final lines = notes.shown.where((entry) => entry.hasSource && !done.contains(entry.id)).toList();
   final line = [

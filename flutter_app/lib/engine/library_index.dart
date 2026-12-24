@@ -20,7 +20,7 @@ class LibraryEntry {
 
   /// Reads the meeting's files: never on the UI thread for a whole library.
   factory LibraryEntry.of(Meeting m) {
-    final notes = readMeetingNotes(m), who = FollowUpPeople(m);
+    final notes = readMeetingNotes(m)?.named(m), who = FollowUpPeople(m);
     final summary = [if (notes != null) ..._summaryLines(notes, who), ..._typedNotes(m)];
     final followUps = notes == null ? const <FollowUp>[] : readFollowUps(m, who);
     return LibraryEntry._(

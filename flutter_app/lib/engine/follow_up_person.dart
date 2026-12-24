@@ -102,7 +102,8 @@ class FollowUpPeople {
     if (owner == line.speaker?.trim() && (!line.touched || _forSelf.hasMatch(line.sourceText))) {
       if (_voice(_voiceOf(line)) case final who?) return who;
     }
-    return line.touched ? _typed(owner) : _called(owner) ?? _fromWords(line);
+    // A language model names a voice without a name as the transcript does.
+    return line.touched || _speakerNumber.hasMatch(nameKey(owner)) ? _typed(owner) : _called(owner) ?? _fromWords(line);
   }
 
   /// Who said [line], to show for one that nobody has. Null when it was typed, or nobody can tell any more.

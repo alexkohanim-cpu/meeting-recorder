@@ -53,13 +53,15 @@ void main() {
     expect(find.text('Summary settings'), findsOneWidget);
     expect(find.text('14 GB · Suggested'), findsOneWidget);
     expect(find.text('Choose a model first.'), findsOneWidget);
+    // Whoever picks a model wants its summaries: they come by themselves, and that is one tap to turn off.
     await tester.tap(find.text('made-up 20b'));
     await tester.pumpAndSettle();
+    expect(settings.automatic, isTrue);
     await tester.tap(find.text('Write one after every transcript'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Quick summary'));
     await tester.pumpAndSettle();
-    expect(saved, [('made-up:20b', false), ('made-up:20b', true), (null, true)]);
+    expect(saved, [('made-up:20b', true), ('made-up:20b', false), (null, false)]);
     expect(settings.automatic, isFalse);
   });
 

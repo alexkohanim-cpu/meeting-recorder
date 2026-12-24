@@ -387,6 +387,95 @@ void main() {
     expect(people.whoHas(line(998))!.label, 'Speaker 3');
     expect(turns.reads / 112, lessThan(40));
   });
+  group('a summary by a language model', () {
+    const asked = 'We still need the measurements for the shelves.';
+    const said = <Said>[(0, 'The shelves come next week.'), (0, asked), (1, 'They are in my notebook at home.')];
+
+    /// The words do not say who has it: the model knows it from the rest of the talk.
+    Meeting written() {
+      final meeting = write(said);
+      saveMeetingNotes(
+        meeting,
+        MeetingNotes(
+          sourceDigest: meetingNotesSourceDigest(meeting),
+          template: MeetingNotesTemplate.general,
+          model: 'made-up:20b',
+          overview: 'Two people talked about the shelves. Speaker 2 will look for the measurements.',
+          short: 'The shelves come next week; Speaker 2 has the measurements',
+          voices: const {2: (spk: 1, at: 21)},
+          excerpts: const [
+            MeetingNoteExcerpt(
+              id: 'measure',
+              kind: MeetingNoteKind.action,
+              sourceText: asked,
+              summary: 'Look in the notebook of Speaker 2.',
+              start: 10,
+              owner: 'Speaker 2',
+            ),
+          ],
+        ),
+      );
+      return readMeeting(folder)!;
+    }
+
+    FollowUp only(Meeting meeting) => readFollowUps(meeting).single;
+    String saved() => File('${folder.path}/meeting.json').readAsStringSync();
+
+    test('gives a task to a voice without a name, and to the person as soon as it has one', () {
+      final before = written();
+      expect((only(before).who!.label, only(before).who!.voice), ('Speaker 2', 1));
+
+      final guess = write(said, names: {'1': 'Sam Park'}, guessed: {'1': .6});
+      expect(only(guess).who!.label, 'Sam Park?');
+
+      final named = write(said, names: {'1': 'Sam Park'});
+      expect((only(named).who!.label, only(named).who!.voice), ('Sam Park', null));
+      expect(exportMeetingNotes(named, readMeetingNotes(named)!.named(named)), contains('- Sam Park: Look in the notebook of Sam Park.\n'));
+      expect(LibraryEntry.of(named).searchText, allOf(contains('sam park: look in the notebook of sam park'), isNot(contains('speaker 2'))));
+    });
+
+    test('the list of meetings shows its one line, with the names of now', () {
+      final before = written();
+      expect(LibraryEntry.of(before).preview!.shown(null), 'The shelves come next week; Speaker 2 has the measurements');
+      // Naming a voice makes a summary old until it is written again: then the list waits for that.
+      final named = write(said, names: {'1': 'Sam Park'});
+      saveMeetingNotes(named, readMeetingNotes(named)!.copyWith());
+      expect(readMeetingNotes(named)!.named(named).short, 'The shelves come next week; Sam Park has the measurements');
+    });
+
+    test('a changed line still follows the voice when its name is corrected later', () {
+      written();
+      final wrong = write(said, names: {'1': 'Riley Chen'});
+      final seen = only(wrong).line;
+      expect(seen.owner, 'Riley Chen');
+      final next = FollowUpPeople(wrong).give(seen, 'Riley Chen').copyWith(due: DateTime(2026, 1, 9), approved: true);
+      replaceFollowUp(wrong, seen, next);
+      expect(saved(), allOf(contains('"Speaker 2"'), isNot(contains('Riley Chen'))));
+
+      final right = write(said, names: {'1': 'Sam Park'});
+      expect((only(right).who!.label, only(right).line.due, only(right).open), ('Sam Park', DateTime(2026, 1, 9), true));
+
+      // Undo compares with what the screen showed.
+      final shown = only(right).line;
+      replaceFollowUp(right, shown, shown.copyWith(removed: true));
+      expect(readFollowUps(right), isEmpty);
+      replaceFollowUp(right, shown.copyWith(removed: true), shown);
+      expect(only(right).who!.label, 'Sam Park');
+    });
+
+    test('somebody else picked by hand stays, whoever the voice is', () {
+      final meeting = written();
+      final seen = only(meeting).line;
+      replaceFollowUp(meeting, seen, FollowUpPeople(meeting).give(seen, 'Riley Chen').copyWith(approved: true));
+      expect(only(write(said, names: {'1': 'Sam Park'})).who!.label, 'Riley Chen');
+    });
+
+    test('the voice counts, not its number: another one can be the second now', () {
+      written();
+      final meeting = write(const [(1, 'Good morning.'), (0, asked), (1, 'They are in my notebook at home.')]);
+      expect((only(meeting).who!.label, only(meeting).who!.voice), ('Speaker 1', 1));
+    });
+  });
 }
 
 /// Counts how many passages are looked at.

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meeting_recorder/engine/library.dart';
 import 'package:meeting_recorder/engine/meeting_notes.dart';
+import 'package:meeting_recorder/engine/quick_summary.dart';
 import 'package:meeting_recorder/ui/summary_model.dart';
 import 'package:meeting_recorder/ui/summary_queue.dart';
 
@@ -11,12 +12,14 @@ import 'package:meeting_recorder/ui/summary_queue.dart';
 class _Writer implements SummaryWriter {
   final started = <String>[];
   Completer<void> go = Completer();
+  bool failing = false;
   @override
   String get label => 'made-up';
   @override
   Future<MeetingNotes> summarize(Meeting meeting, MeetingNotes? previous, void Function(int, int) progress) async {
     started.add(meeting.title);
     await go.future;
+    if (failing) throw const FormatException('made up');
     return MeetingNotes(sourceDigest: meetingNotesSourceDigest(meeting), template: MeetingNotesTemplate.general, excerpts: const [], overview: 'Written.', model: 'made-up');
   }
 
@@ -44,6 +47,7 @@ void main() {
   late _Model model;
   late SummaryQueue queue;
   var recording = false, transcribing = false, waits = 0;
+  String? onScreen; // the folder of the meeting someone has open
   final finished = <(String, String?)>[];
 
   String meeting(String title) {
@@ -60,11 +64,17 @@ void main() {
   setUp(() {
     notes = Directory.systemTemp.createTempSync('queue');
     recording = transcribing = false;
+    onScreen = null;
     waits = 0;
     finished.clear();
     model = _Model(writer = _Writer())..load(model: 'made-up', automatic: true);
-    queue = SummaryQueue(model: model, recording: () => recording, transcribing: () => transcribing, onDone: (m, error) => finished.add((m.title, error)), onWait: () => waits++);
+    queue = SummaryQueue(model: model, recording: () => recording, transcribing: () => transcribing, onDone: (m, error) => finished.add((m.title, error)), onWait: () => waits++, open: (folder) => folder == onScreen);
   });
+
+  void rename(String folder, String name) {
+    final file = File('$folder/transcript.json');
+    file.writeAsStringSync(jsonEncode({...jsonDecode(file.readAsStringSync()) as Map, 'names': {'0': name}}));
+  }
   tearDown(() {
     queue.dispose();
     notes.deleteSync(recursive: true);
@@ -85,6 +95,88 @@ void main() {
     await until(() => finished.length == 2);
     expect(finished, [('One', null), ('Two', null)]);
     expect(readMeetingNotes(readMeeting(Directory(two))!)!.overview, 'Written.');
+  });
+
+  test('a corrected name is in the summary after the meeting is closed, and only then', () async {
+    writer.go.complete();
+    final one = meeting('One'), quick = meeting('Quick');
+    queue.add(one);
+    await queue.look();
+    expect(writer.started, ['One']);
+
+    queue
+      ..changed(one) // somebody only read it
+      ..changed(quick); // no model wrote this one
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(writer.started, ['One']);
+
+    onScreen = one;
+    rename(one, 'Jordan Lee');
+    queue.changed(one);
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(writer.started, ['One'], reason: 'there may be more to correct');
+    onScreen = null;
+    queue.changed(one);
+    await until(() => finished.length == 2);
+    expect(writer.started, ['One', 'One']);
+    final now = readMeeting(Directory(one))!;
+    expect(readMeetingNotes(now)!.isStale(now), isFalse);
+  });
+
+  test('corrections made while it is being written are no error: it is written once more', () async {
+    final one = meeting('One');
+    queue.add(one);
+    unawaited(queue.look());
+    await until(() => writer.started.length == 1);
+    onScreen = one;
+    rename(one, 'Jordan Lee');
+    writer.go.complete();
+    await until(() => model.run == null);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(finished, isEmpty);
+    expect(writer.started, hasLength(1));
+    onScreen = null;
+    // The page wrote its quick summary meanwhile; the real one is still to come.
+    expect(await writeQuickSummary(one), isTrue);
+    queue.changed(one);
+    await until(() => finished.isNotEmpty);
+    expect((finished.single, writer.started.length), (('One', null), 2));
+  });
+
+  test('older meetings wait for new ones, are counted, and stop on request or when the model is gone', () async {
+    final old = [for (var i = 1; i < 6; i++) meeting('Old $i')];
+    queue.addOlder(old);
+    await until(() => writer.started.length == 1);
+    expect(queue.older, (done: 0, all: 5));
+    queue.add(meeting('New'));
+    writer.go.complete();
+    await until(() => writer.started.length >= 3);
+    expect(writer.started.take(3), ['Old 1', 'New', 'Old 2']);
+    await until(() => queue.older == null);
+    expect(writer.started, hasLength(6));
+
+    // They have real summaries now: nothing to do.
+    queue.addOlder(old);
+    await until(() => queue.older == null);
+    expect(writer.started, hasLength(6));
+
+    for (final folder in old) {
+      rename(folder, 'Sam Park');
+    }
+    writer.go = Completer();
+    queue.addOlder(old);
+    await until(() => writer.started.length == 7);
+    queue.stopOlder();
+    writer.go = Completer()..complete();
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect((queue.older, model.run, writer.started.length), (null, null, 7));
+    finished.clear();
+
+    writer.failing = true;
+    queue.addOlder(old);
+    await until(() => queue.older == null);
+    expect(writer.started, hasLength(9), reason: 'two in a row is enough');
+    expect(finished.map((f) => f.$2), [isNotNull], reason: 'said once');
   });
 
   test('makes way for a recording and starts again after it', () async {

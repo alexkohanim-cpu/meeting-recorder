@@ -573,6 +573,12 @@ void main() {
     await t.pumpAndSettle();
     await t.enterText(find.byType(TextField), 'Bring the ladder');
     await width(1000);
+    // Below what the meeting was about.
+    await t.scrollUntilVisible(
+      find.text('Bring the ladder'),
+      200,
+      scrollable: find.descendant(of: find.byType(MeetingSummary), matching: find.byType(Scrollable)).first,
+    );
     expect(find.text('Bring the ladder'), findsOneWidget, reason: 'typed just before the window changed');
     expect(home.player.path, isNotNull);
 

@@ -49,14 +49,20 @@ class Meeting {
     return 'Speaker ${speakerOrder.indexOf(spk) + 1}';
   }
 
+  /// The name of a voice when somebody confirmed it or the app was certain; null for a guess or none.
+  String? sureName(int spk) {
+    final name = names['$spk']?.trim() ?? '';
+    return name.isEmpty || guessed.containsKey('$spk') && !automatic.contains('$spk') ? null : name;
+  }
+
   String get text => turns.map((t) => t['text']).join(' ');
 
   /// Seconds each speaker talks (library.talk_seconds).
   late final Map<int, double> talk = () {
     final out = <int, double>{};
     for (final t in turns) {
-      final s = (t['spk'] as num).toInt();
-      out[s] = (out[s] ?? 0) + (t['end'] as num).toDouble() - (t['start'] as num).toDouble();
+      final s = (t['spk'] as num).toInt(), start = t['start'] as num;
+      out[s] = (out[s] ?? 0) + ((t['end'] as num? ?? start) - start).toDouble();
     }
     return Map<int, double>.unmodifiable(out);
   }();

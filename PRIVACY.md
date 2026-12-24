@@ -94,8 +94,9 @@ This is off until you choose one. To offer it, the app asks Ollama on the same c
 it has when you open a summary or these settings; that request says nothing about your meetings.
 
 With a model chosen, the app sends the transcript and the names it is sure of to Ollama on the same
-computer (`127.0.0.1` or `::1`) and to no other address, when you ask for a summary or, if you turned
-that on, after every transcript. It ignores an Ollama address on another computer. Before each request
+computer (`127.0.0.1` or `::1`) and to no other address: when you ask for a summary and, if you turned
+that on, after every transcript, for a meeting without one that you open, and after you corrected names
+or words. It ignores an Ollama address on another computer. Before each request
 it checks with Ollama that the model runs on this computer, and refuses one that Ollama would run in
 its cloud. The app never sends audio to Ollama.
 

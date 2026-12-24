@@ -261,7 +261,7 @@ List<FollowUp> readFollowUps(Meeting meeting, [FollowUpPeople? people]) {
   people ??= FollowUpPeople(meeting);
   return [
     for (final line
-        in _notes(metadata)?.ofKind(MeetingNoteKind.action) ??
+        in _notes(metadata)?.named(meeting).ofKind(MeetingNoteKind.action) ??
             const <MeetingNoteExcerpt>[])
       FollowUp(
         meeting,

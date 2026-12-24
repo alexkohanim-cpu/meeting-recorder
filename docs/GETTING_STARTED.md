@@ -51,13 +51,13 @@ internet). You can record meanwhile; the transcript is written when the models a
    A **?** marks a less certain suggestion. Only names you type or explicitly confirm teach the
    library. Voice sync is separate from meeting sync.
 
-**The summary** is written by itself after the transcript: follow-ups, decisions, open questions, key
-points and topics. Click a line to hear the moment it was said. The app picks the lines by fixed
-rules, so check what matters: **Keep** the suggested follow-ups you want and **Remove** the others.
-**Follow-ups** above the list of meetings shows what is still open from all of them, with who has to
-do it. Say there which name is yours, and your own come first. On a computer
-with Ollama, a language model can write a fuller summary; see the end of the
-[README](../README.md#fuller-summaries-by-a-language-model-optional).
+**The summary** is written by itself after the transcript: who met and what about, follow-ups,
+decisions, open questions, key points and topics. Click a line to hear the moment it was said. The
+app picks the lines by fixed rules, so check what matters: **Keep** the suggested follow-ups you
+want and **Remove** the others. **Follow-ups** above the list of meetings shows what is still open
+from all of them, with who has to do it. Say there which name is yours, and your own come first. On a
+computer with Ollama, a language model can tell what happened in a few paragraphs; see the end of the
+[README](../README.md#real-summaries-by-a-language-model-optional).
 
 After the first sync, Recorder reuses checked local copies of unchanged meeting manifests.
 The cloud still lists every revision, so an edit uploaded late from another device is discoverable.

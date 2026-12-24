@@ -50,11 +50,11 @@ class SummaryRun {
   String get doing {
     if (total == 0) return 'Starting the model';
     if (writer is! _OllamaWriter) return total == 1 ? 'Writing the summary' : 'Writing part $step of $total';
-    if (step == total) return 'Checking the summary';
+    if (step == total) return 'Writing the summary';
     final parts = total ~/ 2, part = (step + 1) ~/ 2;
     final reading = step.isOdd;
-    if (parts == 1) return reading ? 'Reading the transcript' : 'Writing the summary';
-    return '${reading ? 'Reading' : 'Writing'} part $part of $parts';
+    if (parts == 1) return reading ? 'Reading the transcript' : 'Taking notes';
+    return reading ? 'Reading part $part of $parts' : 'Taking notes on part $part of $parts';
   }
 }
 
@@ -81,9 +81,9 @@ class SummaryModel extends ChangeNotifier {
   /// Write the summary with [chosen] after every transcript.
   bool get automatic => _chosen != null && _automatic;
 
-  /// Say on a summary that a model on this computer can write a fuller one, until someone chooses one
-  /// or says no.
-  bool get offer => _offer && _chosen == null;
+  /// Say on a summary that a model on this computer can write a real one after every meeting, until
+  /// someone turns that on or says no.
+  bool get offer => _offer && !automatic;
   bool _offer = true;
   void Function()? _saveDeclined;
 
@@ -102,15 +102,22 @@ class SummaryModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Meetings of the last two months without a real summary, and how to have them written; the library
+  /// screen sets both.
+  int Function() olderCount = () => 0;
+  void Function() writeOlder = () {};
+
   void declineOffer() {
     _offer = false;
     _saveDeclined?.call();
     notifyListeners();
   }
 
+  /// Whoever picks a model for the first time wants its summaries: they come by themselves until
+  /// someone turns that off.
   void choose(String? model, {bool? automatic}) {
+    _automatic = automatic ?? (_chosen == null && model != null || _automatic);
     _chosen = model;
-    _automatic = automatic ?? _automatic;
     _save?.call(_chosen, _automatic);
     notifyListeners();
   }
@@ -128,6 +135,9 @@ class SummaryModel extends ChangeNotifier {
   /// The summary being written now. One at a time: a model needs most of the computer.
   SummaryRun? get run => _run;
   SummaryRun? _run;
+
+  /// What [write] returns when there was no point in saving.
+  static const changedMeanwhile = 'The transcript changed while the summary was being written. Write it again.';
 
   /// Write [meeting]'s summary with the chosen model and save it, keeping everything someone changed
   /// by hand, also while it was being written. It carries on when its screen closes. Returns null when
@@ -151,7 +161,7 @@ class SummaryModel extends ChangeNotifier {
       final now = readMeeting(Directory(meeting.folder));
       if (now == null) return null; // deleted meanwhile
       if (now.working != null || workingOn(now.folder) != null || written.isStale(now)) {
-        return 'The transcript changed while the summary was being written. Write it again.';
+        return changedMeanwhile;
       }
       putMeetingNotes(now, written);
       return null;
