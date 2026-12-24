@@ -756,7 +756,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Future<Future<void> Function()?> _startRecording() async {
     final r = recorder, p = paths;
     if (r == null || p == null) return null;
-    await player.unload();
+    // A sound system or a file that does not answer must not keep a meeting from being recorded.
+    await player.unload().timeout(const Duration(seconds: 1), onTimeout: () {});
     final error = await r.start(p.notes, online: !onMobile && (settings?.get<bool>('online') ?? false));
     if (error != null) {
       if (_wide || _pageOpen != null) unawaited(player.load(current?.playable)); // the open meeting can play again
