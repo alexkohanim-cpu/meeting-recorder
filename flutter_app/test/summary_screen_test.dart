@@ -408,12 +408,23 @@ void main() {
       return null;
     });
     await show(tester);
-    await tester.tap(find.text('Copy'));
+    await tester.tap(find.text('Copy summary'));
     await tester.pump();
     expect(copied, contains('Follow-ups\n[ ] Send the budget to Riley - Jordan Lee (0:00)\n'));
     expect(copied, contains('Possible follow-ups\n[ ] Print the posters for the reading day (4:00)\n'));
     expect(copied, contains('Decisions\n- Use the new sign up form (1:00)\n'));
     expect(copied, isNot(contains('#')));
+  });
+
+  testWidgets('the menu of the summary does not look like the menu of the meeting', (tester) async {
+    save(write());
+    await show(tester);
+    final menu = find.byTooltip('Summary options');
+    expect(find.descendant(of: menu, matching: find.byIcon(Icons.tune)), findsOneWidget);
+    expect(find.descendant(of: menu, matching: find.byIcon(Icons.more_vert)), findsNothing);
+    await tester.tap(menu);
+    await tester.pumpAndSettle();
+    expect(find.text('Write it again'), findsOneWidget);
   });
 
   testWidgets('a summary written by a model waits for a request after the transcript changed', (tester) async {
@@ -523,7 +534,7 @@ void main() {
     expect(find.text('Keep'), findsNothing);
     expect(find.text('Add'), findsNothing);
     expect(tester.widgetList<Checkbox>(find.byType(Checkbox)).map((box) => box.onChanged), everyElement(isNull));
-    expect(find.text('Copy'), findsOneWidget);
+    expect(find.text('Copy summary'), findsOneWidget);
   });
 
   for (final (name, size, text, dark) in [

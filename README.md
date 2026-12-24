@@ -61,8 +61,9 @@ recurring topics and keeps your own titles.
 The follow-ups it finds are suggestions, with who and by when if that was said. **Keep** the ones that
 matter and they get a checkbox; **Remove** the others. The pencil corrects one and keeps it. A kept
 line's ⋮ menu rewords or removes it, and **Add** adds your own. What you changed, ticked or removed
-stays that way when the summary is written again. **Copy** gives plain text for an e-mail. The ⋮ menu
-across from it writes the summary again, also for a check-in, troubleshooting or training.
+stays that way when the summary is written again. **Copy summary** gives plain text for an e-mail.
+**Summary options**, the button with the sliders across from it, writes the summary again, also for a
+check-in, troubleshooting or training.
 
 **Follow-ups of all meetings.** **Follow-ups** under the search box lists what is still open (Overdue,
 This week, Later, No date), then Suggested and Done from the last 30 days. Choose a person to see only
@@ -306,8 +307,8 @@ The summary needs no language model. If you have one in [Ollama](https://ollama.
 computer, it can write a fuller summary, starting with a few sentences on what the meeting was about.
 A summary offers this by itself when it finds a suitable model. Otherwise choose one under
 **Summary settings…** in the main menu, then press **Write with gpt-oss 20b** (or whichever you chose) on a
-summary, or turn on **Write one after every transcript**. **Use the quick summary** in the summary's
-⋮ menu goes back to the app's own, the only one on phones and tablets.
+summary, or turn on **Write one after every transcript**. **Use the quick summary** under **Summary
+options** goes back to the app's own, the only one on phones and tablets.
 
 It takes a few minutes, much longer without a graphics card. The app suggests a model of 8 to 30 GB,
 such as `gpt-oss:20b`, and that much memory has to be free. You can keep working meanwhile. A

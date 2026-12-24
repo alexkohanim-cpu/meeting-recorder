@@ -387,7 +387,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
         ),
       );
     } catch (_) {
-      say('Sharing did not open. Use Copy instead.');
+      say('Sharing did not open. Use Copy summary instead.');
     }
   }
 
@@ -477,7 +477,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
                   if (current != null)
                     OutlinedButton.icon(
                       icon: const Icon(Icons.copy, size: 18),
-                      label: const Text('Copy'),
+                      label: const Text('Copy summary'),
                       onPressed: copy,
                     ),
                   if (current != null && onMobile)
@@ -506,6 +506,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
             ),
             PopupMenuButton<VoidCallback>(
               tooltip: 'Summary options',
+              icon: const Icon(Icons.tune), // the meeting's own ⋮ menu is right above it
               onSelected: (action) => action(),
               itemBuilder: (_) => [
                 PopupMenuItem(
