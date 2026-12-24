@@ -4,11 +4,15 @@ import 'library_index.dart';
 /// A meeting a search found, with the sentence that has the words (null when only its title, people
 /// or date do).
 class SearchHit {
-  const SearchHit(this.entry, {this.text, this.seconds, this.speaker});
+  const SearchHit(this.entry, {this.text, this.seconds, this.speaker, this.found});
   final LibraryEntry entry;
   final String? text;
   final double? seconds; // when it was said; null for a line of the summary
   final String? speaker;
+
+  /// The words as they were said, from the first one looked for to the last: "room needs a projector"
+  /// for "room projector", so the transcript can open at this very place.
+  final String? found;
 }
 
 List<String> searchWords(String query) =>
@@ -52,6 +56,24 @@ SearchHit? findIn(LibraryEntry entry, List<String> words) {
   }
   return SearchHit(entry,
       text: sentence,
+      found: _span(sentence, words),
       seconds: (best['start'] as num?)?.toDouble(),
       speaker: entry.people.isEmpty ? null : m.nameOf((best['spk'] as num).toInt()));
+}
+
+String _span(String sentence, List<String> words) {
+  final lower = sentence.toLowerCase(), phrase = words.join(' ');
+  if (lower.length != sentence.length) return phrase;
+  var from = lower.indexOf(phrase), to = from + phrase.length;
+  if (from < 0) {
+    from = sentence.length;
+    to = 0;
+    for (final word in words) {
+      final at = lower.indexOf(word);
+      if (at < 0) continue;
+      if (at < from) from = at;
+      if (at + word.length > to) to = at + word.length;
+    }
+  }
+  return sentence.substring(from, to);
 }
