@@ -40,7 +40,8 @@ rid charge per itself themselves ourselves yourselves yourself himself herself a
 against onto upon near old cheap cheaper faster slower tiny similar bye goodbye correctly hearing speaking comfortable exciting excited impossible technical simple simply single slash dot
 dash com www http minus equals plus percent dollars bucks monday tuesday wednesday thursday friday saturday sunday
 january february march april june july august september october november december folks dude bro ladies gentlemen
-hmm mhm uhh umm ooh aha haha lol god side
+hmm mhm uhh umm ooh aha haha lol god side red green blue yellow orange purple black white light dark achieving pieces
+turns gig girl girls boy boys guy lady eat offering
 '''
         .split(_whiteSpace)
         .toSet();
@@ -48,8 +49,8 @@ hmm mhm uhh umm ooh aha haha lol god side
 // Subjects that need company: "class list" says less than "lab schedule".
 final _broad =
     '''
-account area board book box business class classes code computer data date dates details document documents email emails
-file files form forms group groups home information item items kids level list lists meeting meetings message money name
+account area board book box business class classes code computer course courses data date dates details document documents email emails
+file files form forms group groups home information item items kids lecture lesson level list lists meeting meetings message money name
 names note notes office page pages paper phone process program programs project report reports room school screen section
 service space staff state student students stuff system systems teacher teachers team test tests ticket time title topic
 training website
@@ -175,14 +176,19 @@ String? _title(List<_Source> sources, List<_Phrase> phrases, List<(MeetingTopic,
     if (supportingSections.length >= 2) return _displayTitle(topic);
   }
 
+  // One that names a part of the meeting is typical of it, not only frequent.
+  final titles = {for (final (_, phrase) in topics) phrase};
+  final long = sources.length >= 50;
+  int turns(_Phrase phrase) => {for (final i in phrase.at) sources[i].turn}.length;
   double worth(_Phrase phrase) {
     final parts = {for (final i in phrase.at) section(sources[i])};
     if (useCoverage && !parts.any((part) => part > 0)) return 0;
+    // Said in one breath, or a broad word now and then: the day says more than such a title.
+    if (long && turns(phrase) < (phrase.words.any(_broad.contains) ? 4 : 2)) return 0;
+    if (sources.length >= 150 && turns(phrase) < 3 && parts.length < 2 && !titles.contains(phrase)) return 0;
     return math.sqrt(phrase.at.length) * (1 + parts.length) * phrase.weight;
   }
 
-  // One that names a part of the meeting is typical of it, not only frequent.
-  final titles = {for (final (_, phrase) in topics) phrase};
   final ranked = [
     for (final phrase in phrases) (phrase, worth(phrase) * (titles.contains(phrase) ? 1.3 : 1)),
   ]..sort((a, b) {
@@ -192,10 +198,10 @@ String? _title(List<_Source> sources, List<_Phrase> phrases, List<(MeetingTopic,
   if (ranked.isEmpty || ranked.first.$2 == 0) return null;
   final first = ranked.first.$1;
   final title = _displayTitle(first.label);
-  if (sources.length < 50) return title;
+  if (!long) return title;
   for (final (other, score) in ranked.skip(1)) {
     if (score < ranked.first.$2 * .5) break;
-    if (other.at.length >= 3 && !other.words.any(first.words.contains)) return '$title · ${other.label}';
+    if (turns(other) >= 3 && !other.words.any(first.words.contains)) return '$title · ${other.label}';
   }
   return title;
 }
@@ -304,15 +310,40 @@ final _outcome = _pattern(
 );
 // A sentence that points back at the one before it cannot be read on its own.
 final _pointsBack = _pattern(
-  r"^(?:it|its|it's|that|that's|thats|this|this's|these|those|they|they're|they've|they'll|them|he|he's|she|she's|his|her|him|their|there|there's|here|here's|because|which|who|whose|where|when|then|than|or|if|as|like|what|what's|same|one|some|another|either|neither|even|also|just|not|no|yes|yeah|okay|right|i|i'm|i've|i'll|i'd|you|you're|you'll|you've|you'd|let|let's|to|for|with|of|in case|sorry|thank|thanks|hey|hi|hello|good|great|nice|wow|oh|ah|well|sometimes|maybe|both|currently|definitely|hopefully|should|partially|keep|don't|do|does|did|on that|at that|after (?:all )?that|in the meantime|based off|ourselves|similar|whenever|in between|between these|cause|more|most of|a lot of|lots|my|your|old|based|mine|was|were|needs?|trying|sure|lastly|the first time|the question is|the best way)\b",
+  r"^(?:it|its|it's|that|that's|thats|this|this's|these|those|they|they're|they've|they'll|them|he|he's|she|she's|his|her|him|their|there|there's|here|here's|because|which|who|whose|where|when|then|than|or|if|as|like|what|what's|same|one|some|another|either|neither|even|also|just|not|no|yes|yeah|okay|right|i|i'm|i've|i'll|i'd|you|you're|you'll|you've|you'd|let|let's|to|for|with|of|in case|sorry|thank|thanks|hey|hi|hello|good|great|nice|wow|oh|ah|well|sometimes|maybe|both|currently|definitely|hopefully|should|partially|keep|don't|do|does|did|on that|at that|after (?:all )?that|in the meantime|based off|ourselves|similar|whenever|in between|between these|cause|more|most of|a lot of|lots|my|your|old|based|mine|was|were|needs?|trying|sure|lastly|the first time|the question is|the best way|how|still|depending|instead|out of|did|track|kind of|sort of|so|is|are|could|would|has|have|had|at least|looks?|the reason (?:why )?i)\b",
 );
 // Starts with what it is about: "The van", "Our budget", "Riley needs".
 final _namesSubject = RegExp(
   r"^(?:(?:The|A|An|Our|We|We've|We're|Every|Each|All|Students|People|Staff|Teachers) |[A-Z][\w'-]+(?: [\w-]+){0,2} (?:is|are|was|has|have|needs?|will|can|starts?|ends?|costs?|goes|must)\b)",
 );
 final _hasVerb = _pattern(
-  r"\b(?:is|are|was|were|has|have|had|will|won't|can|can't|could|should|would|must|needs?|does|did|do|don't|doesn't|wants?|starts?|costs?|goes|gets?|makes?|takes?|works?|\w+ed)\b|'(?:s|re|ve|ll)\b",
+  r"\b(?:is|are|was|were|has|have|had|will|won't|can|can't|could|should|would|must|needs?|does|did|do|don't|doesn't|wants?|starts?|costs?|goes|gets?|makes?|takes?|works?|\w+ed)\b|'(?:re|ve|ll)\b|\b(?:it|that|he|she|there|what|who|where|here|how|let)'s\b|'s (?:going|gonna|not|been|\w+ing)\b",
 );
+// What someone still wants to know a week later: how much and when, what has to happen, what went wrong.
+final _figure = _pattern(
+  r"\$ ?\d|\b(?:costs?|fees?|owes?|budget|price|refund\w*)\b|\b(?:\d[\d,.:]*|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|ninety|hundred|thousand)\b(?:%| percent\b|(?:-| )[a-z]{3,})|\b(?:january|february|march|april|june|july|august|september|october|november|december|mondays?|tuesdays?|wednesdays?|thursdays?|fridays?|saturdays?|sundays?|(?:next|every|per|once a|twice a) (?:day|week|month|year|quarter|semester))\b",
+);
+final _rule = _pattern(
+  r"\b(?:must|ability to|requires?|required|requirements?|needs? to|ha(?:s|ve) to|should|not allowed|allowed|maximum|minimum|at least|at most|no longer|instead of|eligible|responsible|officially|policy|rule|deadline|due|only|starting|from now on|not going to|never going to|won't|can't|cannot|the (?:first|next|last) step|recommend\w*|the best|the most|cheaper|faster)\b",
+);
+final _trouble = _pattern(
+  r"\b(?:problems?|issues?|risks?|because|so that|the reason|due to|broken|fail\w*|missing|wrong|mistakes?|errors?|lost|losing|delayed|too (?:many|much|few|late|slow|long|expensive)|not (?:enough|working|ready|pulling|showing|syncing)|doesn't|didn't|isn't|aren't|laggy|slow|complain\w*|worried|audit\w*|fixed|solved|saves?|improve[sd]?)\b",
+);
+// Talk that is over once it is said: a joke, a scene acted out, a greeting, what happens next on the screen.
+final _chatter = _pattern(
+  r"\b(?:or whatever|and whatnot|whatnot|kind of thing|and all that|or something|hey|wow|oh|haha|lol|sorry|i don't know|i'm not sure|joke|joking|kidding|funny|hilarious|damn|hell|crap|piss\w*|party|birthday|weekend|today's (?:agenda|topic|word)|yesterday's|good (?:morning|afternoon|evening)|welcome (?:back|to)|raise your hand|let's say|say like|i'm like|be like|was like|were like|sassy|blah|of them)\b|, say\b|\b(?:because of|like|about|with|for) (?:that|this|it)[.!]?$|^(?:a|an|the|some) \w+ (?:walks|comes|brings|calls|shows|sits|goes) |\b(?:look|goes|like|no|yeah),",
+);
+final _walkthrough = _pattern(
+  r"\b(?:we're|we are|you're|i'm) (?:just |not )?(?:going to|gonna) (?:do|look|see|talk|go|start|put|type|call|say|click|open|run|have|get|take|try|learn|cover|be|add|walk|show)\b|\bwe'll (?:do|look|see|talk|go|start|have|get|take|try)\b",
+);
+// Two sentences the speech model ran together.
+final _joined = RegExp(r"[a-z,] (?:It|It's|We|We're|Yeah|Yes|No|Okay|Alright|So|And|But|They|The|This|That|You|If|For|To|Do|He|She|There|Is|Are|Should|Technically)\b");
+final _startsLow = _pattern(r"^(?:\w+ing (?:the|a|an|it|this|that|these|those|our|your|my|their|all|some|by)\b|having\b|once\b|since\b|before\b|after\b|see\b|kinda\b|typically\b|in the mix\b|interesting\b|credit to\b|people\b|everybody\b|probably\b|automatically\b)");
+final _hedged = _pattern(
+  r"\b(?:sort of|kind of|some kind|a little bit|i guess|pretty much|type of|whatever|super|you guys|(?<!(?:look|looks|looked|feel|feels|sound|sounds|seem|seems|is|are|something|act) )like (?:a|an|the|they|we|you|it|this|that|table|ten|\d+))\b|^(?:\w+ ){0,3}(?:these|those)\b",
+);
+final _somebody = _pattern(r"\b(?:he|she|him|her|he's|she's|i|i'm|i've|i'll|i'd|me)\b");
+final _story = _pattern(r"\b(?:used to|we had|we've had|they had|back then|back when|one time|the other day|last time|years ago|remember)\b");
 final _loose = _pattern(
   r"\b(?:you know|i mean|kind of|sort of|like,|uh|um|whatever|stuff|thing|things|blah|gonna|wanna|or something|and everything|right here|over here|this one|that one|he|she|i|i'm|i'll|it|that|this|they|them|my|me|you|your|like|just|really|yeah|exactly|here|there|crazy)\b",
 );
@@ -328,7 +359,7 @@ final _loose = _pattern(
 
 double _reads(_Source source, String line, Map<String, int> frequency, bool short) {
   final length = line.split(_whiteSpace).length;
-  if (length > 38 || length < (short ? 4 : 7) || _pointsBack.hasMatch(line)) return 0;
+  if (length > 34 || length < (short ? 4 : 7) || _pointsBack.hasMatch(line) || _chatter.hasMatch(line) || _joined.hasMatch(line)) return 0;
   final subjects = source.terms.where((word) => !_vague.contains(word)).toList();
   if (subjects.length < 2) return 0;
   var weight = 0.0;
@@ -340,8 +371,15 @@ double _reads(_Source source, String line, Map<String, int> frequency, bool shor
   if (_namesSubject.hasMatch(line)) weight *= 1.5;
   if (_rationale.hasMatch(line)) weight *= 1.15;
   if (_blocker.hasMatch(line) || _progress.hasMatch(line) || _symptom.hasMatch(line)) weight *= 1.2;
+  final telling = [_figure, _rule, _trouble].where((sign) => sign.hasMatch(line)).length;
+  weight *= const [.5, 1.2, 1.5, 1.7][telling];
+  if (_startsLow.hasMatch(line)) weight *= .5;
+  if (_somebody.hasMatch(line)) weight *= .6;
+  if (_hedged.hasMatch(line)) weight *= .6;
+  if (_showing.hasMatch(line) || _walkthrough.hasMatch(line)) weight *= .4;
+  if (_story.hasMatch(line)) weight *= .6;
   if (_conditional.hasMatch(line)) weight *= .6;
-  if (!_hasVerb.hasMatch(line)) weight *= .5; // a list or a scrap, not a statement
+  if (!_hasVerb.hasMatch(line)) weight *= .3; // a list or a scrap, not a statement
   if (!RegExp(r'[.!]$').hasMatch(line)) weight *= .6; // cut off in the middle
   return weight / (1 + 2.5 * _loose.allMatches(line).length / length) * (length > 28 ? .7 : 1);
 }
@@ -355,35 +393,43 @@ String? _keySentence(List<_Source> sources, int from, int to, Map<String, int> f
     final source = sources[i];
     if (source.text.length > 160 || !about.any(source.terms.contains)) continue;
     final (score, line) = _standing(source, frequency);
-    if (score > most && (_namesSubject.hasMatch(line) || _outcome.hasMatch(line))) (best, most) = (line, score);
+    if (score > most && score >= _worthReading * .4 && (_namesSubject.hasMatch(line) || _outcome.hasMatch(line))) (best, most) = (line, score);
   }
   return best;
 }
 
-/// Three to six sentences that make sense alone, spread over the meeting.
-List<_Source> _keyPoints(List<_Source> pool, Map<String, int> frequency, int most) {
+/// The sentences worth reading a week later, at most [most], from all over the meeting. A meeting that
+/// has only two gets two: a weak line hides the good ones.
+List<_Source> _keyPoints(List<_Source> pool, Map<String, int> frequency, int most, {bool alone = false}) {
   if (pool.isEmpty) return const [];
   final start = pool.first.start;
   final span = pool.last.start - start;
   final int sections = span <= 0 ? most : (span / 480).ceil().clamp(math.min(3, most), most).toInt();
   final short = pool.length <= 6;
-  final best = List<(_Source, double)?>.filled(sections, null);
-  final used = <String>{};
-  var section = 0;
-  void take() {
-    if (best[section] case (final source, _)) used.addAll(source.terms);
-  }
-
+  // Words come back less in a short talk, so its best sentences score lower.
+  final enough = short ? 0.0 : _worthReading * math.min(1, math.sqrt(pool.length / 80));
+  final ranked = <(int, int, double)>[];
   for (final (i, source) in pool.indexed) {
-    final offset = span > 0 ? (source.start - start) / span : i / pool.length;
-    final here = (offset * sections).floor().clamp(0, sections - 1);
-    if (here != section) {
-      take();
-      section = here;
-    }
-    if (used.containsAll(source.terms)) continue;
     final (score, _) = _standing(source, frequency, short: short);
-    if (score > (best[here]?.$2 ?? 0)) best[here] = (source, score);
+    // Two weaker ones are still better than an empty summary.
+    if (score <= enough * (alone ? .35 : .65)) continue;
+    final offset = span > 0 ? (source.start - start) / span : i / pool.length;
+    ranked.add((i, (offset * sections).floor().clamp(0, sections - 1), score));
   }
-  return [for (final found in best) ?found?.$1];
+  ranked.sort((a, b) {
+    final order = b.$3.compareTo(a.$3);
+    return order != 0 ? order : a.$1.compareTo(b.$1);
+  });
+  final picked = <int>[];
+  final from = List.filled(sections, 0);
+  for (final (i, section, score) in ranked) {
+    if (picked.length == sections || score < enough && picked.length >= 2) break;
+    final terms = pool[i].terms;
+    if (from[section] == 2 || picked.any((other) => terms.intersection(pool[other].terms).length * 2 > terms.length)) continue;
+    from[section]++;
+    picked.add(i);
+  }
+  return [for (final i in picked..sort()) pool[i]];
 }
+
+const _worthReading = 3.0;

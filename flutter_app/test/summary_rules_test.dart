@@ -80,15 +80,28 @@ void main() {
         "I'll tell you a story about the bakery.",
         "Every time I need to order badges, I'll email the printer.",
         "We're going to call it the garden budget.",
+        'Let me give you a tour of the garden budget.',
+        "I'm about to get the bakery trophy.",
+        "When the guests come in, I'll share the bakery menu.",
+        "I'll get a parrot.",
+        "We'll have to buy garden chairs.",
       ]) {
         expect(tasks([said]), isEmpty, reason: said);
       }
+    });
+
+    test('two people naming the next meeting is one line', () {
+      expect(lines([
+        (0, "We'll meet on December 30th at the bakery."),
+        (1, "And we need to meet on December 30th with the baker."),
+      ], MeetingNoteKind.action), hasLength(1));
     });
 
     test('a procedure read out loud is not a follow-up', () {
       const step = 'I will update the signed form.';
       expect(lines([(0, 'We are nearly done. $step')], MeetingNoteKind.action), hasLength(1));
       expect(lines([(0, 'The customer asks for a refund. $step')], MeetingNoteKind.action), isEmpty);
+      expect(lines([(0, "$step Now I click the green arrow.")], MeetingNoteKind.action), isEmpty);
     });
 
     test('someone agreeing right after makes a request count', () {
@@ -169,6 +182,9 @@ void main() {
         "We'll keep the paper badges.",
         "We'll stop the printed newsletter.",
         "We're not going to renew the parking contract.",
+        'So we moved the fair to the meadow.',
+        "We're no longer printing the newsletter.",
+        "We're going to start on Saturdays with the plant market.",
       ]) {
         expect(decisions([said]), hasLength(1), reason: said);
       }
@@ -184,6 +200,8 @@ void main() {
         "We're going to use the projector right now.",
         "Let's keep going.",
         'We have not decided on the garden room.',
+        "We'll keep the paper badges I guess.",
+        "We're going to start getting to the garden chapters.",
       ]) {
         expect(decisions([said]), isEmpty, reason: said);
       }
@@ -257,6 +275,46 @@ void main() {
     expect(points.last.start, greaterThan(960));
   });
 
+  test('two lines worth reading are better than six', () {
+    final said = [
+      'We had a ferry captain with a parrot on the harbor back then.',
+      'The harbor and the ferry and the lighthouse on the poster.',
+      'The harbor tour costs twelve dollars per person.',
+      'Having the harbor posters by the ferry window looked nice.',
+      "We're going to look at the harbor map and the ferry list.",
+      'The harbor was like wow and the ferry captain waved.',
+      'The ferry captain paints the harbor and the lighthouse.',
+      'The ferry company no longer takes cash because the booth was robbed.',
+      'Click the harbor tab and the ferry list opens on the left.',
+      'The ferry hat sits by the harbor map It was the lighthouse.',
+    ];
+    List<String> points(List<Said> talk, double step) =>
+        [for (final e in generateMeetingNotes(meeting(talk, step: step)).ofKind(MeetingNoteKind.overview)) e.text];
+    expect(points([
+      for (final (i, text) in said.indexed) ...[
+        (i % 2, text),
+        for (var j = 0; j < 9; j++) (j % 2, 'The alpha$i$j went by.'),
+      ],
+    ], 12), [said[2], said[7]]);
+    // An example acted out.
+    expect(points([(0, 'A visitor walks in at the harbor with twelve ferry tickets.')], 10), isEmpty);
+    // A one-minute recording where nothing was settled still says what it was.
+    expect(points([for (var i = 0; i < 9; i++) (0, i == 4 ? said[6] : 'The alpha$i went by.')], 7), [said[6]]);
+  });
+
+  test('something said in one breath is no title', () {
+    List<Said> talk(String again) => [
+      for (var i = 0; i < 60; i++) (i % 2, i == 20 ? 'The garlic bread is burning. $again' : 'The alpha$i went by.'),
+      (0, again.isEmpty ? 'Our garlic bread needs a new oven.' : 'Good.'),
+    ];
+    expect(generateMeetingNotes(meeting(talk('That garlic bread is black.'))).suggestedTitle, isNull);
+    expect(generateMeetingNotes(meeting(talk(''))).suggestedTitle, 'Garlic bread');
+    // Nor in a minute of a long meeting.
+    expect(generateMeetingNotes(meeting([
+      for (var i = 0; i < 160; i++) (i % 2, i == 90 ? 'The garlic bread is burning.' : i == 92 ? 'That garlic bread is black.' : 'The alpha$i went by.'),
+    ])).suggestedTitle, isNull);
+  });
+
   test('a long meeting is split into parts named after what was said', () {
     final said = long();
     final notes = generateMeetingNotes(meeting(said, step: 20));
@@ -272,6 +330,15 @@ void main() {
     expect(notes.suggestedTitle, 'The spring garden fair');
     // The same talk in under eight minutes is one part.
     expect(generateMeetingNotes(meeting(said, step: 5)).topics, isEmpty);
+  });
+
+  test('a part keeps a plain sentence about it', () {
+    const plain = {
+      'The volunteer schedule has two shifts on Saturday.': 'The volunteer schedule is on the kitchen wall.',
+      'Every volunteer schedule goes out by email in the spring.': 'Every volunteer schedule is by the kitchen door.',
+    };
+    final notes = generateMeetingNotes(meeting([for (final (who, text) in long()) (who, plain[text] ?? text)], step: 20));
+    expect(notes.topics[1].summary, contains('volunteer schedule'));
   });
 
   test('a side remark never names a part', () {

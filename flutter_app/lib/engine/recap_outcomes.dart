@@ -188,13 +188,16 @@ final _accepts = _pattern(
 );
 
 /// Whether the sentences around number [i] walk through how something goes with anyone ("the customer
-/// calls, I will review the form"), not what somebody will do after this meeting.
+/// calls, I will review the form") or show it on the screen, not what somebody will do after this meeting.
 bool _inProcedure(List<_Source> sources, int i) {
   for (var j = math.max(0, i - 2); j <= math.min(sources.length - 1, i + 2); j++) {
-    if (sources[j].turn == sources[i].turn && _anyone.hasMatch(sources[j].text)) return true;
+    if (sources[j].turn != sources[i].turn) continue;
+    if (_anyone.hasMatch(sources[j].text) || (j - i).abs() < 2 && _clicking.hasMatch(sources[j].text)) return true;
   }
   return false;
 }
+
+final _clicking = _pattern(r"\b(?:click|clicking|scroll|drop-?down|hit (?:save|send|submit|enter|next))\b");
 
 /// The task in a sentence, or null when it has none worth writing down. Precision first: talk about
 /// the meeting itself, advice, stories and "what if" stay in the transcript.
@@ -279,6 +282,12 @@ _Task? _judge(_Source source, String text, _Talk talk, RegExpMatch match) {
   if (reply != null && source.rest <= 6 && _accepts.hasMatch(reply)) score += request ? 1.4 : 1;
 
   if (_showing.hasMatch(text)) score -= 2.5;
+  // "Let me give you the worst case", "I'm about to get the ball": happening while it is said.
+  if (due == null && (lead.startsWith("i'm about to") || lead.startsWith('let me') && _tellsNow.hasMatch(verb))) score -= 1.5;
+  // "When they come in, I'll give them the form": what always happens.
+  if (due == null && _eachTime.hasMatch(before)) score -= 2.5;
+  if (words.length <= 3 && due == null && !person && verb.startsWith('get ')) score -= .5;
+  if (ours && due == null && _pattern(r'^(?:pay|buy|purchase)$').hasMatch(verb)) score -= 1.2;
   if (_general.hasMatch(text)) score -= 1.8;
   if (_conditional.hasMatch(object)) score -= 1.2;
   if (_past.hasMatch(text)) score -= 1.2;
@@ -291,6 +300,8 @@ _Task? _judge(_Source source, String text, _Talk talk, RegExpMatch match) {
 
 // "I will meet with the student": how it goes with anyone, more often than a task.
 final _anyone = _pattern(r"\b(?:a|any|every|each|the) (?:student|customer|client|patient|user|person|employee|parent)\b");
+final _tellsNow = _pattern(r"^(?:give|tell|share|add|put|bring|get|pull|create|write|build|change|leave|print)\b");
+final _eachTime = _pattern(r"\b(?:before|when|whenever|after|once|as soon as|every) (?:we|you|they|he|she|the|a|an|somebody|someone|people|students|time|day)\b");
 final _past = _pattern(r"\b(?:yesterday|last (?:week|month|year|time|night)|already|years ago|months ago|weeks ago|earlier|had to)\b");
 final _namedSomeone = RegExp(r"\b(?:to|with|for|ask|tell|call|email|let|remind|from|give|send|contact|and) (?:Mr\.?|Mrs\.?|Ms\.?|Miss|Dr\.?)?\s*[A-Z][a-z]{2,}\b");
 
@@ -339,11 +350,11 @@ String _tidyLine(String text) {
 const _weWill =
     r"^(?:let's|we're (?:all )?(?:going to|gonna)|we are (?:all )?going to|we'll|we will|i think we'll|i think we're going to|we're not (?:going to|gonna)|we are not going to|we won't) (?:just |probably |definitely |actually |still )*";
 final _goWith = _pattern(
-  '$_weWill(?:go with|go for|use|keep (?!\\w+ing\\b)|stick with|stop|switch|move (?:it|that|this|them|the|to|our|from)|drop|get rid of|replace|do away with|require|offer|adopt|leave (?:it|that|the)|allow|accept|hold off|combine|split|limit|skip|cancel|call (?:it|that|this|those|these|them)|change|have (?:a|an|one|two|three|four|no|only)|start (?!thinking|talking|looking|going|with|from|over|here|by|off|to\\b)\\w+ing)\\b\\s*',
+  '$_weWill(?:go with|go for|use|keep (?!\\w+ing\\b)|stick with|stop|switch|move (?:it|that|this|them|the|to|our|from)|drop|get rid of|replace|do away with|require|offer|adopt|leave (?:it|that|the)|allow|accept|hold off|combine|split|limit|skip|cancel|call (?:it|that|this|those|these|them)|change|have (?:a|an|one|two|three|four|no|only)|start (?!getting|thinking|talking|looking|going|with|from|over|here|by|off|to\\b)\\w+ing)\\b\\s*',
 );
 final _refuses = _pattern(r"^(?:we're not (?:going to|gonna)|we are not going to|we won't) (?!have|get|be|go|see|say|read|know|let|need|want|talk|worry|do (?:it|that|this))\w+\s+");
 final _settledPlan = _pattern(
-  r"^(?:the plan is(?: now)?(?: going)? (?:to|that|for)|our plan is to|the final (?:choice|answer) is|we(?:'ve| have)? (?:all )?(?:agreed|decided|settled|chose|opted) (?:to|on|that|against|not|for|this|the|it|we)|we(?:'re| are) (?:going with|sticking with|getting rid of|switching to|moving to)|(?:we've|it's been|it was) decided (?:to|on|that|against|not)|from now on|(?:going|moving) forward,? we(?:'re| are|'ll| will))\b\s*",
+  r"^(?:the plan is(?: now)?(?: going)? (?:to|that|for)|our plan is to|the final (?:choice|answer) is|we(?:'ve| have)? (?:all )?(?:agreed|decided|settled|chose|opted) (?:to|on|that|against|not|for|this|the|it|we)|we(?:'re| are) (?:going with|sticking with|getting rid of|switching to|moving to)|(?:we've|it's been|it was) decided (?:to|on|that|against|not)|from now on|(?:going|moving) forward,? we(?:'re| are|'ll| will)|we(?:'ve| have)? (?:changed|renamed|switched|moved) (?:the|our|some|all|to|from)|we(?:'re| are) no longer (?=\w+ing\b)|we(?:'re| are) (?:always )?(?:going to|gonna)? ?(?:start|starting) on (?=(?:mon|tues|wednes|thurs|fri|satur|sun)days?\b))\b\s*",
 );
 
 /// How sure it is that the sentence settles something; 0 when it does not.
@@ -371,7 +382,7 @@ double _settles(String line) {
 }
 
 // A plan for today is not a choice, and a sentence that stops halfway says none.
-final _passing = _pattern(r"\b(?:today|tonight|tomorrow|right now|this (?:morning|afternoon|evening)|in a (?:bit|minute|second)|(?:as|the|a|to|of|for|and|with)[.]?$)");
+final _passing = _pattern(r"\b(?:i guess|today|tonight|tomorrow|right now|this (?:morning|afternoon|evening)|in a (?:bit|minute|second)|(?:as|the|a|to|of|for|and|with)[.]?$)");
 final _clearChoice = _pattern(r"\b(?:go with|use|keep|stick with|stop|switch|get rid of|replace|do away with|leave|adopt|cancel|drop|skip)(?: (?:it|that|the))?\s*$");
 
 final _discussing = _pattern(
@@ -515,11 +526,16 @@ Map<_Source, List<_Source>> _resolveOutcomes(
             !tasks[prior]!.mine &&
             source.voice != prior.voice &&
             source.start - prior.start < 60;
+        final verb = tasks[source]!.verb, earlierVerb = tasks[prior]!.verb;
+        final due = tasks[source]!.due;
+        final sameDay = verb == earlierVerb && due != null && due == tasks[prior]!.due;
+        // Two people naming the next meeting mean the same one.
+        final sameMeeting = sameDay && verb.startsWith('meet') && !tasks[source]!.mine && !tasks[prior]!.mine;
         if (!promised &&
+            !sameMeeting &&
             (source.voice != prior.voice || source.speaker != prior.speaker)) {
           continue;
         }
-        final verb = tasks[source]!.verb, earlierVerb = tasks[prior]!.verb;
         if (verb != earlierVerb && !(_hands.hasMatch(verb) && _hands.hasMatch(earlierVerb))) {
           continue;
         }
@@ -537,8 +553,6 @@ Map<_Source, List<_Source>> _resolveOutcomes(
             firstRecipient != nextRecipient) {
           continue;
         }
-        final due = tasks[source]!.due;
-        final sameDay = verb == earlierVerb && due != null && due == tasks[prior]!.due;
         if (!sameDay && (terms.isEmpty ||
             terms.intersection(earlier).length < 2 ||
             terms.intersection(earlier).length * 2 <

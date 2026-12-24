@@ -1062,6 +1062,7 @@ MeetingNotes generateMeetingNotes(
     found[MeetingNoteKind.overview] ?? const [],
     frequency,
     excerpts.isEmpty ? 6 : 5,
+    alone: excerpts.isEmpty,
   )) {
     addExcerpt(MeetingNoteKind.overview, point);
   }
