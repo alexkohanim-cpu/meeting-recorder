@@ -53,13 +53,36 @@ words from whichever device heard it louder, and groups speakers with both devic
 
 | What | Where |
 | --- | --- |
-| Meetings | `Documents/meeting-notes/<date>_<title>/`: `audio.wav` or `audio.flac`, `meeting.json`, `transcript.json`, `transcript.md`, `voiceprints.npz` |
+| Meetings | `Documents/meeting-notes/<date>_<title>/`: `audio.wav` or `audio.flac`, `meeting.json`, `transcript.json`, `transcript.md`, `voiceprints.npz`; while a check of who said what can be undone also `transcript-before-voice-check.json` and `voiceprints-before-voice-check.npz` |
 | Voice library | Linux `~/.local/share/meeting-recorder/voices/`, Windows `%LOCALAPPDATA%\MeetingRecorder\voices`, macOS `~/Library/Application Support/Meeting Recorder/voices`; one folder per person, one file per meeting; `staff-names.json` is the Names list. Can be moved to a synced folder |
 | Models | the same data folder's `models/` (`MEETING_MODELS` overrides) |
 | Settings | Linux `~/.config/meeting-recorder/`, Windows `%APPDATA%\MeetingRecorder`, macOS with the models |
 | Meeting sync | `.meeting-cloud-v1/` in the meetings folder, and `.meeting-cloud.json` in each synced meeting (see below) |
 
 Both apps read and write the same files, so a library made by one opens in the other.
+
+## Who said what, checked again (Flutter only)
+
+`engine/voice_check.dart` holds what a second look at the voices leaves behind. It is all in
+`transcript.json`, and apps that do not know it leave it alone:
+
+- `"hand": true` on a word: a person chose or confirmed who said it. Neither the check nor tidying
+  moves it.
+- `"voiceCheck"`: how many `stretches` and `words` moved; the open `questions` in the order to ask them
+  (`first` and `last` word, the `voice` they have, the `likely` ones best first, the `words` at stake,
+  `whole` for "is all of this voice ...?"); the `answers`, so that Back works after a restart too; and
+  `voices`, one word of each voice. When those no longer fit, an app that does not know about checks has
+  told the speakers apart again, and the check does not count any more.
+
+Nothing has to keep the questions up to date: one is open only while all its words still have its
+voice and nobody has said whose they are, which is looked up whenever the meeting is read.
+
+Before a check moves anything, `transcript.json` and `voiceprints.npz` are copied beside the originals
+(see the table above). Undo puts both back byte for byte while the transcript is as the check left it.
+Later it puts back only the speakers: names given since, corrected words and passages somebody moved
+stay, and a summary is never touched. Meeting sync sends neither copy, so another device has the
+questions but no Undo. The copies go with Undo, with the next check that moves something, and when the
+speakers are told apart anew from the sound.
 
 ## Summaries by a local model
 

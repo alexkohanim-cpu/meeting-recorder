@@ -2,7 +2,6 @@
 // rename_popup, show_voices): the same changes to transcript.json, then transcript.md is rewritten.
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' as math;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show listEquals, mergeSort;
 import 'package:flutter/services.dart';
@@ -14,6 +13,7 @@ import '../engine/pyjson.dart' show pyEquals;
 import 'package:path/path.dart' as pth;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import '../engine/voice_check.dart' show giveWords;
 import '../engine/voice_export.dart';
 import '../engine/voices.dart' as voices;
 import '../sync/voice_sync.dart';
@@ -64,27 +64,13 @@ String? moveWords(String folder, int first, int last, {int? spk, String? name, M
     List told(Iterable words) => [for (final w in words) (w['t'], w['w'])];
     if (said != null && !listEquals(told(said), told((data['words'] as List).take(last + 1).skip(first)))) return _changed;
     if (seen != null && spk != null && !_sameVoice(data, seen, spk)) return _changed;
-    reassign(data, first, last, spk: spk ?? _voiceOf(data, name!));
+    giveWords(data, first, last, spk: spk, name: name);
     writeTranscript(folder, data);
     render(folder);
     return null;
   } catch (e) {
     return plainError('The speaker was not changed.', e);
   }
-}
-
-/// Whose words are [name]'s: the voice that surely has the name, else a new one. Not a voice the app only thinks is them
-/// (engine.reassign takes that one too): should it be someone else, its next name would replace the one given here.
-int _voiceOf(Map<String, dynamic> data, String name) {
-  Map table(String key) => (data[key] ??= <String, dynamic>{}) as Map;
-  final names = table('names');
-  for (final MapEntry(key: spk, value: theirs) in names.entries) {
-    final sure = !table('guessed').containsKey(spk) || (data['automaticNames'] as Map?)?[spk] == theirs;
-    if (sure && _plain(theirs as String) == _plain(name)) return int.parse(spk as String);
-  }
-  final spk = 1 + (data['words'] as List).fold<int>(0, (most, w) => math.max(most, (w['spk'] as num).toInt()));
-  names['$spk'] = name;
-  return spk;
 }
 
 /// Runs [change] (renameSpeaker, moveWords) on the meeting in [folder]. Returns its error, or how to undo it, which

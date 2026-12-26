@@ -20,7 +20,6 @@ import 'plain_error.dart';
 import 'recognizer.dart';
 import 'speakers.dart' as spk;
 import 'transcript.dart';
-import 'voices.dart' as voices;
 import 'wav_writer.dart';
 
 const hop = 160; // 10 ms loudness frames for alignment
@@ -290,7 +289,7 @@ List<Map<String, dynamic>> fuseWords(List<Map<String, dynamic>> wordsA, List<Map
 
   final out = [
     for (final w in wordsA)
-      if (!pick(w)) Map<String, dynamic>.of(w),
+      if (!pick(w)) Map<String, dynamic>.of(w)..remove('hand'), // everybody is told apart anew (see voice_check.dart)
     for (final w in wordsB)
       if (pick(w)) Map<String, dynamic>.of(w),
   ];
@@ -329,6 +328,15 @@ List<Float64List> seatPrints(List<Float64List> pa, List<Float64List> pb, Float64
 /// combine.features (MODE "seat"): the vectors to group and the grouping threshold.
 (List<Float64List>, double) features(List<Float64List> pa, List<Float64List> pb, Float64List la, Float64List lb) =>
     (seatPrints(pa, pb, la, lb), spk.threshold * 2 / (2 + seatWeight) * seatLooser);
+
+/// What the second look at the voices hears: both devices, half each. Where one of them has no sound, because it was
+/// started later or stopped earlier, the other counts for both: silence sounds the same whoever is talking.
+List<Float64List> bothPrints(List<Float64List> pa, List<Float64List> pb, Float64List la, Float64List lb) {
+  const silent = -90.0; // dB; the quietest room is above -70
+  return [
+    for (var i = 0; i < la.length; i++) _unit([...(la[i] > silent ? pa : pb)[i], ...(lb[i] > silent ? pb : pa)[i]]),
+  ];
+}
 
 /// The first half of engine.combine, on the app's main isolate (the system decoders answer there):
 /// [second] (any recording, or a phone's .zip download) as raw 16 kHz samples in [folder]/second.raw.
@@ -401,22 +409,19 @@ void combineMeeting(String folder, String raw, String name, String models, {int 
   ];
   final ws = [for (final w in words) Word((w['t'] as num).toDouble(), (w['end'] as num).toDouble(), w['w'] as String)];
   final voice = spk.voiceModelPath(models);
-  final (pa, spans) = spk.embed(Ready(normalize(a)), ws, voice, threads: threads,
+  final (pa, windows) = spk.embed(Ready(normalize(a)), ws, voice, threads: threads,
       progress: (_, f) => report?.call('Telling speakers apart', 0.82 + f * 0.07));
   final (pb, _) = spk.embed(Ready(normalize(b2)), ws, voice, threads: threads,
       progress: (_, f) => report?.call('Telling speakers apart', 0.89 + f * 0.07));
+  final spans = spk.spokenSpans(ws);
   final la = levelDb(a, spans), lb = levelDb(b2, spans);
   final (x, cut) = features(pa, pb, la, lb);
-  final found = spk.perWord(ws, spans, spk.group(x, spans, people: people, cut: cut));
+  final found = spk.perWord(ws, windows, spk.group(x, windows, people: people, cut: cut));
   final number = <int, int>{};
   for (var i = 0; i < words.length; i++) {
     words[i]['spk'] = number.putIfAbsent(found[i], () => number.length);
   }
-  tidyWords(words);
-  final segments = segmentsOfWords(words);
   final prints = [for (var i = 0; i < spans.length; i++) la[i] >= lb[i] ? pa[i] : pb[i]];
-  voices.savePrints(folder, printsOf(spk.Speakers(const [], prints, spans)));
-  final pr = voices.loadPrints(folder)!; // recognise from the prints as saved, as suggest and learn do
   // names typed before follow the voice that has most of their words (matched by time)
   final guessedOld = (old['guessed'] as Map?) ?? {};
   final typed = {
@@ -453,12 +458,9 @@ void combineMeeting(String folder, String raw, String name, String models, {int 
       }
     }
   }
-  final foundVoices = voices.voicesIn(words, pr);
-  final unnamed = {for (final e in foundVoices.entries) if (!names.containsKey('${e.key}')) e.key: e.value};
-  final automatic = <String, String>{};
-  final (named, guessed) = withGuesses(names, voices.recognize(unnamed, automatic: automatic, meeting: p.basename(folder), skipNames: names.values.cast<String>()));
   final model = '${(old['model'] as String?) ?? asrName}+second-recording';
-  saveReading(folder, a.length / 16000, words, segments, named, model, guessed, automatic);
+  saveSpeakers(folder, words, spk.Speakers(const [], prints, spans),
+      seconds: a.length / 16000, model: model, typed: names, people: people, heard: bothPrints(pa, pb, la, lb), report: report);
   report?.call('Finding introductions', 0.99);
   introduce(folder);
   render(folder);

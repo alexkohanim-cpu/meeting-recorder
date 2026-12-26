@@ -197,9 +197,10 @@ List<String> introduce(String folder, {String? lib}) {
 // ---------------------------------------------------------------- short bits
 
 /// engine.tidy_words: give one- and two-word scraps back to the person talking on both sides.
-/// Returns how many scraps moved.
+/// Returns how many scraps moved. One that a person gave to somebody (Flutter only, see voice_check.dart) stays there.
 int tidyWords(List words) {
-  final moves = tidyMoves(words, turnsOf(words), turnWords(words));
+  final moves = tidyMoves(words, turnsOf(words), turnWords(words))
+    ..removeWhere((move) => words.getRange(move.$1, move.$2 + 1).any((w) => (w as Map)['hand'] == true));
   for (final (first, last, spk) in moves) {
     for (var i = first; i <= last; i++) {
       (words[i] as Map)['spk'] = spk;
@@ -269,11 +270,12 @@ int reassign(Map<String, dynamic> data, int first, int last, {int? spk, String? 
     (words[i] as Map)['spk'] = spk;
   }
   final left = {for (final w in words) ((w as Map)['spk'] as num?)?.toInt()};
-  for (final table in [names, guessed, _setDefault(data, 'introduced'), ?data['automaticNames'] as Map?]) {
+  for (final table in [names, guessed, _setDefault(data, 'introduced')]) {
     table.removeWhere((s, _) => !left.contains(int.parse(s))); // a speaker with no words left is gone
   }
   data['turns'] = turnsOf(words);
   data['segments'] = segmentsOfWords(words);
+  data.remove('automaticNames'); // The speaker boundaries changed.
   data['edited'] = true; // Redo speakers would replace these fixes
   return spk!;
 }

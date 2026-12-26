@@ -714,6 +714,18 @@ void main() {
     }
   });
 
+  test('correcting one passage leaves the names the app is certain of as they are', () {
+    final folder = _meeting([..._said, (3, 'Yes.')],
+        names: {'0': 'Riley Chen', '1': 'Sam Park', '3': 'Jordan Lee'},
+        guessed: {'1': .9, '3': .9}, automatic: {'1': 'Sam Park', '3': 'Jordan Lee'});
+    expect([for (final spk in [0, 1, 2, 3]) shownName(readMeeting(folder)!, spk)], ['Riley Chen', 'Sam Park', 'Speaker 3', 'Jordan Lee']);
+    expect(moveWords(folder.path, 0, 5, spk: 1), isNull);
+    expect(shownName(readMeeting(folder)!, 1), 'Sam Park');
+    final last = readTranscript(folder.path)['words'].length - 1 as int;
+    expect(moveWords(folder.path, last, last, spk: 0), isNull); // all that voice 3 said
+    expect(readTranscript(folder.path)['automaticNames'], {'1': 'Sam Park'});
+  });
+
   group('Undo', () {
     test('keeps a title given since, and says so when the speakers were changed again', () {
       final folder = _meeting(_said, names: {'0': 'Riley Chen'});

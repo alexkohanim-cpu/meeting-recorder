@@ -29,7 +29,8 @@ FIXTURES = ("flutter_app/test/fixtures/", "tests/fixtures/")
 MEDIA = {".wav", ".flac", ".m4a", ".mp3", ".ogg", ".opus", ".aac", ".wma", ".webm", ".mp4", ".mkv", ".3gp",
          ".amr", ".npz", ".npy", ".onnx", ".raw", ".pcm"}
 PRIVATE_FILES = {"transcript.json", "transcript.md", "meeting.json", "staff-names.json", "person.json",
-                 "voiceprints.npz", "transcript-before-tidy.json", "transcript-before-combine.json"}
+                 "voiceprints.npz", "transcript-before-tidy.json", "transcript-before-combine.json",
+                 "transcript-before-voice-check.json"}
 MAX_BYTES = 5 * 1024 * 1024
 ALLOWED_MAIL = re.compile(r"@(example\.(com|org|net)|localhost|users\.noreply\.github\.com|anthropic\.com)$", re.I)
 PATTERNS = [
