@@ -8,6 +8,7 @@ import '../engine/library.dart' show clock;
 import '../engine/library_index.dart';
 import '../engine/library_search.dart';
 import 'library_search.dart';
+import 'voice_questions.dart' show checkingVoices;
 
 class MeetingList extends StatefulWidget {
   const MeetingList({
@@ -168,7 +169,7 @@ class MeetingRow extends StatelessWidget {
     final (status, color) = elapsed != null
         ? ('Recording', scheme.error)
         : job != null
-            ? ('Transcribing ${(job!.fraction * 100).round()}%', scheme.tertiary)
+            ? ('${job!.stage == checkingVoices ? 'Checking' : 'Transcribing'} ${(job!.fraction * 100).round()}%', scheme.tertiary)
             : m.working != null
                 ? (m.working == 'speakers' ? 'Redoing speakers…' : 'Transcribing…', scheme.tertiary)
                 : entry.ready

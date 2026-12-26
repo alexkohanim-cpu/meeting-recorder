@@ -12,6 +12,7 @@ Future<void> showShortcuts(BuildContext context) {
       ('Space', 'Play or pause'),
       ('← →', 'Back or forward 10 seconds'),
     ],
+    'In “Who says this?”': [('1 to 9', 'Choose that answer'), ('Space', 'Play it again')],
     'While recording': [(markKeys, 'Mark this moment'), ('Enter', 'Add the note you typed')],
   };
   return showDialog<void>(
