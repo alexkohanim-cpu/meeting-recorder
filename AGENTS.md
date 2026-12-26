@@ -23,7 +23,8 @@ The whole stack, folder by folder: `docs/ARCHITECTURE.md`. Releases: `docs/RELEA
    blocks every name in their own voice library and Names list. Never bypass the hook
    (`--no-verify`) and never weaken the check to make a commit pass: change the commit.
 2. **Local by default.** Network access is limited to model downloads and explicitly enabled
-   voice or meeting sync to the user's own cloud account. No analytics, telemetry or cloud transcription.
+   voice or meeting sync to the user's own cloud account, and reading the calendars the user added
+   (links are secrets: never in logs, errors, meeting files or sync). No analytics, telemetry or cloud transcription.
 3. **Engine parity.** Changing how words, speakers or names come out means changing the Python
    reference and the Dart port together, with tests on both sides showing the same result (see
    "Changing the engine" in `CONTRIBUTING.md`), or recording the change as Flutter-only in

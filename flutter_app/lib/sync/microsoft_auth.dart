@@ -10,23 +10,33 @@ import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:url_launcher/url_launcher.dart';
+import '../engine/plain_error.dart';
 import '../engine/voices.dart' show Places;
 import 'microsoft_config.dart';
 import 'web_auth.dart';
 
 const _authority = 'https://login.microsoftonline.com/common/oauth2/v2.0';
-const _scopes = 'Files.ReadWrite.AppFolder offline_access User.Read openid profile email';
 
 class MicrosoftAuth {
-  MicrosoftAuth._();
-  static final instance = MicrosoftAuth._();
+  MicrosoftAuth._(this._scopes, this._needs, this._file, this._what);
+
+  /// OneDrive for sync: the app's own folder and nothing else.
+  static final instance = MicrosoftAuth._(
+      'Files.ReadWrite.AppFolder offline_access User.Read openid profile email', 'files.readwrite.appfolder', 'onedrive.json', 'OneDrive');
+
+  /// The Outlook calendar, to read only. Asked for on its own, when somebody turns it on: signing in to
+  /// OneDrive never mentions a calendar, and turning one off leaves the other as it was.
+  static final calendar = MicrosoftAuth._(
+      'https://graph.microsoft.com/Calendars.Read offline_access User.Read openid profile email', 'calendars.read', 'outlook-calendar.json', 'Outlook');
+
+  final String _scopes, _needs, _file, _what;
 
   String? _access;
   DateTime _expires = DateTime(0);
   String? email;
 
   static bool get available => microsoftClientId.isNotEmpty;
-  File get _store => File(p.join(Places.configDir, 'onedrive.json'));
+  File get _store => File(p.join(Places.configDir, _file));
 
   static String get _mobileRedirect =>
       Platform.isIOS ? 'msauth.com.alexkohanim.meetingRecorder://auth' : 'com.alexkohanim.meetingrecorder://auth';
@@ -85,7 +95,9 @@ class MicrosoftAuth {
       }
     }
     if (answer['state'] != state || answer['code'] == null) {
-      throw StateError(answer['error_description'] ?? answer['error'] ?? 'Sign-in did not finish.');
+      final said = answer['error_description'] ?? answer['error'];
+      if (blockedByWork(said)) throw PlainError(_blocked);
+      throw StateError(said ?? 'Sign-in did not finish.');
     }
     await _token({
       'grant_type': 'authorization_code',
@@ -105,7 +117,7 @@ class MicrosoftAuth {
   Future<String> token({bool refresh = false}) async {
     if (!refresh && _access != null && DateTime.now().isBefore(_expires)) return _access!;
     final refreshToken = _saved()?['refresh_token'] as String?;
-    if (refreshToken == null) throw StateError('Not signed in to OneDrive.');
+    if (refreshToken == null) throw StateError('Not signed in to $_what.');
     await _token({'grant_type': 'refresh_token', 'refresh_token': refreshToken, 'scope': _scopes});
     return _access!;
   }
@@ -116,12 +128,13 @@ class MicrosoftAuth {
     if (res.statusCode != 200) {
       if (j['error'] == 'invalid_grant' && form['grant_type'] == 'refresh_token') {
         await signOut();
-        throw StateError('OneDrive needs you to sign in again.');
+        throw PlainError('$_what needs you to sign in again.');
       }
+      if (blockedByWork('${j['error_description']}')) throw PlainError(_blocked);
       throw StateError('Microsoft sign-in failed: ${j['error_description'] ?? j['error'] ?? res.statusCode}');
     }
-    if (!'${j['scope'] ?? ''}'.toLowerCase().contains('files.readwrite.appfolder')) {
-      throw StateError('OneDrive access was not allowed. Sign in again and accept the permission request.');
+    if (!'${j['scope'] ?? ''}'.toLowerCase().contains(_needs)) {
+      throw PlainError('$_what access was not allowed. Sign in again and accept the permission request.');
     }
     _access = j['access_token'] as String;
     _expires = DateTime.now().add(Duration(seconds: (j['expires_in'] as num).toInt() - 60));
@@ -138,6 +151,13 @@ class MicrosoftAuth {
       return null;
     }
   }
+
+  String get _blocked => 'Your school or work does not let this app use $_what. '
+      'Ask the people who manage your account to allow it${_what == 'Outlook' ? ', or add your calendar with a link' : ''}.';
+
+  /// Microsoft's answers when only an administrator may allow an app.
+  static bool blockedByWork(String? answer) =>
+      answer != null && RegExp(r'AADSTS(?:65001|65005|90094|90093|90095|50105|700016|53003|530\d\d)\b|admin(?:istrator)?[ _](?:consent|approval)', caseSensitive: false).hasMatch(answer);
 
   static String? _emailOf(String? idToken) {
     if (idToken == null) return null;

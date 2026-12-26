@@ -5,6 +5,7 @@ import 'dart:isolate';
 import 'package:path/path.dart' as p;
 import 'audio.dart';
 import 'meeting_metadata.dart';
+import 'title_hint.dart' show titleHintKey;
 import 'voice_check.dart';
 
 /// One meeting as its files were when it was read. The library replaces the object when a file changes,
@@ -195,6 +196,14 @@ String defaultTitle(String folderName, DateTime started) {
   return 'Meeting ${months[started.month - 1]} ${started.day}, $h:$m ${started.hour < 12 ? 'AM' : 'PM'}';
 }
 
+final _onlyWhen = RegExp(
+  r'^(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|mon|tue|wed|thu|fri|sat|sun)[a-z]*|at|am|pm|new|voice|audio|memo|recording|meeting|\d+)$',
+  caseSensitive: false,
+);
+
+/// The name a recorder gives a file ("Oct 21 at 15 20", "Recording 7") says nothing about the meeting.
+bool _isOnlyWhen(String title) => title.split(RegExp(r'[\s.,:]+')).where((w) => w.isNotEmpty).every(_onlyWhen.hasMatch);
+
 Meeting? readMeeting(Directory d) {
   final has = ['transcript.json', 'audio.flac', 'audio.wav', 'mic.pcm', 'computer.pcm']
       .any((f) => File(p.join(d.path, f)).existsSync());
@@ -207,7 +216,9 @@ Meeting? readMeeting(Directory d) {
     // Earlier versions saved the suggestion only inside the recap.
     final notes = mj['recorderNotes'];
     final suggestion = mj['recapTitle'] ?? (notes is Map && notes['version'] == 1 ? notes['suggestedTitle'] : null);
-    if (title == defaultTitle('', started) && suggestion is String && suggestion.trim().isNotEmpty) {
+    // Recordings from before titles knew about calendars keep the name of their file.
+    final unnamed = title == defaultTitle('', started) || mj[titleHintKey] != null && _isOnlyWhen(title);
+    if (unnamed && suggestion is String && suggestion.trim().isNotEmpty) {
       title = suggestion.trim();
     }
     if ((mj['title'] as String?)?.trim().isNotEmpty ?? false) title = (mj['title'] as String).trim();

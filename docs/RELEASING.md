@@ -78,6 +78,14 @@ tenant and personal Microsoft accounts) has redirect URIs `http://localhost` (co
 User.Read. Its client ID is in `flutter_app/lib/sync/microsoft_config.dart`; there is no secret.
 A work or school tenant whose policy blocks user consent needs its admin to approve the app once.
 
+## Outlook calendar
+
+**Calendars… > Add Outlook** uses the same app registration, with a sign-in of its own that asks only for the
+delegated Microsoft Graph permission `Calendars.Read` (with `User.Read` and `offline_access`, as OneDrive does). OneDrive's sign-in and
+permissions stay as they are. Add `Calendars.Read` to the registration's API permissions so that a school or
+workplace can approve it. Where people may not approve apps themselves, an administrator has to do it once;
+until then the app says so and offers a calendar link instead.
+
 ## Not automated yet
 
 - **Code signing.** Builds are unsigned. Windows shows SmartScreen once ("More info" > "Run

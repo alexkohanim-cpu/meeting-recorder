@@ -189,8 +189,13 @@ String? _title(List<_Source> sources, List<_Phrase> phrases, List<(MeetingTopic,
     return math.sqrt(phrase.at.length) * (1 + parts.length) * phrase.weight;
   }
 
+  // Words said often are not yet a subject. Once the meeting has parts, their names are the choice, and
+  // a broad word ("host name") is no title of a long talk unless a part is about it.
+  final parted = long && titles.isNotEmpty;
   final ranked = [
-    for (final phrase in phrases) (phrase, worth(phrase) * (titles.contains(phrase) ? 1.3 : 1)),
+    for (final phrase in phrases)
+      if (titles.contains(phrase) || !parted && !(long && phrase.words.any(_broad.contains) && turns(phrase) < 6))
+        (phrase, worth(phrase) * (titles.contains(phrase) ? 1.3 : 1)),
   ]..sort((a, b) {
       final score = b.$2.compareTo(a.$2);
       return score != 0 ? score : a.$1.label.compareTo(b.$1.label);
