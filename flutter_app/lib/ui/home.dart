@@ -362,6 +362,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       s.set('bt_restore', null);
       await r.refreshMics();
       if (!mounted) return r.dispose();
+      player.prepare = r.readyToPlay;
       setState(() {
         recorder = r;
         r.addListener(_onRecorder);
@@ -381,7 +382,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         if (r.busy || !_visible) return; // the meeting being recorded comes first; Stop looks again
         refresh();
         _refreshSummaries();
-        r.refreshMics();
+        // Listing the microphones sets an iPad's sound up for recording again.
+        if (!(Platform.isIOS && player.playing)) r.refreshMics();
         _checkModels();
       });
     }();
