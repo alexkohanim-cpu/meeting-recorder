@@ -11,7 +11,7 @@ import 'plain_error.dart';
 import 'recognizer.dart';
 import 'speakers.dart';
 import 'transcript.dart';
-import 'voice_check.dart' show forgetCheckCopies, keepByHand, lookAtVoices, voiceCheckJson;
+import 'voice_check.dart' show VoiceQuestion, forgetCheckCopies, keepByHand, lookAtVoices, voiceCheckJson;
 import 'voices.dart' as voices;
 
 typedef Report = void Function(String stage, double fraction);
@@ -87,16 +87,25 @@ void saveReading(String folder, double seconds, List words, List segments, Map n
 /// those of [s] are not all there is. [look] false: only for comparing with the Python app, which has tidied then.
 void saveSpeakers(String folder, List<Map<String, dynamic>> words, Speakers s,
     {required double seconds, required String model, Map<String, dynamic> typed = const {}, int people = 0,
-    List<Float64List>? heard, bool look = true, Report? report}) {
-  final data = {'words': words, 'names': {...typed}};
+    List<Float64List>? heard, bool look = true, List<int?>? before, Map namesBefore = const {}, Report? report}) {
+  final data = <String, dynamic>{'words': words, 'names': {...typed}};
   Map<String, dynamic>? check;
   if (look) {
     report?.call('Checking who said what', 0.98);
-    final found = lookAtVoices(data, heard ?? s.prints, people: people);
+    final was = [for (final w in words) w['spk']], prints = heard ?? s.prints;
+    var found = _look(data, prints, people);
+    // A voice that turned out to be two people kept its name with the larger part. That can be the wrong one of the
+    // two: the names go by the words again, and what is somebody's voice is decided once more with the right names.
+    final names = before == null ? null : namesByWords(before, words, namesBefore, keep: _namesByHand(data));
+    final had = data['names'] as Map;
+    if (names != null && (names.length != had.length || names.keys.any((v) => names[v] != had[v]))) {
+      data['names'] = names;
+      final more = _look(data, prints, people);
+      found = (speakers: more.speakers, stretches: found.stretches + more.stretches, questions: more.questions);
+    }
     var moved = 0;
     for (final (i, w) in words.indexed) {
-      if (w['spk'] != found.speakers[i]) moved++;
-      w['spk'] = found.speakers[i];
+      if (w['spk'] != was[i]) moved++;
     }
     check = voiceCheckJson(words, stretches: found.stretches, moved: moved, questions: found.questions);
   }
@@ -106,6 +115,48 @@ void saveSpeakers(String folder, List<Map<String, dynamic>> words, Speakers s,
   final automatic = <String, String>{};
   final (named, guessed) = withGuesses(names, voices.recognize(unnamed, automatic: automatic, meeting: p.basename(folder), skipNames: names.values.cast<String>()));
   saveReading(folder, seconds, words, segmentsOfWords(words), named, model, guessed, automatic, check);
+}
+
+({List<int> speakers, int stretches, List<VoiceQuestion> questions}) _look(Map<String, dynamic> data, List<Float64List> prints, int people) {
+  final found = lookAtVoices(data, prints, people: people);
+  for (final (i, w) in (data['words'] as List).indexed) {
+    (w as Map)['spk'] = found.speakers[i];
+  }
+  return found;
+}
+
+/// The names of the voices somebody has given words to: those words and that name belong together.
+Map<String, dynamic> _namesByHand(Map<String, dynamic> data) {
+  final names = data['names'] as Map, theirs = {for (final w in data['words'] as List) if ((w as Map)['hand'] == true) '${w['spk']}'};
+  return {for (final v in theirs) if (names[v] != null) v: names[v]};
+}
+
+/// A name typed before follows the voice that has most of its words. [before]: whose each of [words] was (null: not
+/// known), [typed]: the names of those voices, [keep]: names that stay where they are.
+Map<String, dynamic> namesByWords(List<int?> before, List<Map<String, dynamic>> words, Map typed, {Map<String, dynamic> keep = const {}}) {
+  final shared = <(int, int), int>{}; // (old speaker, new speaker) -> words in common
+  for (final (i, w) in words.indexed) {
+    final old = before[i];
+    if (old == null) continue;
+    final key = (old, (w['spk'] as num).toInt());
+    shared[key] = (shared[key] ?? 0) + 1;
+  }
+  final names = {...keep}, taken = <Object?>{...keep.values}, order = shared.entries.toList();
+  // Python: sorted(shared.items(), key=lambda kv: -kv[1]), stable over insertion order
+  final idx = List<int>.generate(order.length, (i) => i)
+    ..sort((a, b) {
+      final c = order[b].value.compareTo(order[a].value);
+      return c != 0 ? c : a.compareTo(b);
+    });
+  for (final i in idx) {
+    final (a, b) = order[i].key;
+    final name = typed['$a'];
+    if (name != null && !taken.contains(name) && !names.containsKey('$b')) {
+      names['$b'] = name;
+      taken.add(name);
+    }
+  }
+  return names;
 }
 
 /// engine.process: words, the second reading that fills skipped phrases, who said what,
@@ -186,33 +237,13 @@ void respeak(String folder, String models, {int people = 0, int threads = 6, Rep
 /// The names of Redo speakers, and saving it. [words] have their new speakers, [before] are those of [old].
 void resort(String folder, List<Map<String, dynamic>> words, List<int> before, Map<String, dynamic> old, Speakers s,
     {required double seconds, int people = 0, bool look = true, Report? report}) {
-  final shared = <(int, int), int>{}; // (old speaker, new speaker) -> words in common
-  for (var i = 0; i < words.length; i++) {
-    final key = (before[i], (words[i]['spk'] as num).toInt());
-    shared[key] = (shared[key] ?? 0) + 1;
-  }
   final guessedOld = (old['guessed'] as Map?) ?? {};
   final typed = {
     for (final e in ((old['names'] as Map?) ?? {}).entries)
       if (!guessedOld.containsKey(e.key)) '${e.key}': e.value
   };
-  final names = <String, dynamic>{};
-  final taken = <Object?>{};
-  final order = shared.entries.toList();
-  // Python: sorted(shared.items(), key=lambda kv: -kv[1]), stable over insertion order
-  final idx = List<int>.generate(order.length, (i) => i)
-    ..sort((a, b) {
-      final c = order[b].value.compareTo(order[a].value);
-      return c != 0 ? c : a.compareTo(b);
-    });
-  for (final i in idx) {
-    final (a, b) = order[i].key;
-    final name = typed['$a'];
-    if (name != null && !taken.contains(name) && !names.containsKey('$b')) {
-      names['$b'] = name;
-      taken.add(name);
-    }
-  }
+  final names = namesByWords(before, words, typed);
   keepByHand(words, before, typed, names);
-  saveSpeakers(folder, words, s, seconds: seconds, model: (old['model'] as String?) ?? asrName, typed: names, people: people, look: look, report: report);
+  saveSpeakers(folder, words, s, seconds: seconds, model: (old['model'] as String?) ?? asrName, typed: names, people: people, look: look,
+      before: before, namesBefore: typed, report: report);
 }

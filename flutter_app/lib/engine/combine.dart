@@ -428,39 +428,24 @@ void combineMeeting(String folder, String raw, String name, String models, {int 
     for (final e in ((old['names'] as Map?) ?? {}).entries)
       if (!guessedOld.containsKey(e.key)) '${e.key}': e.value
   };
-  final names = <String, dynamic>{};
-  final taken = <Object?>{};
+  List<int?>? whose;
   if (typed.isNotEmpty && oldWords.isNotEmpty) {
     final ot = [for (final w in oldWords) (w['t'] as num).toDouble()];
-    final shared = <(int, int), int>{};
     final at = searchSortedLeft(ot, [for (final w in words) (w['t'] as num).toDouble()]);
-    for (var k = 0; k < words.length; k++) {
-      final t = (words[k]['t'] as num).toDouble();
-      final i = at[k].clamp(0, ot.length - 1);
-      final j = i == 0 || (ot[i] - t).abs() <= (ot[i - 1] - t).abs() ? i : i - 1;
-      if ((ot[j] - t).abs() < 0.5) {
-        final key = ((oldWords[j]['spk'] as num).toInt(), (words[k]['spk'] as num).toInt());
-        shared[key] = (shared[key] ?? 0) + 1;
-      }
-    }
-    final order = shared.entries.toList();
-    final idx = List<int>.generate(order.length, (i) => i)
-      ..sort((x, y) {
-        final c = order[y].value.compareTo(order[x].value);
-        return c != 0 ? c : x.compareTo(y);
-      });
-    for (final i in idx) {
-      final (aSpk, bSpk) = order[i].key;
-      final name = typed['$aSpk'];
-      if (name != null && !taken.contains(name) && !names.containsKey('$bSpk')) {
-        names['$bSpk'] = name;
-        taken.add(name);
-      }
-    }
+    whose = [
+      for (var k = 0; k < words.length; k++)
+        () {
+          final t = (words[k]['t'] as num).toDouble(), i = at[k].clamp(0, ot.length - 1);
+          final j = i == 0 || (ot[i] - t).abs() <= (ot[i - 1] - t).abs() ? i : i - 1;
+          return (ot[j] - t).abs() < 0.5 ? (oldWords[j]['spk'] as num).toInt() : null;
+        }()
+    ];
   }
+  final names = whose == null ? <String, dynamic>{} : namesByWords(whose, words, typed);
   final model = '${(old['model'] as String?) ?? asrName}+second-recording';
   saveSpeakers(folder, words, spk.Speakers(const [], prints, spans),
-      seconds: a.length / 16000, model: model, typed: names, people: people, heard: bothPrints(pa, pb, la, lb), report: report);
+      seconds: a.length / 16000, model: model, typed: names, people: people, heard: bothPrints(pa, pb, la, lb),
+      before: whose, namesBefore: typed, report: report);
   report?.call('Finding introductions', 0.99);
   introduce(folder);
   render(folder);

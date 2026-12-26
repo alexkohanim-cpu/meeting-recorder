@@ -351,6 +351,26 @@ void main() {
       expect(_check(folder).canUndo, isFalse);
     });
 
+    test('gives a name back to its own voice when two people were heard as one at first', () {
+      // Two people come back as one voice. The larger part of it is not the one with the name.
+      double said(int who) => [for (final (i, w) in _who.indexed) if (w == who) _talk.seconds[i]].fold(0, (a, b) => a + b);
+      final [few, many] = [1, 2]..sort((a, b) => said(a).compareTo(said(b)));
+      final folder = _meeting(_talk, _who, names: {'0': 'Jordan Lee', '$few': 'Sam Park'}, guessed: {});
+      again(folder, _talk, [for (final w in _who) w == few ? many : w]);
+      final now = _voices(folder), m = readMeeting(folder)!;
+      Set<String> called(int who) => {for (final (i, w) in _who.indexed) if (w == who) shownName(m, now[i])};
+      expect(called(few), {'Sam Park'});
+      expect(called(many), isNot(contains('Sam Park')));
+    });
+
+    test('names follow the words again after a voice was split, and stay with words given by hand', () {
+      List<Map<String, dynamic>> said(List<int> voices) => [for (final v in voices) {'spk': v}];
+      final before = [1, 1, 1, 3, 3, 3, 3, null, 2], typed = {'1': 'Sam Park', '3': 'Riley Chen', '2': 'Jordan Lee'};
+      expect(namesByWords(before, said([5, 5, 5, 5, 5, 5, 5, 5, 6]), typed), {'5': 'Riley Chen', '6': 'Jordan Lee'});
+      expect(namesByWords(before, said([7, 7, 7, 5, 5, 5, 5, 5, 6]), typed), {'5': 'Riley Chen', '7': 'Sam Park', '6': 'Jordan Lee'});
+      expect(namesByWords(before, said([7, 7, 7, 5, 5, 5, 5, 5, 6]), typed, keep: {'5': 'Sam Park'}), {'5': 'Sam Park', '6': 'Jordan Lee'});
+    });
+
     test('keeps passages somebody moved with the person they were given to', () {
       final folder = _meeting(_talk, _wrong);
       final mine = [for (var i = 0; i < _who.length; i++) if (_who[i] == 0 && _talk.seconds[i] > 5) i].take(3).toList();
