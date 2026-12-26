@@ -34,6 +34,7 @@ import '../record/stay_running.dart';
 import 'decoder.dart';
 import 'edit.dart';
 import 'paths.dart';
+import 'messages_above.dart';
 import 'record_bar.dart';
 import 'recording_panel.dart';
 import '../engine/model_download.dart';
@@ -182,7 +183,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final page = _page = MaterialPageRoute<void>(
             builder: (_) => ValueListenableBuilder<int>(
                   valueListenable: _changed,
-                  builder: (_, _, _) => CallbackShortcuts(bindings: _shortcuts(page: true), child: Scaffold(
+                  builder: (_, _, _) => CallbackShortcuts(bindings: _shortcuts(page: true), child: MessagesAbove(child: Scaffold(
                     // A meeting has the way back in its own first line; a recording has no title to put it beside.
                     appBar: recorder != null && recorder!.folder == meetings.where((x) => x.id == _pageOpen).firstOrNull?.folder ? AppBar() : null,
                     body: SafeArea(bottom: false, child: LayoutBuilder(builder: (context, size) {
@@ -202,7 +203,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                       Expanded(child: detail(meetings.where((x) => x.id == _pageOpen).firstOrNull ?? m, page: true)),
                     ]);
                     })),
-                  )),
+                  ))),
                 ));
     Navigator.of(context).push(page).whenComplete(() {
       if (_page != page) return; // the meeting is still open, beside the list
@@ -517,11 +518,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     };
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
+      ..showSnackBar(shortMessage(
+        context,
+        !_isOpen(m.folder) ? '${m.title}: $said' : moved == 0 ? 'Checked: $said' : 'M${said.substring(1)}',
         duration: const Duration(seconds: 20), // a minute later somebody may be looking elsewhere
-        persist: false,
-        content: Text(!_isOpen(m.folder) ? '${m.title}: $said' : moved == 0 ? 'Checked: $said' : 'M${said.substring(1)}'),
-        action: moved == 0 ? null : SnackBarAction(label: 'Undo', onPressed: () => undoCheckOf(m)),
+        undo: moved == 0 ? null : () => undoCheckOf(m),
       ));
   }
 
@@ -916,20 +917,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     meetingSync?.soon();
     final folders = [for (final f in moved) f.split('\t').first];
     final count = moved.fold<int>(0, (n, f) => n + (int.tryParse(f.split('\t').last) ?? 0));
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+    ScaffoldMessenger.of(context).showSnackBar(shortMessage(
+      context,
+      error ?? 'Gave $count short bits back in ${folders.length} meetings.',
       duration: const Duration(seconds: 20),
-      content: Text(error ?? 'Gave $count short bits back in ${folders.length} meetings.'),
-      action: folders.isEmpty
+      persist: null,
+      undo: folders.isEmpty
           ? null
-          : SnackBarAction(
-              label: 'Undo',
-              onPressed: () {
-                for (final f in folders) {
-                  undoTidy(f);
-                }
-                meetingSync?.soon();
-                refresh();
-              }),
+          : () {
+              for (final f in folders) {
+                undoTidy(f);
+              }
+              meetingSync?.soon();
+              refresh();
+            },
     ));
   }
 
@@ -1144,7 +1145,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     search.field.selection = TextSelection(baseOffset: 0, extentOffset: text.length); // typing starts a new search
   }
 
-  void toast(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  void toast(String text) => ScaffoldMessenger.of(context).showSnackBar(shortMessage(context, text));
 
   Meeting? get _recordingMeeting => recorder?.busy ?? false ? meetings.where((m) => m.folder == recorder!.folder).firstOrNull : null;
 
@@ -1357,7 +1358,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       child: Focus(
         autofocus: true,
         includeSemantics: false, // else a screen reader takes the whole window for one thing
-        child: Scaffold(
+        child: MessagesAbove(child: Scaffold(
           body: SafeArea(
             child: LayoutBuilder(builder: (context, size) {
               final wide = size.maxWidth >= 720;
@@ -1389,7 +1390,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               ]);
             }),
           ),
-        ),
+        )),
       ),
     );
   }

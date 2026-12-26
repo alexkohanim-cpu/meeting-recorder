@@ -376,7 +376,8 @@ String _plural(String verb) => verb.length < 4 || !verb.endsWith('s') || RegExp(
 /// "2 hours 38 minutes": digits, so that a wrong number in the text is noticed.
 String _spokenLength(double seconds) {
   final minutes = (seconds / 60).round();
-  if (minutes < 1) return 'less than a minute';
+  if (seconds.round() < 1) return 'less than a second';
   String some(int n, String what) => '$n $what${n == 1 ? '' : 's'}';
+  if (seconds.round() < 60) return some(seconds.round(), 'second');
   return [if (minutes >= 60) some(minutes ~/ 60, 'hour'), if (minutes % 60 > 0) some(minutes % 60, 'minute')].join(' ');
 }

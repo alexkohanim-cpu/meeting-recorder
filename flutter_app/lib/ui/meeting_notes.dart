@@ -12,6 +12,7 @@ import '../engine/meeting_history.dart';
 import '../engine/meeting_notes.dart';
 import '../engine/ollama_recap.dart' show modelLabel;
 import 'follow_up_tile.dart';
+import 'messages_above.dart';
 import 'paths.dart' show onMobile;
 import 'summary_model.dart';
 import 'summary_settings.dart';
@@ -281,11 +282,7 @@ class _MeetingSummaryState extends State<MeetingSummary> {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
-        SnackBar(
-          content: Text(text),
-          persist: false,
-          action: undo == null ? null : SnackBarAction(label: 'Undo', onPressed: undo),
-        ),
+        shortMessage(context, text, undo: undo),
       );
   }
 

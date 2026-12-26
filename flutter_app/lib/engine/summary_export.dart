@@ -170,11 +170,12 @@ String openingText(Meeting meeting, MeetingNotes notes) {
   ].join(' ');
 }
 
-/// "1 hour 5 minutes"
+/// "1 hour 5 minutes", and "37 seconds" for a short one.
 String _inWords(double seconds) {
   final minutes = (seconds / 60).round();
-  if (minutes < 1) return '';
+  if (seconds.round() < 1) return '';
   String some(int n, String what) => '$n $what${n == 1 ? '' : 's'}';
+  if (seconds.round() < 60) return some(seconds.round(), 'second');
   return [if (minutes >= 60) some(minutes ~/ 60, 'hour'), if (minutes % 60 > 0) some(minutes % 60, 'minute')].join(' ');
 }
 
