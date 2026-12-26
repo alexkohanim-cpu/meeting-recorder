@@ -191,6 +191,15 @@ class Recorder extends ChangeNotifier {
     } catch (_) {}
   }
 
+  /// Before playing on an iPhone or iPad: a recording leaves the sound set up for recording, which keeps
+  /// it on the device's own speaker. Set up for playback, it follows the headphones or speaker that are
+  /// connected. Never while recording, that would cut the microphone. The next recording sets it back.
+  Future<void> readyToPlay() async {
+    if (!Platform.isIOS || busy || _testing) return;
+    await _rec.ios?.setAudioSessionCategory(category: IosAudioCategory.playback, options: const []);
+    await _rec.ios?.setAudioSessionActive(true);
+  }
+
   RecordConfig _config(Mic? mic) => RecordConfig(
         encoder: AudioEncoder.pcm16bits,
         sampleRate: 16000,

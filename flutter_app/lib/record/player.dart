@@ -23,6 +23,9 @@ class Player extends ChangeNotifier {
   /// Replaced in tests: they must not open the sound device of the computer they run on.
   static Future<void> Function() startSound = SoLoud.instance.init;
 
+  /// Called before playing: an iPad's sound goes from recording to playback (Recorder.readyToPlay).
+  Future<void> Function()? prepare;
+
   Future<bool> _init() async {
     if (SoLoud.instance.isInitialized) return true;
     try {
@@ -89,6 +92,13 @@ class Player extends ChangeNotifier {
 
   Future<void> playFrom(double seconds) async {
     if (_disposed || _src == null && !await _open()) return;
+    final ready = prepare, source = _src;
+    if (ready != null) {
+      try {
+        await ready();
+      } catch (_) {} // play anyway: at worst the sound comes from the device's own speaker
+      if (_disposed || _src != source) return; // closed, or another meeting was opened meanwhile
+    }
     final s = SoLoud.instance;
     if (!_alive) {
       _h = s.play(_src!, paused: true);
