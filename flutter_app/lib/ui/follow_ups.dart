@@ -8,6 +8,7 @@ import '../engine/library.dart';
 import '../engine/meeting_history.dart';
 import '../engine/meeting_notes.dart';
 import 'follow_up_tile.dart';
+import 'messages_above.dart';
 import 'you.dart';
 
 /// Every meeting's follow-ups in one place: what is open, whose it is, when it is due.
@@ -201,12 +202,7 @@ class _FollowUpsPageState extends State<_FollowUpsPage> {
   void _say(String text, [VoidCallback? undo]) => _messenger.currentState!
     ..hideCurrentSnackBar()
     ..showSnackBar(
-      SnackBar(
-        content: Text(text),
-        persist: false,
-        duration: const Duration(seconds: 7),
-        action: undo == null ? null : SnackBarAction(label: 'Undo', onPressed: undo),
-      ),
+      shortMessage(context, text, undo: undo, duration: const Duration(seconds: 7)),
     );
 
   /// Save one change, show it, and offer to take it back. False when it could not be saved.

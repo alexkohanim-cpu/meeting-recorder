@@ -36,6 +36,41 @@ class _MessagesAboveState extends State<MessagesAbove> {
   }
 }
 
+/// A short message, no larger than its words need, so that it covers little of the page.
+SnackBar shortMessage(
+  BuildContext context,
+  String text, {
+  VoidCallback? undo,
+  Duration duration = const Duration(seconds: 4),
+  bool? persist = false,
+}) {
+  const side = 14.0, end = 8.0, widest = 440.0;
+  final theme = Theme.of(context).textTheme, scaler = MediaQuery.textScalerOf(context);
+  final style = theme.bodyMedium!.copyWith(fontSize: 13);
+  double widthOf(String words, TextStyle? style) {
+    final painter = TextPainter(text: TextSpan(text: words, style: style), textDirection: TextDirection.ltr, textScaler: scaler)..layout();
+    final width = painter.width;
+    painter.dispose();
+    return width;
+  }
+
+  // Around the button SnackBar puts 16 inside and half of [end] outside, on both sides.
+  final button = undo == null ? side : math.max(64, widthOf('Undo', theme.labelLarge) + 32) + end * 2;
+  return SnackBar(
+    behavior: SnackBarBehavior.floating, // only these can be narrower than the page
+    width: math.min(math.min(widest, MediaQuery.sizeOf(context).width - 30), (side + widthOf(text, style) + button + 2).ceilToDouble()),
+    padding: EdgeInsets.only(left: side, right: undo == null ? side : end),
+    actionOverflowThreshold: 1, // the button beside the words, never on a line of its own
+    persist: persist,
+    duration: duration,
+    content: Padding(
+      padding: const EdgeInsets.symmetric(vertical: 9),
+      child: Text(text, style: TextStyle(fontSize: style.fontSize)),
+    ),
+    action: undo == null ? null : SnackBarAction(label: 'Undo', onPressed: undo),
+  );
+}
+
 /// What must stay in reach at the bottom of a page while a message shows.
 class KeepClear extends StatefulWidget {
   const KeepClear({super.key, required this.child});
