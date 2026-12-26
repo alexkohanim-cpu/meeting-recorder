@@ -269,12 +269,11 @@ int reassign(Map<String, dynamic> data, int first, int last, {int? spk, String? 
     (words[i] as Map)['spk'] = spk;
   }
   final left = {for (final w in words) ((w as Map)['spk'] as num?)?.toInt()};
-  for (final table in [names, guessed, _setDefault(data, 'introduced')]) {
+  for (final table in [names, guessed, _setDefault(data, 'introduced'), ?data['automaticNames'] as Map?]) {
     table.removeWhere((s, _) => !left.contains(int.parse(s))); // a speaker with no words left is gone
   }
   data['turns'] = turnsOf(words);
   data['segments'] = segmentsOfWords(words);
-  data.remove('automaticNames'); // The speaker boundaries changed.
   data['edited'] = true; // Redo speakers would replace these fixes
   return spk!;
 }

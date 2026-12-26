@@ -2,8 +2,9 @@
 // rename_popup, show_voices): the same changes to transcript.json, then transcript.md is rewritten.
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/foundation.dart' show mergeSort;
+import 'package:flutter/foundation.dart' show listEquals, mergeSort;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import '../engine/library.dart';
@@ -20,10 +21,23 @@ import 'devices_help.dart';
 import 'paths.dart' show onMobile;
 import 'meeting_view.dart' show speakerColor;
 
-/// app.rename_speaker: a typed or confirmed name is yours now (no longer a suggestion).
-String? renameSpeaker(String folder, int spk, String name) {
+const _changed = 'The transcript changed meanwhile, so this was not saved. Try again.';
+
+/// Whether [spk] is still the voice it was in the meeting as [seen], now that the transcript is [data]. While a dialog
+/// is open another computer can sort the speakers out again, and the numbers then mean others. Some of the voice's
+/// passages may have been given away since.
+bool _sameVoice(Map data, Meeting seen, int spk) {
+  Object? now(Map passage) => (data['turns'] as List).lastWhere((t) => t['start'] <= passage['start'], orElse: () => const {})['spk'];
+  final theirs = seen.turns.where((t) => t['spk'] == spk);
+  return theirs.where((t) => now(t) == spk).length * 2 >= theirs.length;
+}
+
+/// app.rename_speaker: a typed or confirmed name is yours now (no longer a suggestion). [seen]: the meeting in which it
+/// was asked for.
+String? renameSpeaker(String folder, int spk, String name, {Meeting? seen}) {
   try {
     final data = readTranscript(folder);
+    if (seen != null && !_sameVoice(data, seen, spk)) return _changed;
     final names = (data['names'] as Map?)?.cast<String, dynamic>() ?? <String, dynamic>{};
     if (name.isNotEmpty) {
       names['$spk'] = name;
@@ -42,17 +56,35 @@ String? renameSpeaker(String folder, int spk, String name) {
   }
 }
 
-/// app.move_words: give words first..last to a speaker already in the meeting, or to a new name.
-String? moveWords(String folder, int first, int last, {int? spk, String? name}) {
+/// app.move_words: give words first..last to a speaker already in the meeting, or to a new name. [seen], [said]: the
+/// meeting and those words as they were when it was asked.
+String? moveWords(String folder, int first, int last, {int? spk, String? name, Meeting? seen, List? said}) {
   try {
     final data = readTranscript(folder);
-    reassign(data, first, last, spk: spk, name: name);
+    List told(Iterable words) => [for (final w in words) (w['t'], w['w'])];
+    if (said != null && !listEquals(told(said), told((data['words'] as List).take(last + 1).skip(first)))) return _changed;
+    if (seen != null && spk != null && !_sameVoice(data, seen, spk)) return _changed;
+    reassign(data, first, last, spk: spk ?? _voiceOf(data, name!));
     writeTranscript(folder, data);
     render(folder);
     return null;
   } catch (e) {
     return plainError('The speaker was not changed.', e);
   }
+}
+
+/// Whose words are [name]'s: the voice that surely has the name, else a new one. Not a voice the app only thinks is them
+/// (engine.reassign takes that one too): should it be someone else, its next name would replace the one given here.
+int _voiceOf(Map<String, dynamic> data, String name) {
+  Map table(String key) => (data[key] ??= <String, dynamic>{}) as Map;
+  final names = table('names');
+  for (final MapEntry(key: spk, value: theirs) in names.entries) {
+    final sure = !table('guessed').containsKey(spk) || (data['automaticNames'] as Map?)?[spk] == theirs;
+    if (sure && _plain(theirs as String) == _plain(name)) return int.parse(spk as String);
+  }
+  final spk = 1 + (data['words'] as List).fold<int>(0, (most, w) => math.max(most, (w['spk'] as num).toInt()));
+  names['$spk'] = name;
+  return spk;
 }
 
 /// Runs [change] (renameSpeaker, moveWords) on the meeting in [folder]. Returns its error, or how to undo it, which
@@ -101,8 +133,22 @@ String shownName(Meeting m, int spk) => (m.names['$spk'] ?? '').isEmpty || nameI
 
 String _tidy(String name) => name.trim().replaceAll(RegExp(r'\s+'), ' ');
 
-/// The same for one person however the name was typed.
-String _plain(String name) => _tidy(name).toLowerCase();
+/// The same for one person however the name was typed. Phones write O’Neil.
+String _plain(String name) => _tidy(name).toLowerCase().replaceAll('’', "'");
+
+/// What a name is found by: "zoe" finds Zoë, "oneil" O'Neil, "anne marie" Anne-Marie.
+String _letters(String name) => [for (final c in _plain(name).split('')) _onKeyboard[c] ?? c].join().trim();
+final _onKeyboard = {
+  "'": '',
+  '-': ' ',
+  for (var mark = 0x300; mark < 0x370; mark++) String.fromCharCode(mark): '', // an accent written after its letter
+  for (final MapEntry(key: plain, value: accented) in const {
+    'a': 'àáâãäåāăą', 'ae': 'æ', 'c': 'çćĉċč', 'd': 'ďđð', 'e': 'èéêëēĕėęě', 'g': 'ĝğġģ', 'h': 'ĥħ', 'i': 'ìíîïĩīĭįı',
+    'j': 'ĵ', 'k': 'ķ', 'l': 'ĺļľŀł', 'n': 'ñńņňŋ', 'o': 'òóôõöøōŏő', 'oe': 'œ', 'r': 'ŕŗř', 's': 'śŝşšș', 'ss': 'ß',
+    't': 'ţťŧț', 'u': 'ùúûüũūŭůűų', 'w': 'ŵ', 'y': 'ýÿŷ', 'z': 'źżž',
+  }.entries)
+    for (final letter in accented.split('')) letter: plain,
+};
 
 /// Names the library knows, then colleagues' names (app.name_completer): the same spelling every
 /// time keeps one person one person. Of the library only the small person.json files are read: the
@@ -143,25 +189,25 @@ class NameBook {
       written.putIfAbsent(_plain(name), () => _tidy(name));
     }
     for (final key in {..._often.map(_plain), ...written.keys.toList()..sort()}) {
-      if (key.isNotEmpty) _names[key] = written[key]!;
+      if (key.isNotEmpty) _names[key] = (written[key]!, _letters(key));
     }
   }
   final Meeting _meeting;
   final List<String> _often;
-  final _names = <String, String>{};
+  final _names = <String, (String, String)>{}; // as it is written, and what it is found by
 
   /// What to offer for the letters in [typed]: first the names with a first or last name that starts with them.
   /// [not]: a name that cannot be the answer.
   List<String> like(String typed, {String not = ''}) {
-    final letters = _plain(typed);
+    final letters = _letters(typed);
     if (letters.isEmpty) return const [];
-    final found = _names.keys.where((name) => name.contains(letters) && name != _plain(not));
-    bool starts(String name) => ' $name'.contains(' $letters');
-    return [for (final name in [...found.where(starts), ...found.where((name) => !starts(name))].take(8)) _names[name]!];
+    final found = [for (final e in _names.entries) if (e.value.$2.contains(letters) && e.key != _plain(not)) e.value];
+    bool starts((String, String) name) => ' ${name.$2}'.contains(' $letters');
+    return [for (final (name, _) in [...found.where(starts), ...found.where((name) => !starts(name))].take(8)) name];
   }
 
   /// [typed] as this person is written everywhere else.
-  String spelled(String typed) => _names[_plain(typed)] ?? _tidy(typed);
+  String spelled(String typed) => _names[_plain(typed)]?.$1 ?? _tidy(typed);
 
   /// Worth a tap before anything is typed: the name the app suggests for [spk], then whoever is in the most meetings
   /// and is not a voice in this one yet.
@@ -218,7 +264,7 @@ class _NameFieldState extends State<NameField> {
 
   /// Asked again whenever the cursor moves, too.
   List<String> _fitting(TextEditingValue now) {
-    if (now.text != _typed) {
+    if (now.text != _typed && (_at.value < 0 || now.text != _names[_at.value])) {
       _typed = now.text;
       _at.value = -1;
       _names = widget.names(_typed);
@@ -230,16 +276,22 @@ class _NameFieldState extends State<NameField> {
     if (event is KeyUpEvent || !_open) return KeyEventResult.ignored;
     switch (event.logicalKey) {
       case LogicalKeyboardKey.arrowDown:
-        if (_at.value < _names.length - 1) _at.value++;
+        if (_at.value < _names.length - 1) _choose(_at.value + 1);
       case LogicalKeyboardKey.arrowUp:
-        if (_at.value >= 0) _at.value--;
+        if (_at.value >= 0) _choose(_at.value - 1);
       default:
         return KeyEventResult.ignored; // Escape closes the list, and the next one the dialog
     }
     return KeyEventResult.handled;
   }
 
-  void _enter() => widget.onDone(_open && _at.value >= 0 ? _names[_at.value] : widget.controller.text);
+  /// The name the arrow keys are on is written in the field, so that Save takes it as Enter does. Above the first name
+  /// are the letters that were typed.
+  void _choose(int at) {
+    _at.value = at;
+    final text = at < 0 ? _typed : _names[at];
+    widget.controller.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -257,7 +309,9 @@ class _NameFieldState extends State<NameField> {
         textCapitalization: TextCapitalization.words,
         textInputAction: TextInputAction.done,
         decoration: const InputDecoration(hintText: 'Type a name', isDense: true, border: OutlineInputBorder()),
-        onSubmitted: (_) => _enter(),
+        // Else Enter leaves the field even when there is nothing to save yet. On a phone that puts the keyboard away.
+        onEditingComplete: onMobile ? null : () {},
+        onSubmitted: widget.onDone,
       ),
       optionsViewBuilder: (context, select, names) {
         _list = context;
@@ -320,13 +374,57 @@ Future<String?> askSpeakerName(BuildContext context, Meeting m, int spk,
 
 /// A dialog gives way to the keyboard a moment after it opened, too late for its field to be scrolled back into sight.
 /// This makes room at once.
-Future<T?> _showNameDialog<T>(BuildContext context, Widget dialog) => showDialog<T>(
-  context: context,
-  builder: (context) => Padding(
-    padding: MediaQuery.viewInsetsOf(context),
-    child: MediaQuery.removeViewInsets(context: context, removeBottom: true, child: dialog),
-  ),
-);
+Future<T?> _showNameDialog<T>(BuildContext context, Widget dialog) {
+  final overlay = Overlay.of(context, rootOverlay: true);
+  _OneClick.on(overlay);
+  return showDialog<T>(
+    context: context,
+    builder: (context) => Padding(
+      padding: MediaQuery.viewInsetsOf(context),
+      child: MediaQuery.removeViewInsets(context: context, removeBottom: true, child: dialog),
+    ),
+  ).whenComplete(() => _OneClick.on(overlay));
+}
+
+/// The dialog comes up under the mouse and goes away under it. The second click of a double click would close it again,
+/// name somebody or, after it, play what is beneath: for as long as that click can take, none counts.
+class _OneClick extends StatefulWidget {
+  const _OneClick(this.over);
+  final VoidCallback over;
+
+  static void on(OverlayState overlay) {
+    if (!overlay.mounted) return;
+    late final OverlayEntry entry;
+    entry = OverlayEntry(builder: (_) => _OneClick(() => entry..remove()..dispose()));
+    overlay.insert(entry);
+  }
+
+  @override
+  State<_OneClick> createState() => _OneClickState();
+}
+
+class _OneClickState extends State<_OneClick> with SingleTickerProviderStateMixin {
+  // As long for a person who wants no animations.
+  late final _time = AnimationController(
+      vsync: this, duration: const Duration(milliseconds: 400), animationBehavior: AnimationBehavior.preserve);
+
+  @override
+  void initState() {
+    super.initState();
+    _time.forward().whenComplete(widget.over);
+  }
+
+  @override
+  void dispose() {
+    _time.dispose();
+    super.dispose();
+  }
+
+  // On top of everything it is the first to be offered a click, and takes it. Scrolling goes to what is beneath.
+  @override
+  Widget build(BuildContext context) =>
+      GestureDetector(behavior: HitTestBehavior.translucent, excludeFromSemantics: true, onTap: () {});
+}
 
 class _NameDialog extends StatefulWidget {
   const _NameDialog(this.meeting, this.spk, this.often, this.play, this.onOnlyThis);
@@ -469,7 +567,11 @@ class _PickDialogState extends State<_PickDialog> {
   final c = TextEditingController();
   late final now = {for (var i = widget.first; i <= widget.last; i++) (widget.words[i]['spk'] as num).toInt()};
   late final book = NameBook(widget.meeting, widget.often);
-  late final String own = now.length == 1 ? widget.meeting.names['${now.single}'] ?? '' : '';
+  late final String own = now.length == 1 && nameIsSure(widget.meeting, now.single) ? widget.meeting.names['${now.single}']! : '';
+
+  /// Who it is now is no answer, nor is another voice of the same person.
+  bool _other(int s) =>
+      now.length > 1 || !now.contains(s) && (own.isEmpty || _plain(widget.meeting.names['$s'] ?? '') != _plain(own));
 
   @override
   void dispose() {
@@ -489,10 +591,10 @@ class _PickDialogState extends State<_PickDialog> {
     for (final (where, j) in [('Same as before', widget.first - 1), ('Same as after', widget.last + 1)]) {
       if (j >= 0 && j < words.length) {
         final s = (words[j]['spk'] as num).toInt();
-        if (!(now.length == 1 && now.contains(s)) && !near.any((n) => n.$1 == s)) near.add((s, where));
+        if (_other(s) && !near.any((n) => n.$1 == s)) near.add((s, where));
       }
     }
-    final others = order.where((s) => !(now.length == 1 && now.contains(s)) && !near.any((n) => n.$1 == s));
+    final others = order.where((s) => _other(s) && !near.any((n) => n.$1 == s));
     Widget voice(int s, [String where = '']) => ListTile(
           dense: true,
           leading: CircleAvatar(radius: 6, backgroundColor: speakerColor(context, order.indexOf(s).clamp(0, 99))),
