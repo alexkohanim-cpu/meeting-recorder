@@ -101,4 +101,14 @@ void main() {
     expect([for (final x in out) x['src']], ['a', 'a', 'b', 'b', 'b', 'b', 'b', 'b', 'a', 'a', 'b', 'b']);
     expect(fuseStretches([], [], a, b), isEmpty);
   });
+
+  test('words corrected by hand stay, as in Python', () {
+    final (a, b) = squareWaves();
+    final heard = [for (final x in wa) {...x}..remove('lp')];
+    final saved = [for (final x in heard) x['w'] == 'ten' ? {...x, 'w': 'twenty'} : x];
+    final corrected = corrections(saved, heard);
+    expect([for (final x in corrected) x['w']], ['twenty']);
+    final out = fuseStretches(keepCorrections(wa, corrected), wb, a, b);
+    expect([for (final x in out) x['w']], ['a1', 'a2', 'twenty', 'seconds', 'b5', 'b6', 'b7', 'b8', 'a6', 'a7', 'b9', 'b10']);
+  });
 }

@@ -45,6 +45,16 @@ def test_fuse_stretches():
     assert [x["src"] for x in out] == ["a", "a", "b", "b", "b", "b", "b", "b", "a", "a", "b", "b"]
 
 
+def test_words_corrected_by_hand_stay():
+    a, b = audio()
+    heard = [{k: v for k, v in x.items() if k != "lp"} for x in A]
+    saved = [dict(x, w="twenty") if x["w"] == "ten" else x for x in heard]
+    corrected = combine.corrections(saved, heard)
+    assert [x["w"] for x in corrected] == ["twenty"]
+    out = combine.fuse_stretches(combine.keep_corrections(A, corrected), B, a, b)
+    assert [x["w"] for x in out] == ["twenty" if x == "ninety" else x for x in EXPECTED]
+
+
 def test_nothing_heard():
     a, b = audio()
     assert combine.fuse_stretches([], [], a, b) == []

@@ -33,4 +33,11 @@ void main() {
     expect(bestMic(mics, (m) => m.$1, (m) => m.$2, (m) => m.$3)?.$1, '{guid-1}');
     expect(bestMic(mics, (m) => m.$1, (m) => m.$2)?.$1, '{guid-1}'); // by name alone too
   });
+
+  test('a phone or tablet is not called a computer', () {
+    for (final name in ['iPhone Microphone', 'iPad Microphone', 'Built-in Microphone']) {
+      expect(micLabel('1', name, mobile: true), 'Built-in mic');
+      expect(micLabel('1', name, mobile: false), 'Built-in mic (this computer)');
+    }
+  });
 }

@@ -13,14 +13,14 @@ import 'dart:typed_data';
 import 'package:path/path.dart' as p;
 import 'audio.dart';
 import 'import.dart';
+import 'meeting_metadata.dart';
 import 'naming.dart';
 import 'numerics.dart';
 import 'pipeline.dart';
-import 'pyjson.dart';
+import 'plain_error.dart';
 import 'recognizer.dart';
 import 'speakers.dart' as spk;
 import 'transcript.dart';
-import 'voices.dart' as voices;
 import 'wav_writer.dart';
 
 const hop = 160; // 10 ms loudness frames for alignment
@@ -294,7 +294,7 @@ List<Map<String, dynamic>> fuseWords(List<Map<String, dynamic>> wordsA, List<Map
 
   final out = [
     for (final w in wordsA)
-      if (!pick(w)) Map<String, dynamic>.of(w),
+      if (!pick(w)) Map<String, dynamic>.of(w)..remove('hand'), // everybody is told apart anew (see voice_check.dart)
     for (final w in wordsB)
       if (pick(w)) Map<String, dynamic>.of(w),
   ];
@@ -333,6 +333,15 @@ List<Float64List> seatPrints(List<Float64List> pa, List<Float64List> pb, Float64
 /// combine.features (MODE "seat"): the vectors to group and the grouping threshold.
 (List<Float64List>, double) features(List<Float64List> pa, List<Float64List> pb, Float64List la, Float64List lb) =>
     (seatPrints(pa, pb, la, lb), spk.threshold * 2 / (2 + seatWeight) * seatLooser);
+
+/// What the second look at the voices hears: both devices, half each. Where one of them has no sound, because it was
+/// started later or stopped earlier, the other counts for both: silence sounds the same whoever is talking.
+List<Float64List> bothPrints(List<Float64List> pa, List<Float64List> pb, Float64List la, Float64List lb) {
+  const silent = -90.0; // dB; the quietest room is above -70
+  return [
+    for (var i = 0; i < la.length; i++) _unit([...(la[i] > silent ? pa : pb)[i], ...(lb[i] > silent ? pb : pa)[i]]),
+  ];
+}
 
 /// The first half of engine.combine, on the app's main isolate (the system decoders answer there):
 /// [second] (any recording, or a phone's .zip download) as raw 16 kHz samples in [folder]/second.raw.
@@ -383,9 +392,35 @@ double _plainMedian(List<double> xs) {
   return n.isOdd ? s[n ~/ 2] : (s[n ~/ 2 - 1] + s[n ~/ 2]) / 2;
 }
 
+/// combine.corrections: the words of [saved] that somebody corrected by hand: at the same time as in [first], the
+/// transcript kept before the first correction, but with another text.
+List<Map<String, dynamic>> corrections(List<Map<String, dynamic>> saved, List first) {
+  final heard = {for (final w in first) (w as Map)['t']: w['w']};
+  return [for (final w in saved) if (heard.containsKey(w['t']) && heard[w['t']] != w['w']) w];
+}
+
+/// combine.keep_corrections: a new reading with the [corrected] words in place of what was heard there, marked "kept".
+List<Map<String, dynamic>> keepCorrections(List<Map<String, dynamic>> words, List<Map<String, dynamic>> corrected) {
+  bool replaced(Map<String, dynamic> w) {
+    final t = w['t'] as num, middle = (t + (w['end'] as num)) / 2;
+    return corrected.any((c) => t == c['t'] || (c['t'] as num) <= middle && middle < (c['end'] as num));
+  }
+
+  final out = [
+    for (final w in words) if (!replaced(w)) w,
+    for (final c in corrected) {'t': c['t'], 'end': c['end'], 'w': c['w'], 'lp': 0.0, 'kept': true},
+  ];
+  final order = List<int>.generate(out.length, (i) => i)
+    ..sort((x, y) {
+      final c = (out[x]['t'] as num).compareTo(out[y]['t'] as num);
+      return c != 0 ? c : x.compareTo(y);
+    });
+  return [for (final i in order) out[i]];
+}
+
 /// combine.fuse_stretches: for each stretch of speech, all the words of the reading that heard it
 /// better: the one the speech model is surer of ("lp"), helped a little by being louder than usual
-/// and by having heard more words. Words must be in time order; each keeps "src" ("a" or "b").
+/// and by having heard more words. A stretch with a corrected word ("kept") stays as it is in [wordsA]. Words must be in time order; each keeps "src" ("a" or "b").
 List<Map<String, dynamic>> fuseStretches(List<Map<String, dynamic>> wordsA, List<Map<String, dynamic>> wordsB, Float32List a, Float32List b2) {
   final spans = stretches(wordsA, wordsB);
   if (spans.isEmpty) return [];
@@ -407,7 +442,7 @@ List<Map<String, dynamic>> fuseStretches(List<Map<String, dynamic>> wordsA, List
     double meanLp(List<Map<String, dynamic>> ws) =>
         ws.isEmpty ? noWords : _plainMean([for (final w in ws) ((w['lp'] as num?) ?? 0.0).toDouble()]);
     final score = (meanLp(xb) - meanLp(xa)) + levelWeight * (gaps[k] - usual) + countWeight * (xb.length - xa.length);
-    if (score > 0) {
+    if (score > 0 && !xa.any((w) => w['kept'] == true)) {
       out.addAll([for (final w in xb) {...w, 'src': 'b'}]);
     } else {
       out.addAll([for (final w in xa) {...w, 'src': 'a'}]);
@@ -428,8 +463,8 @@ void combineMeeting(String folder, String raw, String name, String models, {int 
   File(raw).deleteSync();
   final (offset, rate_, conf) = align(a, b);
   if (conf < minConfidence) {
-    throw StateError('The second recording does not seem to be the same meeting (its sound does not line up '
-        'with this one: match ${conf.toStringAsFixed(2)}).');
+    throw PlainError('The second recording does not sound like this meeting, so nothing was changed. '
+        'Choose the recording the other device made of the same meeting.');
   }
   final b2 = warp(b, offset, rate_, a.length);
   final q2 = Int16List(b2.length);
@@ -440,10 +475,9 @@ void combineMeeting(String folder, String raw, String name, String models, {int 
     ..writeFromSync(WavWriter.header(q2.length * 2, 16000))
     ..writeFromSync(q2.buffer.asUint8List());
   wav.closeSync();
-  final metaFile = File(p.join(folder, 'meeting.json'));
-  final meta = metaFile.existsSync() ? jsonDecode(metaFile.readAsStringSync()) as Map<String, dynamic> : <String, dynamic>{};
-  meta['second'] = {'file': name, 'offset': pyRound(offset, 3), 'rate': rate_, 'match': pyRound(conf, 3)};
-  metaFile.writeAsStringSync(pyDumps(meta));
+  writeMeetingMetadataValue(folder, 'second', {
+    'file': name, 'offset': pyRound(offset, 3), 'rate': rate_, 'match': pyRound(conf, 3),
+  });
   final before = File(p.join(folder, 'transcript-before-combine.json'));
   if (File(path).existsSync() && !before.existsSync()) {
     File(path).copySync(before.path);
@@ -464,6 +498,8 @@ void combineMeeting(String folder, String raw, String name, String models, {int 
   }
 
   final oldWords = [for (final w in (old['words'] as List?) ?? []) Map<String, dynamic>.from(w as Map)];
+  final first = File(p.join(folder, 'transcript-before-corrections.json'));
+  final corrected = first.existsSync() ? corrections(oldWords, (jsonDecode(first.readAsStringSync()) as Map)['words'] as List? ?? []) : <Map<String, dynamic>>[];
   // both read again with how sure the model is of each word (the saved words do not keep that)
   var wa = read(a, asrFolder, 'Reading this recording again', 0.02, 0.2);
   var wb = read(b2, asrFolder, 'Reading the second recording', 0.22, 0.2);
@@ -472,68 +508,48 @@ void combineMeeting(String folder, String raw, String name, String models, {int 
     wb = fillGaps(wb, read(b2, fillFolder, 'Checking the second recording for missed words', 0.62, 0.2));
   }
   final words = [
-    for (final w in fuseStretches(maps(wa), maps(wb), a, b2))
-      {for (final e in w.entries) if (e.key != 'src' && e.key != 'lp') e.key: e.value}
+    for (final w in fuseStretches(keepCorrections(maps(wa), corrected), maps(wb), a, b2))
+      {for (final e in w.entries) if (!const {'src', 'lp', 'kept'}.contains(e.key)) e.key: e.value}
   ];
   final ws = [for (final w in words) Word((w['t'] as num).toDouble(), (w['end'] as num).toDouble(), w['w'] as String)];
   final voice = spk.voiceModelPath(models);
-  final (pa, spans) = spk.embed(normalize(a), ws, voice, threads: threads,
+  final (pa, windows) = spk.embed(Ready(normalize(a)), ws, voice, threads: threads,
       progress: (_, f) => report?.call('Telling speakers apart', 0.82 + f * 0.07));
-  final (pb, _) = spk.embed(normalize(b2), ws, voice, threads: threads,
+  final (pb, _) = spk.embed(Ready(normalize(b2)), ws, voice, threads: threads,
       progress: (_, f) => report?.call('Telling speakers apart', 0.89 + f * 0.07));
+  final spans = spk.spokenSpans(ws);
   final la = levelDb(a, spans), lb = levelDb(b2, spans);
   final (x, cut) = features(pa, pb, la, lb);
-  final found = spk.perWord(ws, spans, spk.group(x, spans, people: people, cut: cut));
+  final found = spk.perWord(ws, windows, spk.group(x, windows, people: people, cut: cut));
   final number = <int, int>{};
   for (var i = 0; i < words.length; i++) {
     words[i]['spk'] = number.putIfAbsent(found[i], () => number.length);
   }
-  tidyWords(words);
-  final segments = segmentsOfWords(words);
   final prints = [for (var i = 0; i < spans.length; i++) la[i] >= lb[i] ? pa[i] : pb[i]];
-  voices.savePrints(folder, printsOf(spk.Speakers(const [], prints, spans)));
-  final pr = voices.loadPrints(folder)!; // recognise from the prints as saved, as suggest and learn do
   // names typed before follow the voice that has most of their words (matched by time)
   final guessedOld = (old['guessed'] as Map?) ?? {};
   final typed = {
     for (final e in ((old['names'] as Map?) ?? {}).entries)
       if (!guessedOld.containsKey(e.key)) '${e.key}': e.value
   };
-  final names = <String, dynamic>{};
-  final taken = <Object?>{};
+  List<int?>? whose;
   if (typed.isNotEmpty && oldWords.isNotEmpty) {
     final ot = [for (final w in oldWords) (w['t'] as num).toDouble()];
-    final shared = <(int, int), int>{};
     final at = searchSortedLeft(ot, [for (final w in words) (w['t'] as num).toDouble()]);
-    for (var k = 0; k < words.length; k++) {
-      final t = (words[k]['t'] as num).toDouble();
-      final i = at[k].clamp(0, ot.length - 1);
-      final j = i == 0 || (ot[i] - t).abs() <= (ot[i - 1] - t).abs() ? i : i - 1;
-      if ((ot[j] - t).abs() < 0.5) {
-        final key = ((oldWords[j]['spk'] as num).toInt(), (words[k]['spk'] as num).toInt());
-        shared[key] = (shared[key] ?? 0) + 1;
-      }
-    }
-    final order = shared.entries.toList();
-    final idx = List<int>.generate(order.length, (i) => i)
-      ..sort((x, y) {
-        final c = order[y].value.compareTo(order[x].value);
-        return c != 0 ? c : x.compareTo(y);
-      });
-    for (final i in idx) {
-      final (aSpk, bSpk) = order[i].key;
-      final name = typed['$aSpk'];
-      if (name != null && !taken.contains(name) && !names.containsKey('$bSpk')) {
-        names['$bSpk'] = name;
-        taken.add(name);
-      }
-    }
+    whose = [
+      for (var k = 0; k < words.length; k++)
+        () {
+          final t = (words[k]['t'] as num).toDouble(), i = at[k].clamp(0, ot.length - 1);
+          final j = i == 0 || (ot[i] - t).abs() <= (ot[i - 1] - t).abs() ? i : i - 1;
+          return (ot[j] - t).abs() < 0.5 ? (oldWords[j]['spk'] as num).toInt() : null;
+        }()
+    ];
   }
-  final foundVoices = voices.voicesIn(words, pr);
-  final unnamed = {for (final e in foundVoices.entries) if (!names.containsKey('${e.key}')) e.key: e.value};
-  final (named, guessed) = withGuesses(names, voices.recognize(unnamed, skipNames: names.values.cast<String>()));
+  final names = whose == null ? <String, dynamic>{} : namesByWords(whose, words, typed);
   final model = '${(old['model'] as String?) ?? asrName}+second-recording';
-  saveReading(folder, a.length / 16000, words, segments, named, model, guessed);
+  saveSpeakers(folder, words, spk.Speakers(const [], prints, spans),
+      seconds: a.length / 16000, model: model, typed: names, people: people, heard: bothPrints(pa, pb, la, lb),
+      before: whose, namesBefore: typed, report: report);
   report?.call('Finding introductions', 0.99);
   introduce(folder);
   render(folder);

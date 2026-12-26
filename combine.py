@@ -178,12 +178,30 @@ def _median(xs):
     return s[n // 2] if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 2
 
 
+def corrections(saved, first):
+    """The words of saved that somebody corrected by hand (the Flutter app's Correct words): at the same
+    time as in first, the transcript kept before the first correction, but with another text."""
+    heard = {w["t"]: w["w"] for w in first}
+    return [w for w in saved if w["t"] in heard and heard[w["t"]] != w["w"]]
+
+
+def keep_corrections(words, corrected):
+    """A new reading with the corrected words in place of what was heard there, marked "kept"."""
+    def replaced(w):
+        middle = (w["t"] + w["end"]) / 2
+        return any(w["t"] == c["t"] or c["t"] <= middle < c["end"] for c in corrected)
+    return sorted([w for w in words if not replaced(w)]
+                  + [{"t": c["t"], "end": c["end"], "w": c["w"], "lp": 0.0, "kept": True} for c in corrected],
+                  key=lambda w: w["t"])
+
+
 def fuse_stretches(words_a, words_b, a, b2):
     """For each stretch of speech, all the words of the reading that heard it better: the one the
     speech model is surer of (mean log-probability of its words, "lp"), helped a little by being
     louder than usual and by having heard more words. Loudness alone (fuse_words) kept the louder
     device's wrong words ("10 seconds" where the other device heard "90 seconds"); a device that
-    dropped words tends to be sure of the few it kept, hence the word count."""
+    dropped words tends to be sure of the few it kept, hence the word count. A stretch with a word
+    corrected by hand ("kept") stays as it is in words_a."""
     spans = stretches(words_a, words_b)
     if not spans:
         return []
@@ -199,7 +217,7 @@ def fuse_stretches(words_a, words_b, a, b2):
         ma = _mean([w["lp"] for w in xa]) if xa else NO_WORDS
         mb = _mean([w["lp"] for w in xb]) if xb else NO_WORDS
         score = (mb - ma) + LEVEL_WEIGHT * (gap - usual) + COUNT_WEIGHT * (len(xb) - len(xa))
-        out += [dict(w, src="b") for w in xb] if score > 0 else [dict(w, src="a") for w in xa]
+        out += [dict(w, src="b") for w in xb] if score > 0 and not any(w.get("kept") for w in xa) else [dict(w, src="a") for w in xa]
     return out
 
 

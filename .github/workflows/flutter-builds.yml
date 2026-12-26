@@ -35,7 +35,7 @@ jobs:
       - name: Python tests that need no speech models
         run: |
           pip install numpy scipy soundfile sherpa-onnx pytest
-          python -m pytest -q tests/test_names_list.py tests/test_fill_gaps.py
+          python -m pytest -q tests/test_names_list.py tests/test_fill_gaps.py tests/test_mic_kind.py tests/test_combine_words.py
           python tests/test_exact_engine.py
 
   windows:
@@ -47,6 +47,10 @@ jobs:
         working-directory: flutter_app
     steps:
       - uses: actions/checkout@v4
+      - name: Provide Windows ZIP extraction for Flutter
+        shell: bash
+        working-directory: .
+        run: bash .github/scripts/ensure-windows-unzip.sh
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -91,7 +95,12 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           echo /opt/flutter/bin >> "$GITHUB_PATH"
       - run: flutter --version && flutter pub get
-      - run: flutter test test/
+      - name: Unit tests, with scratch folders so that the whole window is tested too (home_page_test.dart)
+        env:
+          MEETING_NOTES_DIR: /tmp/meeting-recorder/notes
+          XDG_CONFIG_HOME: /tmp/meeting-recorder/config
+          XDG_DATA_HOME: /tmp/meeting-recorder/data
+        run: flutter test test/
       - run: flutter build linux --release
       - name: Import recordings with ffmpeg-free, inside the app
         env:

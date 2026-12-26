@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:meeting_recorder/engine/library.dart';
 import 'package:meeting_recorder/main.dart';
-import 'package:meeting_recorder/ui/home.dart';
+import 'package:meeting_recorder/ui/meeting_list.dart';
 import 'package:meeting_recorder/ui/paths.dart';
 
 void main() {
@@ -21,10 +21,10 @@ void main() {
       await t.pump(const Duration(milliseconds: 100));
     }
     final seen = <String>{};
-    final list = find.byType(Scrollable).first;
+    final list = find.descendant(of: find.byType(MeetingList), matching: find.byType(Scrollable)).first;
     for (var i = 0; i < 40; i++) {
       for (final e in find.byType(MeetingRow).evaluate()) {
-        seen.add((e.widget as MeetingRow).meeting.id);
+        seen.add((e.widget as MeetingRow).entry.id);
       }
       await t.drag(list, const Offset(0, -300));
       await t.pump(const Duration(milliseconds: 100));

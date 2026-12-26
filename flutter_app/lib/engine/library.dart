@@ -1,11 +1,20 @@
 // The meeting library: folders in the notes folder, as library.py lists them. No Flutter here.
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'package:path/path.dart' as p;
 import 'audio.dart';
+import 'meeting_metadata.dart';
+import 'voice_check.dart';
 
+/// One meeting as its files were when it was read. The library replaces the object when a file changes,
+/// so what follows from them is worked out once: the transcript asks for it in every row it draws.
 class Meeting {
-  Meeting(this.folder, this.started, this.title, this.seconds, this.turns, this.names, this.guessed, [this.working]);
+  Meeting(this.folder, this.started, this.title, this.seconds, this.turns, this.names, this.guessed, [this.working, this.automatic = const {}, this.voiceCheck]);
+  final Set<String> automatic;
+
+  /// What a second look at the voices did, and what it wants to ask. Null when there was none.
+  final VoiceCheck? voiceCheck;
   /// "transcribing" or "speakers" while an engine (this app, the desktop app, another computer) works on it.
   final String? working;
   final String folder;
@@ -16,23 +25,27 @@ class Meeting {
   final Map<String, String> names;
   final Map<String, double> guessed;
   String get id => p.basename(folder);
-  bool get ready => File(p.join(folder, 'transcript.json')).existsSync();
-  String? get audioToTranscribe {
-    for (final f in ['audio.wav', 'mic.pcm']) {
+  late final bool ready = File(p.join(folder, 'transcript.json')).existsSync();
+
+  /// There is a transcript, but not one that can be read (cut short by a sync program, say). That is not silence.
+  late final bool damaged = ready && turns.isEmpty && () {
+    try {
+      return (jsonDecode(File(p.join(folder, 'transcript.json')).readAsStringSync()) as Map)['turns'] is! List?;
+    } catch (_) {
+      return true;
+    }
+  }();
+  late final String? audioToTranscribe = _firstOf(['audio.wav', 'mic.pcm']);
+
+  String? _firstOf(List<String> names) {
+    for (final f in names) {
       if (File(p.join(folder, f)).existsSync()) return p.join(folder, f);
     }
     return null;
   }
 
   /// Speaker labels in order of first appearance, like engine.render.
-  List<int> get speakerOrder {
-    final order = <int>[];
-    for (final t in turns) {
-      final s = (t['spk'] as num).toInt();
-      if (!order.contains(s)) order.add(s);
-    }
-    return order;
-  }
+  late final List<int> speakerOrder = List.unmodifiable({for (final t in turns) (t['spk'] as num).toInt()});
 
   String nameOf(int spk) {
     final n = names['$spk'];
@@ -40,17 +53,23 @@ class Meeting {
     return 'Speaker ${speakerOrder.indexOf(spk) + 1}';
   }
 
+  /// The name of a voice when somebody confirmed it or the app was certain; null for a guess or none.
+  String? sureName(int spk) {
+    final name = names['$spk']?.trim() ?? '';
+    return name.isEmpty || guessed.containsKey('$spk') && !automatic.contains('$spk') ? null : name;
+  }
+
   String get text => turns.map((t) => t['text']).join(' ');
 
   /// Seconds each speaker talks (library.talk_seconds).
-  Map<int, double> get talk {
+  late final Map<int, double> talk = () {
     final out = <int, double>{};
     for (final t in turns) {
-      final s = (t['spk'] as num).toInt();
-      out[s] = (out[s] ?? 0) + (t['end'] as num).toDouble() - (t['start'] as num).toDouble();
+      final s = (t['spk'] as num).toInt(), start = t['start'] as num;
+      out[s] = (out[s] ?? 0) + ((t['end'] as num? ?? start) - start).toDouble();
     }
-    return out;
-  }
+    return Map<int, double>.unmodifiable(out);
+  }();
 
   /// An unnamed voice with under [briefSeconds] of speech: a cough or a scrap, not a person.
   bool isBrief(int spk, [Map<int, double>? t]) =>
@@ -64,41 +83,45 @@ class Meeting {
   }
 
   /// "2 people · 3 brief voices": library.people_text
-  String get peopleText {
+  late final String peopleText = () {
     final (n, brief) = people;
     return [
       if (n > 0) '$n ${n == 1 ? 'person' : 'people'}',
       if (brief > 0) '$brief brief ${brief == 1 ? 'voice' : 'voices'}',
     ].join(' · ');
-  }
+  }();
 
   /// The recording to play: the desktop's audio.flac, else a recording's audio.wav.
-  String? get playable {
-    for (final f in ['audio.flac', 'audio.wav']) {
-      if (File(p.join(folder, f)).existsSync()) return p.join(folder, f);
-    }
-    return null;
-  }
+  late final String? playable = _firstOf(['audio.flac', 'audio.wav']);
 
   /// Display names in order of first appearance (library.display_names).
   List<String> get displayNames => [for (final s in speakerOrder) nameOf(s)];
 
+  List<int> get _wordCounts => [for (final t in turns) (t['text'] as String).split(' ').length];
+
   /// The words of each passage (engine.turn_words), for playback highlighting and click-a-word.
-  List<List<Map<String, dynamic>>> passageWords() {
-    try {
-      final j = jsonDecode(File(p.join(folder, 'transcript.json')).readAsStringSync()) as Map<String, dynamic>;
-      final words = [for (final w in (j['words'] as List? ?? [])) Map<String, dynamic>.from(w as Map)];
-      final out = <List<Map<String, dynamic>>>[];
-      var n = 0;
-      for (final t in turns) {
-        final count = (t['text'] as String).split(' ').length;
-        out.add(words.sublist(n.clamp(0, words.length), (n + count).clamp(0, words.length)));
-        n += count;
-      }
-      return out;
-    } catch (_) {
-      return [for (final _ in turns) <Map<String, dynamic>>[]];
+  List<List<Map<String, dynamic>>> passageWords() => _passageWords(folder, _wordCounts);
+
+  /// [passageWords] read on another isolate: an hour of words takes long enough to drop frames.
+  Future<List<List<Map<String, dynamic>>>> loadPassageWords() {
+    final from = folder, counts = _wordCounts;
+    return Isolate.run(() => _passageWords(from, counts));
+  }
+}
+
+List<List<Map<String, dynamic>>> _passageWords(String folder, List<int> counts) {
+  try {
+    final j = jsonDecode(File(p.join(folder, 'transcript.json')).readAsStringSync()) as Map<String, dynamic>;
+    final words = [for (final w in (j['words'] as List? ?? [])) w as Map<String, dynamic>];
+    final out = <List<Map<String, dynamic>>>[];
+    var n = 0;
+    for (final count in counts) {
+      out.add(words.sublist(n.clamp(0, words.length), (n + count).clamp(0, words.length)));
+      n += count;
     }
+    return out;
+  } catch (_) {
+    return [for (final _ in counts) <Map<String, dynamic>>[]];
   }
 }
 
@@ -106,15 +129,18 @@ class Meeting {
 void setTitle(Meeting m, String title) {
   final t = title.trim();
   final tj = File(p.join(m.folder, 'transcript.json'));
-  final target = tj.existsSync() ? tj : File(p.join(m.folder, 'meeting.json'));
-  Map<String, dynamic> data = {};
-  try {
-    data = jsonDecode(target.readAsStringSync()) as Map<String, dynamic>;
-  } catch (_) {}
-  data['title'] = t;
-  final tmp = File('${target.path}.ui-partial');
-  tmp.writeAsStringSync(const JsonEncoder.withIndent(' ').convert(data));
-  tmp.renameSync(target.path);
+  if (!tj.existsSync()) {
+    writeMeetingMetadataValue(m.folder, 'title', t);
+    return;
+  }
+  withMeetingMetadataLock(m.folder, () {
+    // A damaged transcript must never be replaced by a title-only file.
+    final data = jsonDecode(tj.readAsStringSync()) as Map<String, dynamic>;
+    data['title'] = t;
+    final tmp = File('${tj.path}.ui-partial');
+    tmp.writeAsStringSync(const JsonEncoder.withIndent(' ').convert(data), flush: true);
+    tmp.renameSync(tj.path);
+  });
 }
 
 /// library.export_markdown with each passage on its own (asides arrive with tidy.dart's layout).
@@ -158,7 +184,8 @@ DateTime _started(Directory d) {
 }
 
 String defaultTitle(String folderName, DateTime started) {
-  if (folderName.length > 18) {
+  if (folderName.length > 18 &&
+      !RegExp(r'^-(?:conflict|synced)-[0-9a-f]{10}(?:-[0-9]+)?$').hasMatch(folderName.substring(17))) {
     final t = folderName.substring(18).replaceAll(RegExp(r'[-_]'), ' ').trim();
     if (t.isNotEmpty) return t;
   }
@@ -176,12 +203,21 @@ Meeting? readMeeting(Directory d) {
   var title = defaultTitle(p.basename(d.path), started);
   try {
     final mj = jsonDecode(File(p.join(d.path, 'meeting.json')).readAsStringSync()) as Map<String, dynamic>;
+    // Explicit titles in either file always win, including renames from older clients.
+    // Earlier versions saved the suggestion only inside the recap.
+    final notes = mj['recorderNotes'];
+    final suggestion = mj['recapTitle'] ?? (notes is Map && notes['version'] == 1 ? notes['suggestedTitle'] : null);
+    if (title == defaultTitle('', started) && suggestion is String && suggestion.trim().isNotEmpty) {
+      title = suggestion.trim();
+    }
     if ((mj['title'] as String?)?.trim().isNotEmpty ?? false) title = (mj['title'] as String).trim();
   } catch (_) {}
   double? seconds;
   var turns = <Map<String, dynamic>>[];
   var names = <String, String>{};
   var guessed = <String, double>{};
+  final automatic = <String>{};
+  VoiceCheck? check;
   final tj = File(p.join(d.path, 'transcript.json'));
   if (tj.existsSync()) {
     try {
@@ -191,6 +227,13 @@ Meeting? readMeeting(Directory d) {
       turns = [for (final t in (j['turns'] as List? ?? [])) Map<String, dynamic>.from(t as Map)];
       names = {for (final e in ((j['names'] as Map?) ?? {}).entries) '${e.key}': '${e.value}'};
       guessed = {for (final e in ((j['guessed'] as Map?) ?? {}).entries) '${e.key}': (e.value as num).toDouble()};
+      final labels = j['automaticNames'];
+      if (labels is Map) {
+        for (final key in guessed.keys) {
+          if (names[key] != null && labels[key] == names[key]) automatic.add(key);
+        }
+      }
+      if (j['voiceCheck'] != null) check = VoiceCheck.of(j, copy: File(p.join(d.path, checkCopy)).existsSync());
     } catch (_) {}
   }
   if (seconds == null) {
@@ -199,7 +242,7 @@ Meeting? readMeeting(Directory d) {
     if (wav.existsSync()) seconds = (wav.lengthSync() - 44) / (2 * rate);
     if (pcm.existsSync()) seconds = pcm.lengthSync() / (2 * rate);
   }
-  return Meeting(d.path, started, title, seconds, turns, names, guessed, workingOn(d.path));
+  return Meeting(d.path, started, title, seconds, turns, names, guessed, workingOn(d.path), automatic, check);
 }
 
 /// Every meeting folder, newest first.

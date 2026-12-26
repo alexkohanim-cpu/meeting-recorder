@@ -6,6 +6,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import '../engine/names_list.dart';
+import '../engine/plain_error.dart';
 import '../engine/voices.dart' as voices;
 import '../sync/voice_sync.dart';
 
@@ -37,7 +38,7 @@ class _NamesDialogState extends State<NamesDialog> {
         final fresh = addNames(names, p.basename(path));
         notes.add('${p.basename(path)}: ${names.length} name${names.length == 1 ? '' : 's'}, $fresh new');
       } catch (e) {
-        notes.add('${p.basename(path)}: could not read it ($e)');
+        notes.add('${p.basename(path)}: ${plainError('No names were added.', e, next: 'Save the list as a .txt or .csv file, then add it again.')}');
       }
     }
     setState(() => message = notes.join('\n'));
@@ -52,31 +53,26 @@ class _NamesDialogState extends State<NamesDialog> {
       content: SizedBox(
         width: 460,
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Flexible(child: ListView(shrinkWrap: true, children: [
           Text(
-            'Full names of the people in your meetings. When someone says "I\'m Jordan", a speaker gets the '
-            'one matching full name, spelled right; typing a name also offers these. Add a plain list (one name '
-            'per line), a roster, or a Teams or Zoom attendance report (.txt, .csv). Names stay on this device '
-            'and sync with the voice library.',
+            'The app uses these names to spell people right and to suggest them when you name a voice. '
+            'Add a file with one name per line, or an attendance report from Teams or Zoom.',
             style: small,
           ),
           const SizedBox(height: 8),
-          Flexible(
-            child: names.isEmpty
-                ? const Padding(padding: EdgeInsets.symmetric(vertical: 12), child: Text('No names yet.'))
-                : ListView(shrinkWrap: true, children: [
-                    for (final n in names)
-                      ListTile(
-                        dense: true,
-                        title: Text(n),
-                        trailing: IconButton(
-                          tooltip: 'Remove',
-                          icon: const Icon(Icons.close, size: 18),
-                          onPressed: () => setState(
-                              () => voices.saveStaffNames(names.where((x) => x != n), 'edited')),
-                        ),
-                      ),
-                  ]),
-          ),
+          if (names.isEmpty)
+            const Padding(padding: EdgeInsets.symmetric(vertical: 12), child: Text('No names yet.')),
+          for (final n in names)
+            ListTile(
+              dense: true,
+              title: Text(n),
+              trailing: IconButton(
+                tooltip: 'Remove',
+                icon: const Icon(Icons.close, size: 18),
+                onPressed: () => setState(() => voices.saveStaffNames(names.where((x) => x != n), 'edited')),
+              ),
+            ),
+          ])),
           if (message != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(message!, style: small)),
         ]),
       ),

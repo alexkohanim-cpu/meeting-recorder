@@ -60,6 +60,7 @@ jobs:
       - name: Archive and upload to TestFlight
         if: env.HAS_KEY == 'true'
         env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
         run: |
@@ -68,9 +69,26 @@ jobs:
                 -authenticationKeyPath "$RUNNER_TEMP/keys/AuthKey_$ASC_KEY_ID.p8"
                 -authenticationKeyID "$ASC_KEY_ID"
                 -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+          # The archive stays unsigned: signing it needs a development certificate, every fresh runner
+          # would create another one, and Apple stops at the account's limit. The export signs.
           xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner -configuration Release \
             -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/Runner.xcarchive" \
-            "${auth[@]}" archive | tail -40
+            CODE_SIGNING_ALLOWED=NO archive | tail -40
+          # Sign a copy and look at it before anything leaves: without its app identifier the app has
+          # no keychain, so nobody could stay signed in.
+          cp ios/ExportOptions.plist "$RUNNER_TEMP/check.plist"
+          plutil -replace destination -string export "$RUNNER_TEMP/check.plist"
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Runner.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/check.plist" -exportPath "$RUNNER_TEMP/check" \
+            "${auth[@]}" | tail -40
+          unzip -q "$RUNNER_TEMP"/check/*.ipa -d "$RUNNER_TEMP/check/app"
+          app="$RUNNER_TEMP/check/app/Payload/Runner.app"
+          codesign --verify --deep --strict "$app"
+          codesign -d --entitlements - --xml "$app" > "$RUNNER_TEMP/check/entitlements.plist"
+          bundle=$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")
+          [ "$(plutil -extract application-identifier raw "$RUNNER_TEMP/check/entitlements.plist")" = "$APPLE_TEAM_ID.$bundle" ]
+          [ "$(plutil -extract get-task-allow raw "$RUNNER_TEMP/check/entitlements.plist")" = false ]
+          echo "Signed for the App Store as $bundle"
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Runner.xcarchive" \
             -exportOptionsPlist ios/ExportOptions.plist -exportPath "$RUNNER_TEMP/export" \
             "${auth[@]}" | tail -40

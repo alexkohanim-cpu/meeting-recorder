@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import '../engine/voices.dart' show Places;
 
 /// The Flutter app's own small settings file (chosen microphone, window), beside the desktop app's.
 class Settings {
@@ -10,7 +11,7 @@ class Settings {
   final Map<String, dynamic> _data;
 
   static Future<Settings> load() async {
-    final env = Platform.environment;
+    final env = Places.env;
     final home = env['HOME'] ?? env['USERPROFILE'] ?? '.';
     String dir;
     if (Platform.isIOS || Platform.isMacOS || Platform.isAndroid) {

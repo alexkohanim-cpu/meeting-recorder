@@ -569,6 +569,9 @@ def combine(folder, second, people=0, progress=lambda *a: None):
     meta_path.write_text(json.dumps(meta), encoding="utf-8")
     if path.exists() and not (folder / "transcript-before-combine.json").exists():
         shutil.copy2(path, folder / "transcript-before-combine.json")
+    first = folder / "transcript-before-corrections.json"
+    corrected = twomic.corrections(old.get("words") or [], json.loads(first.read_text(encoding="utf-8")).get("words") or []) \
+        if first.exists() else []
     # both read again with how sure the model is of each word (the saved words do not keep that)
     words_a = read_words(a, ASR_NAME, "Reading this recording again", progress, scored=True)
     words_b = read_words(b2, ASR_NAME, "Reading the second recording", progress, scored=True)
@@ -577,8 +580,8 @@ def combine(folder, second, people=0, progress=lambda *a: None):
                                                 progress, scored=True))
         words_b = fill_gaps(words_b, read_words(b2, FILL_NAME, "Checking the second recording for missed words",
                                                 progress, scored=True))
-    words = [{k: v for k, v in w.items() if k not in ("src", "lp")}
-             for w in twomic.fuse_stretches(words_a, words_b, a, b2)]
+    words = [{k: v for k, v in w.items() if k not in ("src", "lp", "kept")}
+             for w in twomic.fuse_stretches(twomic.keep_corrections(words_a, corrected), words_b, a, b2)]
     na, nb = normalize(a), normalize(b2)
     pa, spans = speakers.embed(na, words, VOICE_MODEL, lambda st, f: progress("Telling speakers apart", f / 2))
     pb, _ = speakers.embed(nb, words, VOICE_MODEL, lambda st, f: progress("Telling speakers apart", 0.5 + f / 2))

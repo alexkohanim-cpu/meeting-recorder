@@ -28,7 +28,7 @@ notifications when asked: while the notification shows, recording, the model dow
 transcribing carry on with the screen off, and the lock screen offers **Stop and transcribe**.
 A dropped download continues where it stopped. Long-press a meeting in the list to delete it.
 Transcribing an hour of audio on a phone takes a while, so keep the phone plugged in, or record on
-the phone and add it to a laptop's recording with **Add 2nd recording...**.
+the phone and add it to a laptop's recording with **Add second recording** (in the meeting's ⋮ menu).
 
 **iPad or iPhone**: through TestFlight. Ask for an invitation, install Apple's **TestFlight** app,
 then open the invitation on the iPhone or iPad. New versions arrive in TestFlight by themselves.
@@ -40,17 +40,33 @@ internet). You can record meanwhile; the transcript is written when the models a
 
 ## Recording
 
-1. Set **People** to the number of people talking, or leave it on Auto.
-2. Press **Record** and press it again to stop. The transcript appears a few minutes later (about a
-   tenth of the meeting's length on a recent laptop; plug it in for long ones).
-3. Click a speaker's name to name them. The app remembers that voice and names them by itself in
-   later sessions (shown with a **?** until you confirm it).
+1. Set **Speakers** to the number of people talking, or leave it on Auto.
+2. Press **Record**, and **Stop and transcribe** at the end. The transcript appears a few minutes later
+   (about a tenth of the meeting's length on a recent laptop; plug it in for long ones). While it
+   records you can type notes, or press **Mark this moment** (Ctrl+M, on a Mac ⌘⇧M) to find a point
+   again.
+3. On **Transcript**, click a speaker's name, at the top or on a passage, to name them. The app
+   remembers that voice and names them by itself in later sessions. Strong matches backed by two
+   earlier named meetings appear automatically. Tap a name to correct it or teach another example.
+   A **?** marks a less certain suggestion. Only names you type or explicitly confirm teach the
+   library. Voice sync is separate from meeting sync.
 
-**Game sessions (5 or so players):** put the computer in the middle of the table, set People to the
+**The summary** is written by itself after the transcript: who met and what about, follow-ups,
+decisions, open questions, key points and topics. Click a line to hear the moment it was said. The
+app picks the lines by fixed rules, so check what matters: **Keep** the suggested follow-ups you
+want and **Remove** the others. **Follow-ups** above the list of meetings shows what is still open
+from all of them, with who has to do it. Say there which name is yours, and your own come first. On a
+computer with Ollama, a language model can tell what happened in a few paragraphs; see the end of the
+[README](../README.md#real-summaries-by-a-language-model-optional).
+
+After the first sync, Recorder reuses checked local copies of unchanged meeting manifests.
+The cloud still lists every revision, so an edit uploaded late from another device is discoverable.
+
+**Game sessions (5 or so players):** put the computer in the middle of the table, set Speakers to the
 number of players plus the game master, and name everyone in the first session. In-character
 voices are harder than normal speech; correcting a few names after the first sessions teaches the
 app quickly. A second device on the other side of the table helps: record on both, then open the
-meeting and press **Add 2nd recording...** to combine them.
+meeting and press **Add second recording** to combine them.
 
 **Online sessions (Discord, Zoom, Teams):** tick **Online call** to record the other side too. On
 Linux this works today; on Windows and Mac it is not built yet, so record in person, or use the
@@ -68,8 +84,12 @@ I'm Jordan") are then spelled right.
 
 - Tell people you are recording, and that the app recognises voices. Some places require everyone's
   consent.
-- On a phone or iPad, the app keeps meetings in its own storage. **Share** on a meeting sends the
-  transcript (and, if you choose, the recording) to Gmail, Drive, Files or any other app.
+- **Finding something:** Ctrl+K searches the names, summaries and words of all meetings, Ctrl+F the
+  transcript you have open (⌘K and ⌘F on a Mac). The **…** beside a passage names who is speaking,
+  corrects it, gives it to someone else or adds it to the follow-ups.
+- On a phone or iPad, the app keeps meetings in its own storage. **Share transcript**, or **Share
+  transcript and recording**, in a meeting's ⋮ menu sends it to Gmail, Drive, Files or any other app.
+  **Share** on the summary sends the summary.
 - **Your voices on another device:** Voices... > **Export...** makes one small file of everyone you
   have named (voice prints, never audio); on the other device, Voices... > **Import...** adds them.
   Importing only adds: nothing already on that device is replaced. On computers, a voice library

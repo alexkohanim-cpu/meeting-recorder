@@ -45,7 +45,8 @@ class Recognizer {
   late final so.OfflineRecognizer _rec;
 
   /// engine.read_words. progress(fraction) returns false to stop.
-  List<Word>? words(Int16List q, bool Function(double) progress) => _words(toFloat(q), q, progress);
+  List<Word>? words(Int16List q, bool Function(double) progress) =>
+      _words((a, b) => toFloat(Int16List.sublistView(q, a, b)), q, progress);
 
   /// engine.read_words on audio off the 16-bit grid (a second recording lined up by combine.warp):
   /// the cuts come from np.rint(audio * 32768), as engine.chunks does.
@@ -54,15 +55,15 @@ class Recognizer {
     for (var i = 0; i < audio.length; i++) {
       q[i] = rint(audio[i] * 32768).toInt();
     }
-    return _words(audio, q, progress);
+    return _words((a, b) => Float32List.sublistView(audio, a, b), q, progress);
   }
 
-  List<Word>? _words(Float32List audio, List<int> q, bool Function(double) progress) {
+  List<Word>? _words(Float32List Function(int, int) audio, List<int> q, bool Function(double) progress) {
     final words = <Word>[];
     for (final (a, b) in cuts(q)) {
       if (!progress(a / (q.isEmpty ? 1 : q.length))) return null;
       final stream = _rec.createStream();
-      stream.acceptWaveform(samples: normalize(Float32List.sublistView(audio, a, b)), sampleRate: rate);
+      stream.acceptWaveform(samples: normalize(audio(a, b)), sampleRate: rate);
       _rec.decode(stream);
       final exact = ExactResults.open();
       if (exact != null) {

@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart' show ChangeNotifier;
 import 'package:path/path.dart' as p;
 import '../engine/cloud_sync.dart';
+import '../engine/plain_error.dart';
 import '../engine/voices.dart' as voices;
 import 'google_auth.dart';
 import 'google_drive.dart';
@@ -94,7 +95,7 @@ class VoiceSync extends ChangeNotifier {
     notifyListeners();
     try {
       if (which == CloudProvider.google) {
-        await GoogleAuth.instance.signIn();
+        if (!await GoogleAuth.instance.signedIn()) await GoogleAuth.instance.signIn();
       } else {
         await MicrosoftAuth.instance.signIn();
       }
@@ -103,7 +104,9 @@ class VoiceSync extends ChangeNotifier {
       _choice.parent.createSync(recursive: true);
       _choice.writeAsStringSync(which.name);
     } catch (e) {
-      error = '$e';
+      error = '$e'.contains(noDriveAccess)
+          ? noDriveAccess
+          : plainError('You are not signed in to ${which.label}.', e, next: 'Try again, and allow what the sign-in page asks for.');
     }
     notifyListeners();
     if (signedIn) await syncNow();
@@ -142,11 +145,12 @@ class VoiceSync extends ChangeNotifier {
       error = null;
       if (lastResult!.changedHere) onChanged?.call();
     } catch (e) {
-      error = '$e';
+      error = plainError('The voices were not synced.', e, next: 'The app tries again by itself. You can also press Sync now.');
       if ('$e'.contains('insufficient authentication scopes')) {
         error = noDriveAccess; // signed in earlier without the Drive box ticked
         await signOut();
       } else if ('$e'.contains('sign in again')) {
+        error = '${which.label} needs you to sign in again.';
         signedIn = false;
       }
     } finally {
