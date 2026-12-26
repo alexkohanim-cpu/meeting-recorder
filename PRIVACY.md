@@ -13,7 +13,8 @@ data to its author or anyone else.
 Recordings, transcripts, summaries, the notes and names you type, the voice library (voice prints: a
 few numbers per person, never audio), the Names list and settings are stored on the device that made
 them unless you opt into cloud sync. Speech recognition, speaker recognition and the quick summary run
-on the device.
+on the device. If you tell the app which name is yours, that stays in this device's settings and is
+never synced.
 
 Services you turned on for the whole device can still copy the app's files: a backup (iCloud, Google, a
 backup program), and on a computer anything that keeps your Documents folder in its cloud, such as
@@ -56,6 +57,12 @@ is optional even when the voice library already syncs. Turning it off stops futu
 and keeps existing copies. To remove cloud copies, delete the Meeting Recorder Meetings folder
 from Drive while meeting sync is off on all devices.
 
+When a change from another device replaces a meeting, the version that was here stays on this device,
+in the folder `.meeting-cloud-v1/previous-versions` inside your meetings folder: its transcript,
+summary, notes, attached files and voice prints. Its recording stays there only when the meeting no
+longer has the same one. The app never sends these earlier versions, and deleting the meeting does not
+delete them. On a computer you can delete that folder yourself.
+
 ## Sharing
 
 The app shares something only when you ask it to (Share, Export, Copy), and only with the app or
@@ -87,8 +94,9 @@ This is off until you choose one. To offer it, the app asks Ollama on the same c
 it has when you open a summary or these settings; that request says nothing about your meetings.
 
 With a model chosen, the app sends the transcript and the names it is sure of to Ollama on the same
-computer (`127.0.0.1` or `::1`) and to no other address, when you ask for a summary or, if you turned
-that on, after every transcript. It ignores an Ollama address on another computer. Before each request
+computer (`127.0.0.1` or `::1`) and to no other address: when you ask for a summary and, if you turned
+that on, after every transcript, for a meeting without one that you open, and after you corrected names
+or words. It ignores an Ollama address on another computer. Before each request
 it checks with Ollama that the model runs on this computer, and refuses one that Ollama would run in
 its cloud. The app never sends audio to Ollama.
 

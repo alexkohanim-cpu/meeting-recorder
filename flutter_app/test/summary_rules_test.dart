@@ -380,7 +380,7 @@ void main() {
         updateMeetingNote(m, readMeetingNotes(m)!.ofKind(kind).single.id, (e) => e.copyWith(removed: true));
     expect(recapPreview(m), 'We decided to rent the bigger tents.');
     remove(MeetingNoteKind.decision);
-    expect(recapPreview(m), 'To do: Send the permit form to Riley');
+    expect(recapPreview(m), 'Speaker 1: Send the permit form to Riley');
     remove(MeetingNoteKind.action);
     expect(recapPreview(m), 'The garden fair needs a permit from the city.');
     remove(MeetingNoteKind.overview);

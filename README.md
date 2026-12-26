@@ -30,7 +30,8 @@ inside a transcript are only in the Flutter app.
 
 **Layout.** Your past meetings are on the left under Today, Yesterday, This week, Last week and then
 by month (Today / This week / Earlier in the Python app), each with its date, length and people, a line
-of its summary, how many follow-ups are open, and a status while there is something to know
+of its summary (**To do** for yours, a name for someone else's), how many follow-ups are open, and a
+status while there is something to know
 (Recording, Transcribing 43%, No transcript yet). The selected meeting, or the live recording, is on
 the right. While you read another meeting, the recording's time and **Stop** stay at the top.
 
@@ -44,7 +45,8 @@ the right. While you read another meeting, the recording's time and **Stop** sta
 2. Press **Stop and transcribe**. Progress shows while the transcript is written, then the
    meeting opens by itself. You can open other meetings or start another recording meanwhile.
 3. In the meeting: click the title to rename it (in the Flutter app, the pencil beside it). On
-   **Transcript**, click a speaker chip to name that person, or a time to play the audio from there.
+   **Transcript**, click a speaker chip to name that person (in the Flutter app, also the name on any
+   passage), or a time to play the audio from there.
 
 **Notes while recording.** Type under **My notes** and press Enter or **Add**. Each note keeps the
 time you began typing it. **Mark this moment** (Ctrl+M, on a Mac ⌘⇧M) saves a time without words; add
@@ -52,41 +54,61 @@ them then or later. Both are in the finished meeting, under **My notes** on its 
 
 **Summary.** A finished meeting opens on **Summary**, which is written by itself after the transcript.
 Older meetings are brought up to date too: the last two months while the app has nothing else to do,
-the others when you open them. It has follow-ups, decisions, open questions, key points, topics (click
-one to jump to its place), how long each person spoke, and **My notes**, a box that saves while you
-type. Click a line to hear the moment it was said. The app picks the lines by fixed rules, so it can
-miss one or pick a wrong one: listen before you rely on it. It also names untitled recordings from
-recurring topics and keeps your own titles.
+the others when you open them. It starts with who met, for how long and what about. Below are
+follow-ups, decisions, open questions, key points, topics (click one to jump to its place), how long
+each person spoke, and **My notes**, a box that saves while you type. Click a line to hear the moment
+it was said. The app picks the lines by fixed rules, so it can miss one or pick a wrong one: listen
+before you rely on it. It also names untitled recordings from recurring topics and keeps your own
+titles. On a computer with [Ollama](https://ollama.com), a language model can tell in a few paragraphs
+what happened: see [Real summaries](#real-summaries-by-a-language-model-optional).
 
-The follow-ups it finds are suggestions, with who and by when if that was said. **Keep** the ones that
+The follow-ups it finds are suggestions, with who and by when if that was said. The person comes first:
+a name, **Speaker 3** while that voice has none, or **Sam Park?** when the app only suggests it. Tap one
+that is not sure to say who it is. Name a voice or correct a wrong name, and its follow-ups change with
+it. When nobody can tell who has to do it, the line says who said it. **Keep** the ones that
 matter and they get a checkbox; **Remove** the others. The pencil corrects one and keeps it. A kept
 line's ⋮ menu rewords or removes it, and **Add** adds your own. What you changed, ticked or removed
-stays that way when the summary is written again. **Copy summary** gives plain text for an e-mail, your
-notes included; follow-ups nobody kept stand apart there, as not confirmed. **Summary options**, the
-button with the sliders across from it, writes the summary again, also for a check-in, troubleshooting
-or training.
+stays that way when the summary is written again. **Copy summary** gives plain text for an e-mail: what
+happened, who does what, and your notes. Follow-ups nobody kept stand apart there, as not confirmed.
+**Summary options**, the button with the sliders across from it, copies every list of the page, or
+writes the summary again, also for a check-in, troubleshooting or training.
 
 **Follow-ups of all meetings.** **Follow-ups** under the search box lists what is still open (Overdue,
 This week, Later, No date), then Suggested and Done from the last 30 days. Choose a person to see only
-theirs; next time the list opens on that person, with **Everyone** beside it. Tick what is done, press
+theirs; next time the list opens on that person, with **Everyone** beside it. Once the voices have names,
+it asks which one is you. Your follow-ups then say **You** and come first, and the list opens on
+**Yours**, which also has the open ones nobody has yet; the number on the button counts just those.
+Copied text always has the names. **Your name…** in the main menu changes it. Tick what is done, press
 **Copy list** for an e-mail, or **Add follow-up**. Click one to open its meeting at that moment. For
 meetings that repeat, open **Related meetings** in the meeting's ⋮ menu and give them the same series
 name: it lists the earlier ones and what is still open from each.
 
-**The … menu beside a passage** (also a right-click, or a long press) copies it, with or without the
-name and time, adds it to the follow-ups, the decisions or your notes, and gives it to someone else.
+**The … menu beside a passage** (also a right-click, or a long press) names who is speaking, copies
+it, with or without the name and time, adds it to the follow-ups, the decisions or your notes, and
+gives it to someone else.
 **Correct words** fixes misheard ones; keep the same number of words, so that each still plays at its
 own time.
 
-**Who said what.** To give a passage to someone else in the meeting, or to a new name, choose
-**Someone else said this** in that menu (in the Python app, click the speaker's name above the
-passage). The first choices are **Same as before** and **Same as after**: a trailing "...but there you
+**Who said what.** To give a passage to someone else in the meeting, or to a new name, click the
+speaker's name above it. While that voice has no name yet, or one with a **?**, the Flutter app first
+asks who it is in the whole meeting: choose **Only this passage was someone else** there, or
+**Someone else said this** in the … menu. The first choices are **Same as before** and **Same as
+after**: a trailing "...but there you
 go" often lands on the wrong voice, because a second of soft speech carries too little voice to tell
 people apart, and it usually belongs to the person just before. To fix only part of a passage (two
 people in one block, or several passages in a row), choose **Someone else said part of this**, then
 click the first and the last word they said (in the Python app, select the words, right-click and
-choose **Who said these words…**). Each fix also teaches the voice library. **Redo speakers** starts
-over and replaces these fixes.
+choose **Who said these words…**). Each fix also teaches the voice library. In the Flutter app the
+message that follows a new name or a fix has **Undo**. **Redo speakers** starts over. The Flutter app
+keeps these fixes with the person you gave them to; the Python app replaces them.
+
+**Check who said what** (Flutter app, in the meeting's ⋮ menu) goes through a finished transcript once
+more, now that it is known how everybody in it sounds, and moves passages that landed on the wrong
+voice. New recordings get this by themselves. On nine public meetings with known speakers, 98% of the
+words were with the right person afterwards, 90% before. It takes about a minute for two and a half
+hours. Passages you gave to someone stay where they are, names you typed are kept, and **Undo** puts everything
+back. When the app is not sure about a few passages, it asks: it plays each one and you choose who it
+was, or skip it.
 
 **Short bits ("yeah", "so", "but").** A word or two carries too little voice to tell people apart,
 so such scraps used to land on another speaker, or pile up in a "Speaker N" made of nothing else. Two
@@ -139,8 +161,9 @@ title or group it with other occurrences of the same invitation. The app keeps t
 match. It reads the calendar file locally and leaves the calendar itself untouched.
 
 **Voices (recognising people).** On **Transcript**, click a speaker chip and type a name: the app remembers that
-voice. In later meetings it fills in the name by itself and marks it with a **?** on the chip
-(hover shows how close the match was; in the Flutter app, click the chip). Click the chip and press
+voice. Names it knows are listed while you type, in the Flutter app also the people of your other
+meetings. In later meetings it fills in the name by itself and marks it with a **?** on the chip, in
+the Flutter app also on the passages (in the Python app, hover shows how close the match was). Click the chip and press
 **Confirm** if it is right, or type the right name. Only names you type or confirm are learned, so a
 wrong guess never teaches it. Every meeting where you name someone teaches it that voice in a new room, mic or mood; name yourself in
 several meetings (laptop mic, a Teams call, a phone recording) and you will be picked out reliably.
@@ -190,8 +213,8 @@ prints are personal data: keep the folder private, and tell people you use voice
 what, about a minute per hour of meeting; words and typed names are kept), **Add second recording**,
 **Open folder** and **Delete meeting** (moves it to the Trash). The Python app has them as buttons,
 with **People** beside **Redo speakers**. The main menu, ⋮ beside **Record** (at the top right in the
-Python app), has *Transcribe a file…*, *Voices…*, *Summary settings…* (Flutter app), *Names list…* and *Open
-notes folder*.
+Python app), has *Transcribe a file…*, *Your name…* (Flutter app), *Voices…*, *Summary settings…* (Flutter
+app), *Names list…* and *Open notes folder*.
 
 **If something was interrupted.** A recording whose transcript was never finished shows **No transcript
 yet** (**Unfinished** in the Python app). Select it and press **Finish transcript**. If the transcript
@@ -298,30 +321,43 @@ Closing a meeting lets pending changes arrive without replacing a transcript mid
 The library shows sync status. Select it for the last check and the most recent upload
 and download on this device. Each count is for one transfer pass. An edited title or
 summary counts as a meeting update even when the audio already exists in Drive.
+A quick summary the app writes by itself does not: every device writes its own, and it goes
+along with the next change to the meeting.
+Update the app on all your devices: versions up to 0.4 store a meeting's sound once more with every
+change that arrives.
 A check with no changes keeps the previous transfer history. Turning off sync clears it.
 
 Meeting sync has its own opt-in. It includes existing recordings, meeting details, speaker
 labels and transcripts. A meeting removed locally is kept in Drive, and conflicting edits are
 shown in separate copies. See [Privacy](PRIVACY.md).
 
-### Fuller summaries by a language model (optional)
+### Real summaries by a language model (optional)
 
-The summary needs no language model. If you have one in [Ollama](https://ollama.com) on the same
-computer, it can write a fuller summary, starting with a few sentences on what the meeting was about.
-A summary offers this by itself when it finds a suitable model. Otherwise choose one under
-**Summary settings…** in the main menu, then press **Write with gpt-oss 20b** (or whichever you chose) on a
-summary, or turn on **Write one after every transcript**. **Use the quick summary** under **Summary
-options** goes back to the app's own, the only one on phones and tablets.
+By itself the app can only pick sentences out of a meeting. A language model in
+[Ollama](https://ollama.com) on the same computer can tell what happened, the way a colleague would:
+who met and what for, what was decided, which mistakes were caught, who does what, what is stuck and
+which questions nobody could answer. A summary offers this by itself when it finds a suitable model:
+press **Turn on**, and every new meeting gets one. The app then asks whether to write the meetings of
+the last two months too, and does it in the background. **Summary settings…** in the main menu has the
+same choices. **Use the quick summary** under **Summary options** goes back to the app's own. Phones
+and tablets cannot run a model. A meeting recorded there gets its summary on the computer once meeting
+sync has brought it, and sync takes the summary back to the phone. Turn this on on one computer only:
+two would each write their own.
 
-It takes a few minutes, much longer without a graphics card. The app suggests a model of 8 to 30 GB,
-such as `gpt-oss:20b`, and that much memory has to be free. You can keep working meanwhile. A
-recording comes first: the model stops for it and starts again afterwards.
+A voice nobody has named yet is called "Speaker 2" in the text. Name it, and the summary says the name
+at once. When you correct names or words, the summary is written again after you leave the meeting.
+
+It takes six or seven minutes for an hour of talk with a graphics card of 8 GB, much longer without
+one. The app suggests a model of 8 to 30 GB, such as `gpt-oss:20b`, and that much memory has to be
+free. You can keep working meanwhile. A recording comes first: the model stops for it and starts again
+afterwards.
 
 The transcript goes to Ollama on this computer and nowhere else, and the app refuses a model that
 Ollama would run in its cloud. Every line is checked against the transcript, and left out when too few
-of its words were said there, or a name, number or day in it was not. A model can still misunderstand
-what was said, so check the audio before relying on a promise or a date. Your edits, follow-ups, notes
-and titles are kept.
+of its words were said there, or a name, number or day in it was not. The text at the top is written
+from those checked lines and each of its sentences is checked against them. A model can still
+misunderstand what was said, so check the audio before relying on a promise or a date. Your edits,
+follow-ups, notes and titles are kept.
 
 **With llama.cpp instead.** On Linux or macOS, set `MEETING_LLAMA_COMPLETION` to the absolute path of
 a trusted llama.cpp `llama-completion` executable and `MEETING_RECAP_MODEL` to a local

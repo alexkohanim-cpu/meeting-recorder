@@ -1,6 +1,7 @@
 // transcript.json, the format engine.py writes and the desktop app reads.
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:path/path.dart' as p;
 
 class Word {
@@ -12,6 +13,11 @@ class Word {
   static Word fromJson(Map<String, dynamic> j) =>
       Word((j['t'] as num).toDouble(), (j['end'] as num).toDouble(), j['w'] as String, (j['spk'] as num?)?.toInt() ?? 0);
 }
+
+/// When a word is over at the latest. The speech model gives a full stop a late time of its own, so a word can seem to
+/// last for seconds, into what the next person says.
+double spokenEnd(num t, num end, String w) =>
+    math.min(end.toDouble(), t + 0.1 + 0.06 * math.max(3, RegExp('[A-Za-z0-9]').allMatches(w).length));
 
 /// engine.words_of: tokens starting with "▁" begin a word; times are offset into the recording.
 List<Word> wordsOf(List<String> tokens, List<double> times, double offset) {

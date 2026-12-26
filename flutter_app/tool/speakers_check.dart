@@ -28,7 +28,7 @@ Future<void> main(List<String> a) async {
   final normSeconds = clock.elapsedMilliseconds / 1000;
   clock.reset();
   final (List<Float64List> x, List<Span> spans) =
-      usePython ? (pyPrints, pySpans) : embed(audio, words, voiceModelPath(a[0]));
+      usePython ? (pyPrints, pySpans) : embed(audio, words, voiceModelPath(a[0]), asPython: true);
   final embedSeconds = clock.elapsedMilliseconds / 1000;
   clock.reset();
   final trace = GroupTrace();

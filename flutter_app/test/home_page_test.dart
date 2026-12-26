@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meeting_recorder/engine/library.dart';
 import 'package:meeting_recorder/engine/meeting_notes.dart';
 import 'package:meeting_recorder/engine/model_download.dart';
+import 'package:meeting_recorder/engine/naming.dart';
 import 'package:meeting_recorder/engine/recognizer.dart' show missingModels;
 import 'package:meeting_recorder/record/player.dart';
 import 'package:meeting_recorder/record/recorder.dart';
@@ -21,7 +22,9 @@ import 'package:meeting_recorder/ui/meeting_notes.dart' show MeetingSummary;
 import 'package:meeting_recorder/ui/meeting_view.dart';
 import 'package:meeting_recorder/ui/record_bar.dart';
 import 'package:meeting_recorder/ui/recording_panel.dart';
+import 'package:path/path.dart' as p;
 import 'package:record/record.dart';
+import 'scratch_folders.dart';
 
 /// A microphone that opens and stays silent.
 class _Mic extends RecordPlatform {
@@ -76,7 +79,7 @@ Future<void> close(WidgetTester t) async {
 }
 
 void main() {
-  final env = Platform.environment;
+  final env = ownFolders('home_page');
   final skip = !Platform.isLinux ||
       ['MEETING_NOTES_DIR', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME'].any((name) => !(env[name] ?? '').startsWith('/tmp/'));
   final notes = Directory(env['MEETING_NOTES_DIR'] ?? '');
@@ -187,6 +190,84 @@ void main() {
     await t.tap(find.widgetWithText(ChoiceChip, 'Everyone'));
     await t.pumpAndSettle();
     expect(find.text('No date (3)'), findsOneWidget);
+    await close(t);
+  }, skip: skip);
+
+  testWidgets('who you are: asked once, kept after the app was closed, and changed under More', (t) async {
+    final folders = [for (final d in notes.listSync().cast<Directory>()) d]..sort((a, b) => b.path.compareTo(a.path));
+    // Jordan Lee is in four meetings, Sam Park in one.
+    for (final (i, said) in const [(2, "I'll send the permit form."), (3, "I'll call the painter."), (4, 'Good morning.'), (5, 'Good morning.')]) {
+      File('${folders[i].path}/transcript.json').writeAsStringSync(jsonEncode({
+        'title': 'Meeting $i',
+        'seconds': 60.0,
+        'turns': [
+          {'spk': i == 3 ? 1 : 0, 'start': 3.0, 'end': 5.0, 'text': said},
+          {'spk': 0, 'start': 6.0, 'end': 7.0, 'text': 'Thanks.'},
+        ],
+        'names': {'0': 'Jordan Lee', if (i == 3) '1': 'Sam Park'},
+      }));
+      final m = readMeeting(folders[i])!, made = generateMeetingNotes(m);
+      saveMeetingNotes(m, made.copyWith(excerpts: [
+        for (final line in made.excerpts) line.kind == MeetingNoteKind.action ? line.copyWith(approved: true) : line,
+      ]));
+    }
+    final file = File('${env['XDG_CONFIG_HOME']}/meeting-recorder/flutter-settings.json');
+    Map<String, dynamic> settings() => jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+    addTearDown(() => file.existsSync() ? file.writeAsStringSync(jsonEncode(settings()..remove('your_name')..remove('your_name_ask'))) : null);
+    Future<void> says(String button, String hint, List<String> lines) async {
+      await settle(t, () => find.text(button).evaluate().isNotEmpty);
+      expect(find.byTooltip(hint), findsOneWidget);
+      for (final line in lines) {
+        await settle(t, () => find.text(line).evaluate().isNotEmpty);
+      }
+    }
+
+    Future<void> window() async {
+      await t.tap(find.byTooltip('More'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Your name…'));
+      await t.pumpAndSettle();
+    }
+
+    await open(t, const Size(1100, 1600));
+    await says('Follow-ups · 4', '4 still open from all meetings', ['Jordan Lee: Send the permit form', 'Sam Park: Call the painter']);
+    await t.tap(find.text('Follow-ups · 4'));
+    await t.pumpAndSettle();
+    expect(find.text('Are you Jordan Lee?'), findsOneWidget);
+    await t.tap(find.text('Yes'));
+    await t.pumpAndSettle();
+    expect((settings()['your_name'], settings()['your_name_ask']), ('Jordan Lee', false));
+    await t.tap(find.descendant(of: find.byType(Dialog), matching: find.byType(CloseButton)));
+    await t.pumpAndSettle();
+    const mine = '1 for you and 2 with no name yet. Someone else has 1.';
+    await says('Follow-ups · 3', mine, ['To do: Send the permit form', 'Sam Park: Call the painter']);
+    await close(t);
+
+    await open(t, const Size(1100, 1600));
+    await says('Follow-ups · 3', mine, ['To do: Send the permit form']);
+    await t.tap(find.text('Follow-ups · 3'));
+    await t.pumpAndSettle();
+    expect(find.text('Are you Jordan Lee?'), findsNothing);
+    expect(t.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Yours')).selected, isTrue);
+    await t.tap(find.descendant(of: find.byType(Dialog), matching: find.byType(CloseButton)));
+    await t.pumpAndSettle();
+
+    await window();
+    await t.tap(find.widgetWithText(ChoiceChip, 'Sam Park'));
+    await t.pump();
+    await t.tap(find.text('Save'));
+    await t.pumpAndSettle();
+    expect(settings()['your_name'], 'Sam Park');
+    await says('Follow-ups · 3', mine, ['Jordan Lee: Send the permit form', 'To do: Call the painter']);
+
+    await window();
+    await t.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), '');
+    await t.pump();
+    await t.tap(find.text('Remove my name'));
+    await t.pumpAndSettle();
+    expect(settings().containsKey('your_name'), isFalse);
+    await says('Follow-ups · 4', '4 still open from all meetings', ['Sam Park: Call the painter']);
+    expect(t.takeException(), isNull);
     await close(t);
   }, skip: skip);
 
@@ -419,6 +500,42 @@ void main() {
     await close(t);
   }, skip: skip);
 
+  testWidgets('a speaker can be someone from another meeting, and the name is saved though the phone was turned under the dialog', (t) async {
+    final folders = [for (final d in notes.listSync()) d.path]..sort();
+    final said = [for (var i = 0; i < 6; i++) {'w': 'word', 'spk': i ~/ 3, 't': i * .5, 'end': i * .5 + .4}];
+    for (final (folder, names) in [(folders[3], {'0': 'Sam Park'}), (folders.last, <String, String>{})]) {
+      writeTranscript(folder, {'title': p.basename(folder), 'seconds': 3.0, 'words': said, 'turns': turnsOf(said), 'names': names});
+    }
+    Map<String, String> names() => readMeeting(Directory(folders.last))!.names;
+    Finder passage(String who) => find.descendant(of: find.byType(Passage), matching: find.text(who));
+
+    await open(t, const Size(1000, 800));
+    await t.tap(find.text(p.basename(folders.last)));
+    await settle(t, () => find.byType(MeetingView).evaluate().isNotEmpty);
+    await t.tap(find.text('Transcript'));
+    await t.pumpAndSettle();
+    await t.tap(passage('Speaker 1'));
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(ActionChip, 'Sam Park'));
+    await t.pumpAndSettle();
+    expect(names(), {'0': 'Sam Park'});
+
+    await t.tap(passage('Speaker 2'));
+    await t.pumpAndSettle();
+    await t.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), 'Riley Chen');
+    await t.binding.setSurfaceSize(const Size(400, 1000));
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(FilledButton, 'Save'));
+    await t.pumpAndSettle();
+    expect(names(), {'0': 'Sam Park', '1': 'Riley Chen'});
+    await settle(t, () => passage('Riley Chen').evaluate().isNotEmpty);
+    await t.tap(find.text('Undo'));
+    await settle(t, () => passage('Speaker 2').evaluate().isNotEmpty);
+    expect(names(), {'0': 'Sam Park'});
+    expect(t.takeException(), isNull);
+    await close(t);
+  }, skip: skip);
+
   testWidgets('a window made narrow and wide again: the meeting stays open where it was', (t) async {
     final folder = ([for (final d in notes.listSync()) d.path]..sort()).last;
     File('$folder/audio.wav').writeAsBytesSync(wavBytes(List.filled(16000, .1)));
@@ -457,6 +574,12 @@ void main() {
     await t.pumpAndSettle();
     await t.enterText(find.byType(TextField), 'Bring the ladder');
     await width(1000);
+    // Below what the meeting was about.
+    await t.scrollUntilVisible(
+      find.text('Bring the ladder'),
+      200,
+      scrollable: find.descendant(of: find.byType(MeetingSummary), matching: find.byType(Scrollable)).first,
+    );
     expect(find.text('Bring the ladder'), findsOneWidget, reason: 'typed just before the window changed');
     expect(home.player.path, isNotNull);
 

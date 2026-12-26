@@ -70,12 +70,16 @@ T editMeetingMetadata<T>(
 
 const _beforeSummary = '.before-summary-';
 
+/// What the copy says when there was no such file: the older desktop app records without one. An empty copy
+/// would not do, a full disk can leave that.
+const _none = 'null';
+
 /// [save] a summary the app wrote by itself. In a synced meeting the file as it was stays beside the new
 /// one, named after the new one's checksum, for [undoAutomaticSummary].
 void saveAutomaticSummary(String folder, void Function() save) {
-  final file = _metadataFile(folder);
-  final synced = File(p.join(folder, '.meeting-cloud.json')).existsSync() && file.existsSync();
-  final before = synced ? (_beforeAutomatic(folder) ?? file).readAsBytesSync() : null;
+  final file = _metadataFile(folder), old = _beforeAutomatic(folder) ?? file;
+  final synced = File(p.join(folder, '.meeting-cloud.json')).existsSync();
+  final before = !synced ? null : old.existsSync() ? old.readAsBytesSync() : utf8.encode(_none);
   save();
   if (before == null) return;
   try {
@@ -95,22 +99,34 @@ File? _beforeAutomatic(String folder) {
   return before.existsSync() ? before : null;
 }
 
-/// Whether a summary the app wrote by itself is all that changed since the file had the checksum [hash].
-bool onlyAutomaticSummary(String folder, String hash) {
-  final before = _beforeAutomatic(folder);
-  return before != null && '${sha256.convert(before.readAsBytesSync())}' == hash;
+/// Whether a summary the app wrote by itself is all that changed since the file had the checksum [hash], or
+/// since there was no file (null).
+bool onlyAutomaticSummary(String folder, String? hash) {
+  final before = _beforeAutomatic(folder)?.readAsBytesSync();
+  return before != null && (hash == null ? String.fromCharCodes(before) == _none : '${sha256.convert(before)}' == hash);
 }
 
-/// Put the file with the checksum [hash] back. False, and nothing changes, when more changed since.
-bool undoAutomaticSummary(String folder, String hash) => withMeetingMetadataLock(folder, () {
+/// Put the file with the checksum [hash] back, or take it away when there was none (null). False, and
+/// nothing changes, when more changed since.
+bool undoAutomaticSummary(String folder, String? hash) => withMeetingMetadataLock(folder, () {
   if (!onlyAutomaticSummary(folder, hash)) return false;
-  _beforeAutomatic(folder)!.renameSync(_metadataFile(folder).path);
+  if (hash != null) {
+    _beforeAutomatic(folder)!.renameSync(_metadataFile(folder).path);
+  } else {
+    _metadataFile(folder).deleteSync();
+    forgetAutomaticSummary(folder);
+  }
   return true;
 });
 
 void forgetAutomaticSummary(String folder) {
   for (final file in Directory(folder).listSync(followLinks: false).whereType<File>()) {
-    if (p.basename(file.path).startsWith(_beforeSummary)) file.deleteSync();
+    if (!p.basename(file.path).startsWith(_beforeSummary)) continue;
+    try {
+      file.deleteSync();
+    } on FileSystemException {
+      // In use, perhaps. One that stays counts only while its name is the checksum of the meeting's file.
+    }
   }
 }
 

@@ -4,6 +4,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 
 typedef FileHash = ({String hash, int bytes});
@@ -15,6 +16,48 @@ Future<FileHash> hashFile(String path) async =>
 
 Future<FileHash> _read(String path) async =>
     (hash: (await sha256.bind(File(path).openRead()).first).toString(), bytes: await File(path).length());
+
+/// Whether [copy] and [kept] have the same bytes: both are read now, from start to end. [kept] is also written
+/// from memory to the disk before the answer is yes, because [copy] may then be deleted: a power cut must not
+/// take the one that stays.
+Future<bool> sameBytes(String copy, String kept) async =>
+    await File(kept).length() < _inline ? _same(copy, kept) : Isolate.run(() => _same(copy, kept));
+
+bool _same(String copy, String kept) {
+  final open = <RandomAccessFile>[];
+  RandomAccessFile opened(String path, [FileMode mode = FileMode.read]) {
+    final file = File(path).openSync(mode: mode);
+    open.add(file);
+    return file;
+  }
+
+  // A read may give less than it was asked for before the end of the file.
+  int fill(RandomAccessFile file, Uint8List into) {
+    var n = 0;
+    for (var got = 1; got > 0 && n < into.length; n += got) {
+      got = file.readIntoSync(into, n);
+    }
+    return n;
+  }
+
+  try {
+    final a = opened(copy), b = opened(kept);
+    final x = Uint8List(_inline), y = Uint8List(_inline);
+    for (var n = x.length; n == x.length;) {
+      n = fill(a, x);
+      if (fill(b, y) != n) return false;
+      for (var i = 0; i < n; i++) {
+        if (x[i] != y[i]) return false;
+      }
+    }
+    opened(kept, Platform.isWindows ? FileMode.append : FileMode.read).flushSync(); // Windows: only a writer can
+    return true;
+  } finally {
+    for (final file in open) {
+      file.closeSync();
+    }
+  }
+}
 
 /// Remembered hashes, in one small file beside the sync workspace. Losing it only costs a re-read.
 class HashCache {

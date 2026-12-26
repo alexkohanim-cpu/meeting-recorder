@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meeting_recorder/engine/job.dart';
 import 'package:meeting_recorder/engine/library.dart' show readMeeting;
 import 'package:meeting_recorder/engine/plain_error.dart';
+import 'package:meeting_recorder/engine/voice_check.dart';
 import 'package:meeting_recorder/engine/wav_writer.dart';
 import 'package:meeting_recorder/record/player.dart';
 import 'package:meeting_recorder/ui/edit.dart';
@@ -42,6 +43,10 @@ void main() {
       renameSpeaker(folder.path, 0, 'Jordan Lee'),
       moveWords(folder.path, 0, 1, spk: 1),
       await runJob(JobKind.transcribe, folder.path, '${folder.path}/models'),
+      await runJob(JobKind.checkVoices, folder.path, '${folder.path}/models'),
+      answerVoiceQuestion(folder.path, const VoiceQuestion(first: 0, last: 1, voice: 0, likely: [1], atStake: 2), spk: 1),
+      takeBackVoiceAnswer(folder.path),
+      await undoVoiceCheck(folder.path),
       await trash('${folder.path}/not-there'),
     ];
     for (final sentence in said) {

@@ -44,6 +44,8 @@ void main() {
     return readMeeting(folder)!;
   }
 
+  int open(Meeting source) => readFollowUps(source).where((item) => item.open).length;
+
   void actions(Meeting source) {
     saveMeetingNotes(
       source,
@@ -155,7 +157,7 @@ void main() {
     var item = readFollowUps(source).first;
     expect(item.done, isTrue);
     expect(isoDay(item.doneOn!), isoDay(DateTime.now()));
-    expect(openFollowUpCount(source), 0);
+    expect(open(source), 0);
 
     setActionDone(source, 'accepted', false);
     saved = readMeetingMetadata(source.folder)['recorderHistory'] as Map;
@@ -163,7 +165,7 @@ void main() {
     expect(saved.containsKey('doneOn'), isFalse);
     item = readFollowUps(source).first;
     expect(item.open, isTrue);
-    expect(openFollowUpCount(source), 1);
+    expect(open(source), 1);
   });
 
   test('a suggested line is not open until someone keeps it', () {
@@ -172,9 +174,9 @@ void main() {
     final [kept, suggested] = readFollowUps(source);
     expect((kept.open, kept.suggested), (true, false));
     expect((suggested.open, suggested.suggested), (false, true));
-    expect(openFollowUpCount(source), 1);
+    expect(open(source), 1);
     replaceFollowUp(source, suggested.line, suggested.line.copyWith(approved: true));
-    expect(openFollowUpCount(source), 2);
+    expect(open(source), 2);
     // Someone else changed it since it was shown: neither change is lost.
     expect(
       () => replaceFollowUp(source, suggested.line, suggested.line.copyWith(removed: true)),

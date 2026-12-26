@@ -114,6 +114,9 @@ class _Talk {
 
   late final RegExp ask = _askPattern(names.keys);
 
+  /// Where somebody starts to promise or ask, whatever it is about: "I'll", "can you", "Riley will".
+  late final RegExp leads = _pattern("\\b${_leads(names.keys)}\\b(?!'t| not\\b| never\\b| know\\b)");
+
   /// "sam" and "sam park" to "Sam Park".
   final Map<String, String> names = {};
   final Set<String> words = {};
@@ -148,13 +151,13 @@ const _between =
     r"(?:(?:also|just|then|probably|definitely|actually|still|really|quickly|go ahead and|try to|try and|be sure to|go and|have to|need to|want to|like|please|personally|at least|all|so|uh|um|now|gonna|going to|start by|either|basically|kind of|sort of|maybe|obviously|sit down and|get together and|be able to|make sure to|make sure you|make sure that you),? )*";
 
 /// Every way of promising or asking, with the [names] of this meeting ("Riley will ...").
-RegExp _askPattern(Iterable<String> names) => _pattern(
-  '\\b(?:(?<i>i\'ll|i will|i\'m going to|i am going to|i\'m gonna|i\'m about to|i need to|i have to|i\'ve got to|i got to|i gotta|let me|i can|i could)'
+String _leads(Iterable<String> names) =>
+  '(?:(?<i>i\'ll|i will|i\'m going to|i am going to|i\'m gonna|i\'m about to|i need to|i have to|i\'ve got to|i got to|i gotta|let me|i can|i could)'
   '|(?<we>we\'ll|we will|we need to|we have to|we\'ve got to|we got to|we gotta|we\'re going to|we are going to|we\'re gonna|let\'s)'
   '|(?<you>can you|could you|would you|will you|please|you need to|you\'ll need to|you have to|make sure (?:to|you|that you)|be sure to|don\'t forget to|remember to|i need you to|i want you to|i\'d like you to|if you could|if you can|you can|you could|you guys can|you should|you might want to|you\'ll want to|you want to)'
-  '|(?<who>${names.isEmpty ? '(?!)' : names.map(RegExp.escape).join('|')})(?:\'s going to|\'s gonna| is going to| is gonna| will|\'ll| needs to| has to| can you| could you| please))'
-  ' $_between(?<verb>$_doing)\\b',
-);
+  '|(?<who>${names.isEmpty ? '(?!)' : names.map(RegExp.escape).join('|')})(?:\'s going to|\'s gonna| is going to| is gonna| will|\'ll| needs to| has to| can you| could you| please))';
+
+RegExp _askPattern(Iterable<String> names) => _pattern('\\b${_leads(names)} $_between(?<verb>$_doing)\\b');
 final _actionItem = _pattern(r"\baction items?\b(?: (?:for|is|are|here|would be|to)\b)*[:,]? *");
 
 // Words that get something to somebody, or ask somebody for something: nearly always a real task.

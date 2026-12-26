@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -15,6 +16,7 @@ import '../engine/library.dart';
 import '../engine/meeting_notes.dart';
 import '../engine/naming.dart' show correctWords, render;
 import '../engine/plain_error.dart';
+import '../engine/voice_check.dart' show takeBackVoiceAnswer;
 import '../record/player.dart';
 import 'bookmarks.dart';
 import 'calendar_match.dart';
@@ -23,6 +25,7 @@ import 'meeting_attachments.dart';
 import 'meeting_notes.dart';
 import 'paths.dart' show onMobile;
 import 'transcript_search.dart';
+import 'voice_questions.dart';
 
 
 /// Speaker names are written in these colors: every one reads at 4.5:1 or better on its background.
@@ -40,14 +43,16 @@ Color speakerColor(BuildContext context, int index) =>
     (Theme.of(context).brightness == Brightness.dark ? speakerColorsDark : speakerColors)[index % speakerColors.length];
 
 enum _MeetingPage { summary, transcript, files }
-enum _MeetingAction { rename, copyTranscript, shareTranscript, shareRecording, redoSpeakers, addRecording, related, openFolder, delete }
-enum _PassageAction { copy, copyQuote, followUp, decision, myNotes, someoneElse, partSomeoneElse, correct }
+enum _MeetingAction { rename, copyTranscript, shareTranscript, shareRecording, redoSpeakers, checkVoices, undoCheck, addRecording, related, openFolder, delete }
+enum _PassageAction { name, copy, copyQuote, followUp, decision, myNotes, someoneElse, partSomeoneElse, correct }
 
 /// A button's name, with the key that does the same on a computer.
 String _withKey(String label, String key) => onMobile ? label : '$label ($key)';
 
 /// Lines of text stay short enough to read on a wide screen.
 const _readingWidth = 760.0;
+
+const _busy = beingWorkedOn;
 
 /// Where someone is in the open meeting. The window keeps it while the meeting moves between its place
 /// beside the list and a page of its own.
@@ -68,6 +73,9 @@ class MeetingView extends StatefulWidget {
     required this.onDeleted,
     required this.onLearn,
     required this.onRespeak,
+    this.onCheckVoices,
+    this.onUndoCheck,
+    this.isFree,
     required this.onAddSecond,
     required this.missingModels,
     required this.modelsFolder,
@@ -76,6 +84,7 @@ class MeetingView extends StatefulWidget {
     this.onClose,
     this.onBack,
     this.place,
+    this.people,
     this.sourcePassage,
     this.find,
     this.findSerial = 0,
@@ -95,8 +104,17 @@ class MeetingView extends StatefulWidget {
   /// Set when the meeting is a page of its own (phones): its first line then also has the way back.
   final VoidCallback? onBack;
   final MeetingPlace? place;
+
+  /// Who is in all the meetings (peopleIn). Asked when a naming dialog opens.
+  final List<String> Function()? people;
   final bool libraryBusy;
   final VoidCallback onTranscribe, onChanged, onDeleted, onLearn, onRespeak, onAddSecond;
+
+  /// Listen again to who said what, and take back what that changed.
+  final VoidCallback? onCheckVoices, onUndoCheck;
+
+  /// Whether nothing works on this meeting. For an Undo that is still offered when another meeting is on the screen.
+  final bool Function()? isFree;
   final ({double seconds, int serial})? sourcePassage;
 
   /// What the library search was looking for when this meeting was opened from its results.
@@ -125,6 +143,7 @@ class _MeetingViewState extends State<MeetingView> {
   List<String> _texts = const [];
   Future<void> _reading = Future.value();
   bool _elsewhere = false; // another app is working on this meeting
+  bool _lineAway = false; // nothing about who said what above the passages
   bool picking = false; // choosing the words someone else said
   int? anchor; // the first of them
   bool _allVoices = false;
@@ -137,6 +156,8 @@ class _MeetingViewState extends State<MeetingView> {
   _MeetingPage get page => place._page;
   set page(_MeetingPage next) => place._page = next;
   int lastFollowed = -1;
+  (int, double)? _held; // what is being read, and how far down it has to stay when the list is laid out again
+  ScrollPosition? _scroll; // of the list, once it was scrolled
 
   Meeting get m => widget.meeting;
   Player get player => widget.player;
@@ -147,6 +168,7 @@ class _MeetingViewState extends State<MeetingView> {
     _current = this;
     if (m.damaged) page = _MeetingPage.transcript; // which says so, and can write it again
     _elsewhere = workingOn(m.folder) != null;
+    _lineAway = voiceLineAway(m.folder);
     _words();
     player.load(m.playable);
     player.addListener(_onPlayer);
@@ -160,9 +182,16 @@ class _MeetingViewState extends State<MeetingView> {
   @override
   void didUpdateWidget(MeetingView old) {
     super.didUpdateWidget(old);
+    // Progress, or the line about who said what, comes or goes above the passages.
+    final heading = (old.job == null) != (widget.job == null) ||
+        old.meeting.voiceCheck?.questions.length != m.voiceCheck?.questions.length;
+    if (heading || !identical(old.meeting, m)) _hold(old.meeting, heading: heading);
     if (!identical(old.meeting, m)) {
+      _lineAway = voiceLineAway(m.folder);
+      final followed = lastFollowed == spot.value.passage;
       _words();
       if (spot.value.passage >= 0) spot.value = spotAt(player.position);
+      if (followed) lastFollowed = spot.value.passage; // it has another number now: no reason to scroll to it
       if (old.meeting.playable != m.playable && !player.playing) player.load(m.playable);
     }
     _elsewhere = workingOn(m.folder) != null;
@@ -239,28 +268,70 @@ class _MeetingViewState extends State<MeetingView> {
 
   List get allWords => [for (final w in words) ...w];
 
-  /// Ask who [spk] is and save the name.
-  Future<void> nameSpeaker(int spk) async {
-    final name = await askSpeakerName(context, m, spk, play: (i, start) {
-      if (items.isAttached) items.scrollTo(index: i + _header, duration: const Duration(milliseconds: 300), alignment: 0.15);
-      playFrom(start);
-    });
-    if (name == null) return;
-    final error = renameSpeaker(m.folder, spk, name);
-    if (error != null) return mounted ? toast(error) : null;
-    widget.onChanged();
-    widget.onLearn();
+  /// A transcript from before the time of every word was kept. No single passage of it can be given to someone else.
+  bool get _untimed => words.isNotEmpty && words.every((w) => w.isEmpty);
+
+  /// Ask who [spk] is and save the name. [passage]: the one it was asked from. Perhaps only that one is wrong.
+  Future<void> nameSpeaker(int spk, {Map<String, dynamic>? passage}) async {
+    if (!mounted) return;
+    if (!canEditMeeting) return toast(_busy);
+    final meeting = m, was = m.names['$spk'] ?? '', messenger = ScaffoldMessenger.of(context);
+    final go = passage == null || m.playable == null; // asked from a passage, that one stays in sight while others are heard
+    final name = await askSpeakerName(context, m, spk, often: widget.people?.call() ?? const [], play: (i, start) {
+      if (go && items.isAttached) items.scrollTo(index: i + _header, duration: const Duration(milliseconds: 300), alignment: 0.15);
+      playFrom(start, follow: go);
+    }, onOnlyThis: passage == null || _untimed ? null : () => _act(passage, _PassageAction.someoneElse));
+    _takeKeys();
+    if (name == null || name == was && !meeting.guessed.containsKey('$spk')) return;
+    _saveWho(messenger, () => renameSpeaker(meeting.folder, spk, name, seen: meeting), name.isEmpty
+        ? 'Name removed'
+        : name == was
+        ? '$name confirmed'
+        : was.isEmpty
+        ? '${meeting.nameOf(spk)} is now $name'
+        : 'Name changed to $name');
   }
 
-  Future<void> giveWords(int first, int last, String what) async {
-    final all = allWords;
+  /// Ask who said the words [first] to [last] and save it. [passage]: they are all of this one.
+  Future<void> giveWords(int first, int last, String what, {Map<String, dynamic>? passage}) async {
+    final all = allWords, meeting = m, messenger = ScaffoldMessenger.of(context);
     if (all.isEmpty) return;
-    final pick = await pickSpeaker(context, m, all, first, last, what);
-    if (pick == null || !mounted) return;
-    final error = moveWords(m.folder, first, last, spk: pick.$1, name: pick.$2);
-    if (error != null) return toast(error);
-    widget.onChanged();
-    widget.onLearn();
+    final said = all.sublist(first, last + 1), named = passage != null && nameIsSure(m, (passage['spk'] as num).toInt());
+    final pick = await pickSpeaker(context, m, all, first, last, what,
+        often: widget.people?.call() ?? const [], onRename: named ? () => _act(passage, _PassageAction.name) : null);
+    _takeKeys();
+    if (pick == null) return;
+    final name = pick.$2 ?? meeting.names['${pick.$1}'] ?? '';
+    bool theirs(num spk) => nameIsSure(meeting, spk.toInt()) && meeting.nameOf(spk.toInt()).toLowerCase() == name.toLowerCase();
+    if (said.every((w) => theirs(w['spk']))) return;
+    _saveWho(messenger, () => moveWords(meeting.folder, first, last, spk: pick.$1, name: pick.$2, seen: meeting, said: said),
+        name.isEmpty ? 'Speaker changed' : 'Changed to $name');
+  }
+
+  /// Save who said something and offer Undo. The voice library learns after both: that also takes back a voice it was
+  /// taught by mistake. [messenger] is still there when this view is not (the phone was turned under the dialog).
+  void _saveWho(ScaffoldMessengerState messenger, String? Function() save, String done) {
+    final folder = m.folder, changed = widget.onChanged, learn = widget.onLearn;
+    final isFree = widget.isFree;
+    bool free() => mounted ? canEditMeeting : (isFree?.call() ?? workingOn(folder) == null);
+    void say(String text) => messenger.showSnackBar(SnackBar(content: Text(text)));
+    messenger.clearSnackBars();
+    if (!free()) return say(_busy);
+    final (error, undo) = undoable(folder, save);
+    if (undo == null) {
+      changed(); // perhaps what is on the screen is no longer true
+      return say(error!);
+    }
+    void offer(String text) => messenger.showSnackBar(_undoBar(text, () {
+      if (!free()) return offer(_busy);
+      if (undo() case final error?) return say(error);
+      messenger.clearSnackBars(); // the voice it learned may be waiting to be told
+      changed();
+      learn();
+    }));
+    changed();
+    learn();
+    offer(done);
   }
 
   /// "Someone else said part of this": the first word they said, then the last.
@@ -316,10 +387,61 @@ class _MeetingViewState extends State<MeetingView> {
   void show(_MeetingPage next) {
     if (next == page) return;
     lastFollowed = -1; // still playing: the transcript opens at the part being heard
+    _scroll = null;
     setState(() => page = next);
   }
 
+  /// The transcript was [old] until now. New names can take more or fewer lines above the passages, so can what else
+  /// stands there ([heading]), and a passage given to the voice before it joins that one: what is being read stays
+  /// where it is.
+  void _hold(Meeting old, {required bool heading}) {
+    int count(Map<String, dynamic> turn) => ' '.allMatches(turn['text'] as String).length + 1;
+    List<(int, String)> passages(Meeting of) { // the number of its first word, and who says it
+      var word = 0;
+      final out = <(int, String)>[];
+      for (final t in of.turns) {
+        out.add((word, shownName(of, (t['spk'] as num).toInt())));
+        word += count(t);
+      }
+      return out;
+    }
+
+    int holding(int word, List<(int, String)> passages) => passages.lastIndexWhere((p) => p.$1 <= word);
+    if (!items.isAttached) { // on another page meanwhile
+      final i = place._top - _header, before = i < 0 ? const <(int, String)>[] : passages(old);
+      if (i >= 0 && i < before.length) place._top = holding(before[i].$1, passages(m)) + _header;
+      return;
+    }
+    if (_scroll?.isScrollingNotifier.value ?? false) return; // a jump would take the list from under the finger
+    final seen = [...positions.itemPositions.value]..sort((a, b) => a.index - b.index);
+    if (seen.isEmpty || seen.first.index < _header && seen.first.itemLeadingEdge >= 0) return; // at the top
+    final before = passages(old), now = passages(m);
+    if (now.isEmpty || !heading && listEquals(before, now)) return;
+    (int, double)? about; // when everything in sight has another beginning now
+    for (final (index, edge, end) in [
+      for (final p in seen) (p.index, p.itemLeadingEdge, p.itemTrailingEdge),
+      (seen.last.index + 1, seen.last.itemTrailingEdge, double.infinity), // not in sight, but it starts where the last one ends
+    ]) {
+      final i = index - _header;
+      if (i < 0 || i >= before.length) continue;
+      final word = (end - edge) / count(old.turns[i]); // how high one is
+      final at = holding(before[i].$1 + (edge < 0 ? -edge ~/ word : 0), now); // what the first one in sight is in now
+      if (now[at].$1 == before[i].$1) {
+        _held = (at + _header, edge);
+        return;
+      }
+      about ??= (at + _header, edge + (now[at].$1 - before[i].$1) * word);
+    }
+    _held = about;
+  }
+
   void _keepPlace() {
+    final held = _held;
+    _held = null;
+    if (held != null && items.isAttached &&
+        !positions.itemPositions.value.any((p) => p.index == held.$1 && (p.itemLeadingEdge - held.$2).abs() < .002)) {
+      return items.jumpTo(index: held.$1, alignment: held.$2);
+    }
     final top = positions.itemPositions.value.where((p) => p.itemTrailingEdge > 0);
     if (top.isEmpty) return;
     final first = top.reduce((a, b) => a.index < b.index ? a : b);
@@ -411,7 +533,7 @@ class _MeetingViewState extends State<MeetingView> {
   }
 
   void _onPlayer() {
-    if (!mounted) return;
+    if (!mounted || askingIn != null) return; // a question is played: the transcript stays where it is
     spot.value = player.playing || player.position > 0 ? spotAt(player.position) : (passage: -1, word: -1);
     if (!player.playing) return;
     final i = spot.value.passage;
@@ -430,8 +552,8 @@ class _MeetingViewState extends State<MeetingView> {
     if (!visible && items.isAttached) items.scrollTo(index: i + _header, duration: const Duration(milliseconds: 300), alignment: 0.2);
   }
 
-  void playFrom(double t) {
-    follow = true;
+  void playFrom(double t, {bool follow = true}) {
+    this.follow = follow;
     _atMatch = false;
     lastFollowed = -1;
     if (m.playable != null) {
@@ -450,15 +572,17 @@ class _MeetingViewState extends State<MeetingView> {
     ..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(content: Text(text)));
 
-  Future<void> passageMenu(int i, Offset at) async {
+  Future<void> passageMenu(Map<String, dynamic> turn, Offset at) async {
     final screen = Overlay.of(context).context.findRenderObject() as RenderBox;
-    final canEdit = _canEdit;
+    final canEdit = _canEdit, spk = (turn['spk'] as num).toInt(), who = m.nameOf(spk);
     PopupMenuItem<_PassageAction> item(_PassageAction value, String label, {bool edits = true}) =>
         PopupMenuItem(value: value, enabled: canEdit || !edits, child: Text(label));
     final action = await showMenu<_PassageAction>(
       context: context,
       position: RelativeRect.fromRect(screen.globalToLocal(at) & Size.zero, Offset.zero & screen.size),
       items: [
+        item(_PassageAction.name, nameIsSure(m, spk) ? 'Change name' : m.names['$spk'] == who ? 'Is this $who?' : 'Name $who'),
+        const PopupMenuDivider(),
         item(_PassageAction.copy, 'Copy text', edits: false),
         item(_PassageAction.copyQuote, 'Copy with name and time', edits: false),
         const PopupMenuDivider(),
@@ -471,9 +595,24 @@ class _MeetingViewState extends State<MeetingView> {
         item(_PassageAction.correct, 'Correct words'),
       ],
     );
-    if (action == null || !mounted || i >= m.turns.length) return;
+    if (action != null) await _act(turn, action);
+  }
+
+  /// [passage]: as it was when the menu or the dialog opened. Since then the transcript may have been read again, after a
+  /// change made just before, say: the passage can have another number, another voice, or be gone.
+  Future<void> _act(Map<String, dynamic> passage, _PassageAction action) async {
+    if (const {_PassageAction.someoneElse, _PassageAction.partSomeoneElse, _PassageAction.correct}.contains(action)) {
+      for (Future<void>? read; read != _reading;) {
+        await (read = _reading);
+      }
+    }
+    if (!mounted || !_onTop) return; // a second click while the words were read
+    final i = m.turns.indexWhere((t) => t['start'] == passage['start'] && t['text'] == passage['text']);
+    if (i < 0) return toast('This passage changed meanwhile. Try again.');
     final turn = m.turns[i], text = turn['text'] as String;
     switch (action) {
+      case _PassageAction.name:
+        return nameSpeaker((turn['spk'] as num).toInt(), passage: turn);
       case _PassageAction.copy:
         Clipboard.setData(ClipboardData(text: text));
         return toast('Text copied');
@@ -489,13 +628,11 @@ class _MeetingViewState extends State<MeetingView> {
       case _PassageAction.someoneElse:
       case _PassageAction.partSomeoneElse:
       case _PassageAction.correct:
-        await _reading;
-        if (!mounted) return;
         final ws = i < words.length ? words[i] : const <Map<String, dynamic>>[];
         if (ws.isEmpty || !canEditMeeting) return toast('This passage cannot be changed right now. Try again in a moment.');
         if (action == _PassageAction.correct) return editPassage(i, ws);
         if (action == _PassageAction.partSomeoneElse) return setState(() => picking = true);
-        return giveWords(offsets[i], offsets[i] + ws.length - 1, 'this passage');
+        return giveWords(offsets[i], offsets[i] + ws.length - 1, 'this passage', passage: turn);
     }
   }
 
@@ -585,7 +722,7 @@ class _MeetingViewState extends State<MeetingView> {
 
   /// Save an addition and offer Undo. [save] returns false when there was nothing to add.
   void _change(bool Function() save, {required String done, required void Function() undo, String already = ''}) {
-    if (!canEditMeeting) return toast('This meeting is being worked on. Try again when that is done.');
+    if (!canEditMeeting) return toast(_busy);
     final changed = widget.onChanged, messenger = ScaffoldMessenger.of(context);
     void failed() => messenger.showSnackBar(const SnackBar(content: Text('Could not save the change. Try again.')));
     try {
@@ -596,23 +733,22 @@ class _MeetingViewState extends State<MeetingView> {
     changed();
     messenger
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
+      ..showSnackBar(_undoBar(done, () {
+        try {
+          undo();
+        } catch (_) {
+          return failed();
+        }
+        changed();
+      }));
+  }
+
+  SnackBar _undoBar(String done, VoidCallback undo) => SnackBar(
         content: Text(done),
         persist: false,
         duration: const Duration(seconds: 6),
-        action: SnackBarAction(
-          label: 'Undo',
-          onPressed: () {
-            try {
-              undo();
-            } catch (_) {
-              return failed();
-            }
-            changed();
-          },
-        ),
-      ));
-  }
+        action: SnackBarAction(label: 'Undo', onPressed: undo),
+      );
 
   Future<void> editPassage(int i, List<Map<String, dynamic>> passageWords) async {
     final first = offsets[i];
@@ -771,6 +907,10 @@ class _MeetingViewState extends State<MeetingView> {
             share(recording: action == _MeetingAction.shareRecording, origin: origin);
           case _MeetingAction.redoSpeakers:
             widget.onRespeak();
+          case _MeetingAction.checkVoices:
+            checkVoices();
+          case _MeetingAction.undoCheck:
+            widget.onUndoCheck?.call();
           case _MeetingAction.addRecording:
             widget.onAddSecond();
           case _MeetingAction.related:
@@ -795,6 +935,10 @@ class _MeetingViewState extends State<MeetingView> {
           ),
         if (m.ready) ...[
           PopupMenuItem(value: _MeetingAction.redoSpeakers, enabled: canEditMeeting, child: const Text('Redo speakers')),
+          if (widget.onCheckVoices != null)
+            PopupMenuItem(value: _MeetingAction.checkVoices, enabled: canEditMeeting, child: const Text('Check who said what')),
+          if (m.voiceCheck?.canUndo ?? false)
+            PopupMenuItem(value: _MeetingAction.undoCheck, enabled: canEditMeeting, child: const Text('Undo the check')),
           PopupMenuItem(value: _MeetingAction.addRecording, enabled: canEditMeeting, child: const Text('Add second recording')),
         ],
         if (widget.onOpenSeries != null)
@@ -916,8 +1060,108 @@ class _MeetingViewState extends State<MeetingView> {
                 label: const Text('Write the transcript again'),
                 onPressed: _canEdit ? widget.onTranscribe : null),
       ] else if (m.ready && m.turns.isEmpty) const Text('No speech was found in this recording.'),
+      voiceLine(context),
     ]);
   }
+
+  /// One quiet line above the passages: that the app can check who said what, then what it still wants to know.
+  Widget voiceLine(BuildContext context) {
+    final check = m.voiceCheck, open = check?.questions.length ?? 0, sound = m.playable != null;
+    final offer = check == null && widget.onCheckVoices != null && m.speakerOrder.length > 2 && sound && widget.missingModels.isEmpty;
+    if (_lineAway || widget.job != null || m.working != null || open == 0 && !offer) return const SizedBox.shrink();
+    final passages = open == 1 ? '1 passage' : '$open passages';
+    final (text, label, action) = offer
+        ? ('Passages under the wrong name? The app can check and move them ($_checkTime).', 'Check now', checkVoices)
+        : !sound
+        ? ('The app is not sure who said $passages. Perhaps you can tell.', 'Show me', answerQuestions)
+        : ('$passages ${open == 1 ? 'needs' : 'need'} your ear: the app is not sure who said ${open == 1 ? 'it' : 'them'}.', 'Listen', answerQuestions);
+    return Container(
+      constraints: const BoxConstraints(maxWidth: _readingWidth),
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 40), // level with the button beside it
+            alignment: AlignmentDirectional.centerStart,
+            child: Wrap(spacing: 12, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              Text(text),
+              FilledButton.tonal(onPressed: _canEdit ? action : null, child: Text(label)),
+            ]),
+          ),
+        ),
+        IconButton(tooltip: 'Don’t ask again', icon: const Icon(Icons.close), onPressed: _canEdit ? () => _closeLine(offer) : null),
+      ]),
+    );
+  }
+
+  /// Listening to the recording is nearly all of it: a second for two minutes of it on a computer with six threads
+  /// (measured), twice that is a guess for a tablet.
+  String get _checkTime {
+    final seconds = (m.seconds ?? 0) / (onMobile ? 60 : 120) * 6 / Platform.numberOfProcessors.clamp(2, 6);
+    final minutes = (seconds / 60).round();
+    return minutes < 1 ? 'less than a minute' : 'about $minutes ${minutes == 1 ? 'minute' : 'minutes'}';
+  }
+
+  /// Put the line away in this meeting for good, or bring it back. Tells whether that was saved.
+  bool _setLineAway(bool away) {
+    setState(() => _lineAway = away);
+    try {
+      putVoiceLineAway(m.folder, away);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void _closeLine(bool offer) {
+    if (!_setLineAway(true)) return toast('This could not be saved, so the line will be back.');
+    final folder = m.folder, changed = widget.onChanged;
+    changed();
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(_undoBar(
+          offer ? 'You can still do this later: Check who said what in the ⋮ menu.' : 'You will not be asked about this meeting again.', () {
+        // Perhaps another meeting is on the screen by now.
+        try {
+          mounted && m.folder == folder ? _setLineAway(false) : putVoiceLineAway(folder, false);
+        } catch (_) {}
+        changed();
+      }));
+  }
+
+  void checkVoices() {
+    if (!canEditMeeting) return toast(_busy);
+    if (_lineAway) _setLineAway(false); // somebody who asks for it wants to see what comes out
+    // Its progress is shown at the top of the transcript. What is being read stays where it is.
+    final top = page == _MeetingPage.transcript && positions.itemPositions.value.any((p) => p.index < _header);
+    if (!top) toast('$checkingVoices. That takes $_checkTime, and you can keep reading.');
+    widget.onCheckVoices!();
+  }
+
+  /// Ask what the check could not tell. The window reads the transcript itself: here it is read again when that closes.
+  Future<void> answerQuestions() async {
+    if (!canEditMeeting) return toast(_busy);
+    final folder = m.folder, messenger = ScaffoldMessenger.of(context), changed = widget.onChanged, learn = widget.onLearn;
+    final isFree = widget.isFree;
+    bool free() => mounted ? canEditMeeting : (isFree?.call() ?? workingOn(folder) == null);
+    messenger.clearSnackBars(); // behind the window nobody can press them
+    final (:saved, :done, :problem) = await askWhoSaidIt(context, m, player, free: free, often: widget.people?.call() ?? const []);
+    if (problem != null) messenger.showSnackBar(SnackBar(content: Text(problem)));
+    if (!saved && problem == null) return;
+    changed(); // also what somebody else changed meanwhile
+    if (saved) learn();
+    if (!done) return;
+    messenger.showSnackBar(_undoBar('That was the last one. Thank you.', () {
+      if (free() ? takeBackVoiceAnswer(folder) : _busy case final error?) {
+        messenger.showSnackBar(SnackBar(content: Text(error)));
+        return;
+      }
+      changed();
+      learn();
+    }));
+  }
+
+  String _thinks(int s) => 'The app thinks this is ${m.nameOf(s)}. Confirm or change the name.';
 
   Widget speakerChip(BuildContext context, int s) {
     final seconds = m.talk[s] ?? 0, brief = m.isBrief(s, m.talk);
@@ -927,7 +1171,7 @@ class _MeetingViewState extends State<MeetingView> {
       tooltip: automatic
           ? 'Matched by voice from earlier meetings. Change the name if it is wrong.'
           : suggested
-          ? 'The app thinks this is ${m.nameOf(s)}. Confirm or change the name.'
+          ? _thinks(s)
           : brief
           ? 'Heard for under 30 seconds: often a cough or a few words.'
           : unnamed
@@ -1093,7 +1337,7 @@ class _MeetingViewState extends State<MeetingView> {
   Widget passage(BuildContext context, int i, bool canEdit) {
     final t = m.turns[i], spk = (t['spk'] as num).toInt();
     final first = i < offsets.length ? offsets[i] : 0;
-    final match = search.match;
+    final match = search.match, sure = nameIsSure(m, spk), who = m.nameOf(spk);
     return Align(
       alignment: Alignment.topLeft,
       child: ConstrainedBox(
@@ -1101,7 +1345,9 @@ class _MeetingViewState extends State<MeetingView> {
         child: Passage(
           key: ValueKey(i),
           index: i,
-          speaker: m.nameOf(spk),
+          speaker: shownName(m, spk),
+          nameTip: sure ? 'Change who said this' : who == m.names['$spk'] ? _thinks(spk) : 'Say who this is',
+          onName: canEdit && !picking ? () => _act(t, sure && !_untimed ? _PassageAction.someoneElse : _PassageAction.name) : null,
           color: speakerColor(context, m.speakerOrder.indexOf(spk)),
           start: (t['start'] as num).toDouble(),
           text: t['text'] as String,
@@ -1113,7 +1359,7 @@ class _MeetingViewState extends State<MeetingView> {
           textKey: match?.passage == i ? _matchText : null,
           onPlay: playFrom,
           onPick: picking && canEdit ? (k) => pickWord(first + k) : null,
-          onMenu: (at) => passageMenu(i, at),
+          onMenu: (at) => passageMenu(t, at),
         ),
       ),
     );
@@ -1145,9 +1391,10 @@ class _MeetingViewState extends State<MeetingView> {
         if (search.open) TranscriptSearchBar(search: search, readingFrom: _readingFrom, onClose: closeSearch),
         if (picking) pickingStrip(context),
         Expanded(
-          child: NotificationListener<UserScrollNotification>(
-            onNotification: (_) {
-              follow = false;
+          child: NotificationListener<ScrollNotification>(
+            onNotification: (scroll) {
+              if (scroll is UserScrollNotification) follow = false;
+              if (scroll is ScrollStartNotification) _scroll = Scrollable.of(scroll.context!).position;
               return false;
             },
             child: ScrollablePositionedList.builder(
@@ -1249,6 +1496,8 @@ class Passage extends StatefulWidget {
     this.textKey,
     this.marked,
     this.onPick,
+    this.onName,
+    this.nameTip = '',
   });
   final int index;
   final String speaker, text;
@@ -1263,6 +1512,8 @@ class Passage extends StatefulWidget {
   final void Function(double seconds) onPlay;
   final void Function(int word)? onPick;
   final void Function(Offset at) onMenu;
+  final VoidCallback? onName; // null: nothing can be changed now
+  final String nameTip;
 
   @override
   State<Passage> createState() => _PassageState();
@@ -1289,6 +1540,7 @@ class _PassageState extends State<Passage> {
       widget.spot.addListener(_moved);
     }
     _lit = _word();
+    if (widget.onName == null) _over = false; // it is only text now, and nothing tells when the mouse leaves
   }
 
   void _moved() {
@@ -1299,6 +1551,7 @@ class _PassageState extends State<Passage> {
   @override
   void dispose() {
     widget.spot.removeListener(_moved);
+    _tap?.dispose();
     super.dispose();
   }
 
@@ -1341,6 +1594,48 @@ class _PassageState extends State<Passage> {
     ];
   }
 
+  bool _over = false; // the mouse is on the name
+  TapGestureRecognizer? _tap; // of the name, once it is touched
+
+  /// Who is speaking. A button to say so, as high as the row, without a Tab stop of its own: the menu has the same.
+  /// Every row has one, so it is made of little and the mouse brings its tooltip: with an InkWell and a Tooltip a row
+  /// took a quarter longer to build.
+  Widget _speaker(double target) {
+    final on = widget.onName != null;
+    final name = ConstrainedBox(
+      constraints: BoxConstraints(minWidth: target, minHeight: target),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        widthFactor: 1,
+        child: Text(widget.speaker,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontWeight: FontWeight.w600, color: widget.color, decoration: on && _over ? TextDecoration.underline : null)),
+      ),
+    );
+    if (!on) return name;
+    return Semantics(
+      container: true,
+      button: true,
+      label: widget.speaker,
+      tooltip: widget.nameTip,
+      onTap: widget.onName,
+      excludeSemantics: true,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _over = true),
+        onExit: (_) => setState(() => _over = false),
+        child: Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: (down) => (_tap ??= TapGestureRecognizer())
+            ..onTap = widget.onName
+            ..addPointer(down),
+          child: _over ? Tooltip(message: widget.nameTip, child: name) : name,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context), scheme = theme.colorScheme, playing = _lit != -2;
@@ -1362,10 +1657,7 @@ class _PassageState extends State<Passage> {
           padding: const EdgeInsets.only(left: 10, bottom: 6),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
-              Flexible(
-                child: Text(widget.speaker,
-                    maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w600, color: widget.color)),
-              ),
+              Flexible(child: _speaker(target)),
               const SizedBox(width: 6),
               Tooltip(
                 message: 'Play from here',

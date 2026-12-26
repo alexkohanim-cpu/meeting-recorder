@@ -10,6 +10,7 @@ import 'package:meeting_recorder/engine/meeting_metadata.dart';
 import 'package:meeting_recorder/engine/meeting_notes.dart';
 import 'package:meeting_recorder/ui/follow_ups.dart';
 import 'package:meeting_recorder/ui/meeting_history.dart';
+import 'package:meeting_recorder/ui/you.dart';
 import 'package:path/path.dart' as p;
 
 void main() {
@@ -17,10 +18,19 @@ void main() {
   final now = DateTime.now();
   DateTime day(int ahead) => DateTime(now.year, now.month, now.day + ahead);
 
-  setUp(() => root = Directory.systemTemp.createTempSync('follow-ups-test-'));
-  tearDown(() => root.deleteSync(recursive: true));
+  setUp(() {
+    root = Directory.systemTemp.createTempSync('follow-ups-test-');
+    You.instance = You()..load(ask: false);
+  });
+  tearDown(() {
+    You.instance = You();
+    root.deleteSync(recursive: true);
+  });
 
-  Meeting meeting(String title, int daysAgo, List<MeetingNoteExcerpt> lines) {
+  Meeting meeting(String title, int daysAgo, List<MeetingNoteExcerpt> lines, {
+    Map<String, String> names = const {'0': 'Riley Chen'},
+    String said = 'Good morning.',
+  }) {
     final folder = Directory(p.join(root.path, title.replaceAll(' ', '-')))..createSync();
     final started = DateTime(now.year, now.month, now.day - daysAgo, 10);
     File(p.join(folder.path, 'meeting.json')).writeAsStringSync(jsonEncode({'started': started.toIso8601String()}));
@@ -29,9 +39,9 @@ void main() {
         'title': title,
         'seconds': 100,
         'turns': [
-          {'start': 0, 'end': 4, 'spk': 0, 'text': 'Good morning.'},
+          {'start': 0, 'end': 4, 'spk': 0, 'text': said},
         ],
-        'names': {'0': 'Riley Chen'},
+        'names': names,
       }),
     );
     final made = readMeeting(folder)!;
@@ -46,11 +56,12 @@ void main() {
     return made;
   }
 
-  MeetingNoteExcerpt line(String text, {DateTime? due, String? owner, bool kept = true, double start = 72}) =>
+  MeetingNoteExcerpt line(String text, {DateTime? due, String? owner, bool kept = true, double start = 72, String? said}) =>
       MeetingNoteExcerpt(
         id: text,
         kind: MeetingNoteKind.action,
-        sourceText: text,
+        sourceText: said ?? text,
+        summary: said == null ? null : text,
         start: start,
         due: due,
         owner: owner,
@@ -97,7 +108,8 @@ void main() {
 
   MeetingNoteExcerpt saved(Meeting from, String id) =>
       readMeetingNotes(from)!.excerpts.singleWhere((entry) => entry.id == id);
-  Finder box(String text) => find.byWidgetPredicate((w) => w is Checkbox && w.semanticLabel == text);
+  // Also with who has it in front.
+  Finder box(String text) => find.byWidgetPredicate((w) => w is Checkbox && 'x: ${w.semanticLabel}'.endsWith(': $text'));
 
   testWidgets('groups the open ones, and ticks one with undo saved in the file', (tester) async {
     final garden = meeting('Garden review', 3, [
@@ -116,7 +128,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(readMeetingHistory(garden).completed, {'Print the map'});
     expect(changes, 1);
-    expect(find.text('Print the map'), findsNothing); // in Done, which starts folded
+    expect(find.textContaining('Print the map'), findsNothing); // in Done, which starts folded
     expect(find.text('Done (1)'), findsOneWidget);
     await tester.tap(find.text('Undo'));
     await tester.pumpAndSettle();
@@ -183,14 +195,15 @@ void main() {
     await tester.tap(find.widgetWithText(ChoiceChip, 'Sam Park'));
     await tester.pumpAndSettle();
     expect(find.text('No date (5)'), findsOneWidget);
-    expect(find.text('Task 1'), findsNothing);
+    expect(find.text('Sam Park: Task 2'), findsOneWidget);
+    expect(find.textContaining('Task 1'), findsOneWidget, reason: 'Task 10, not Task 1');
     await tester.tap(find.widgetWithText(ChoiceChip, 'Everyone'));
     await tester.pumpAndSettle();
 
     await tester.enterText(find.byType(TextField), 'suggestion 4');
     await tester.pumpAndSettle();
     expect(find.text('Suggestion 4'), findsOneWidget); // a search opens what was folded
-    expect(find.text('Task 4'), findsNothing);
+    expect(find.textContaining('Task 4'), findsNothing);
     await tester.tap(find.byTooltip('Clear'));
     await tester.pumpAndSettle();
     expect(find.text('No date (10)'), findsOneWidget);
@@ -221,7 +234,7 @@ void main() {
     person = 'Sam Park'; // the same person, spelled as another meeting has it
     await reopen();
     expect(find.text('No date (1)'), findsOneWidget);
-    expect(find.text('Call the office'), findsOneWidget);
+    expect(find.text('sam park: Call the office'), findsOneWidget);
     expect(tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'sam park')).selected, isTrue);
     // Next to Everyone, not off the end of the row.
     final places = [for (final chip in tester.widgetList<ChoiceChip>(find.byType(ChoiceChip))) (chip.label as Text).data];
@@ -230,7 +243,7 @@ void main() {
     updateMeetingNote(garden, 'Call the office', (entry) => entry.copyWith(removed: true));
     await reopen();
     expect(find.text('Sam Park has nothing open.'), findsOneWidget);
-    expect(find.text('Print the map'), findsNothing);
+    expect(find.textContaining('Print the map'), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.tap(find.text('Show everyone'));
     await tester.pumpAndSettle();
@@ -334,6 +347,286 @@ void main() {
     await open(tester, []);
     expect(find.byType(ChoiceChip), findsNothing);
     expect(find.textContaining('No follow-ups yet.'), findsOneWidget);
+  });
+
+  testWidgets('keeping a line or changing its words leaves it with whoever promised it', (tester) async {
+    const said = "I'll print the map of the beds for Sam.", map = 'Print the map of the beds';
+    const names = {'0': 'Jordan Lee', '1': 'Sam Park'};
+    // A language model named the wrong one.
+    final found = line(map, said: said, owner: 'Sam Park', kept: false, start: 0);
+    final garden = meeting('Garden review', 3, [found], names: names, said: said);
+    await open(tester, [garden]);
+    expect(find.text('Jordan Lee: $map'), findsOneWidget);
+
+    await tester.tap(find.text('Keep'));
+    await tester.pumpAndSettle();
+    expect(find.text('No date (1)'), findsOneWidget);
+    expect(find.text('Jordan Lee: $map'), findsOneWidget);
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    expect(saved(garden, map).toJson(), found.toJson());
+
+    await tester.tap(find.byTooltip('Edit'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextField, 'Jordan Lee'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextField, 'What to do'), 'Hang up two maps');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Jordan Lee: Hang up two maps'), findsOneWidget);
+    // And with that voice, once it has its right name.
+    final corrected = meeting('Garden review', 3, [saved(garden, map)], names: {...names, '0': 'Riley Chen'}, said: said);
+    expect(readFollowUps(corrected).single.who!.label, 'Riley Chen');
+  });
+
+  group('who is you', () {
+    final saves = <(String?, bool)>[];
+    void ask({String? name}) => You.instance = You()..load(name: name, save: (name, ask) => saves.add((name, ask)));
+    setUp(() {
+      saves.clear();
+      ask();
+    });
+
+    List<String?> chips(WidgetTester tester) =>
+        [for (final chip in tester.widgetList<ChoiceChip>(find.byType(ChoiceChip))) (chip.label as Text).data];
+    String chosen(WidgetTester tester) =>
+        (tester.widgetList<ChoiceChip>(find.byType(ChoiceChip)).singleWhere((chip) => chip.selected).label as Text).data!;
+    Finder you(String line) => find.byWidgetPredicate((w) => w is Checkbox && w.semanticLabel == 'You: $line');
+    Future<void> reopen(WidgetTester tester) async {
+      await tester.tap(find.byType(CloseButton));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open list'));
+      await tester.pumpAndSettle();
+    }
+
+    /// Jordan Lee is in all three meetings, the others in one each.
+    List<Meeting> library() => [
+      meeting('Garden review', 3, [
+        line('Print the map', owner: 'Jordan Lee'),
+        line('Call the office', owner: 'Sam Park', due: day(0)),
+        line('Order seeds'),
+      ], names: {'0': 'Jordan Lee', '1': 'Sam Park'}),
+      meeting('Budget review', 4, [line('Send the numbers', owner: 'jordan lee')], names: {'0': 'Jordan Lee', '1': 'Riley Chen'}),
+      meeting('Library day', 5, [line('Dust the shelves', kept: false)], names: {'0': 'Jordan Lee'}),
+    ];
+
+    testWidgets('one name is in clearly the most meetings: yes, and the page is theirs from then on', (tester) async {
+      await open(tester, library());
+      expect(find.text('Are you Jordan Lee?'), findsOneWidget);
+      expect((chips(tester).first, chosen(tester)), ('Everyone', 'Everyone'));
+      await tester.tap(find.text('Yes'));
+      await tester.pumpAndSettle();
+      expect(You.instance.name, 'Jordan Lee');
+      expect(saves, [('Jordan Lee', false)]);
+      expect(find.text('Are you Jordan Lee?'), findsNothing);
+      expect(chips(tester), ['Yours', 'Everyone', 'Sam Park']);
+      expect(chosen(tester), 'Yours');
+      expect(you('Print the map'), findsOneWidget);
+      expect(you('Send the numbers'), findsOneWidget);
+      expect(find.textContaining('Call the office'), findsNothing);
+      expect(person, isNull, reason: 'theirs is where it opens by itself');
+
+      await reopen(tester);
+      expect(chosen(tester), 'Yours');
+      expect(find.text('Are you Jordan Lee?'), findsNothing);
+      await tester.tap(find.text('Everyone'));
+      await tester.pumpAndSettle();
+      expect(find.text('Sam Park: Call the office'), findsOneWidget);
+      await reopen(tester);
+      expect(chosen(tester), 'Everyone', reason: 'as chosen the last time');
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Yours'));
+      await tester.pumpAndSettle();
+      await reopen(tester);
+      expect(chosen(tester), 'Yours');
+      person = 'Sam Park';
+      await reopen(tester);
+      expect(chosen(tester), 'Sam Park');
+    });
+
+    testWidgets('a wrong yes can be taken back', (tester) async {
+      await open(tester, library());
+      await tester.tap(find.text('Yes'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+      expect(find.text('Are you Jordan Lee?'), findsOneWidget);
+      expect((You.instance.name, chosen(tester)), (null, 'Everyone'));
+      expect(saves.last, (null, true));
+    });
+
+    testWidgets('someone else: picked from the names, or typed', (tester) async {
+      await open(tester, library());
+      Future<void> other() async {
+        await tester.tap(find.text('Someone else…'));
+        await tester.pumpAndSettle();
+      }
+
+      await other();
+      expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Save')).onPressed, isNull);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(You.instance.name, isNull);
+      expect(find.text('Are you Jordan Lee?'), findsOneWidget);
+      await other();
+      await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('Sam Park')));
+      await tester.pump();
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect((You.instance.name, chosen(tester)), ('Sam Park', 'Yours'));
+      expect(you('Call the office'), findsOneWidget);
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+      await other();
+      await tester.enterText(find.byType(TextField).last, ' Casey  Morgan ');
+      await tester.pump();
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(You.instance.name, 'Casey Morgan');
+    });
+
+    testWidgets('nobody stands out: the names to pick from', (tester) async {
+      await open(tester, [
+        meeting('Garden review', 3, [line('Print the map', owner: 'Jordan Lee')], names: {'0': 'Jordan Lee', '1': 'Sam Park'}),
+      ]);
+      expect(find.text('Which one is you?'), findsOneWidget);
+      expect(find.text('Yes'), findsNothing);
+      await tester.tap(find.widgetWithText(ActionChip, 'Jordan Lee'));
+      await tester.pumpAndSettle();
+      expect(You.instance.name, 'Jordan Lee');
+      expect(you('Print the map'), findsOneWidget);
+    });
+
+    testWidgets('not now: it does not ask again, unless that was a mistake', (tester) async {
+      await open(tester, library());
+      await tester.tap(find.byTooltip('Don’t ask again'));
+      await tester.pumpAndSettle();
+      expect(find.text('Are you Jordan Lee?'), findsNothing);
+      expect(saves, [(null, false)]);
+      expect(chips(tester).first, 'Everyone');
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+      expect(find.text('Are you Jordan Lee?'), findsOneWidget);
+      await tester.tap(find.byTooltip('Don’t ask again'));
+      await tester.pumpAndSettle();
+      await reopen(tester);
+      expect(find.text('Are you Jordan Lee?'), findsNothing);
+    });
+
+    testWidgets('there is nobody to ask about while no voice has a name', (tester) async {
+      await open(tester, [
+        meeting('Garden review', 3, [line('Print the map', owner: 'Sam Park')], names: const {}),
+      ]);
+      expect(find.byType(WhoIsYou), findsNothing);
+    });
+
+    testWidgets('it can be answered before there is anything to do', (tester) async {
+      await open(tester, [meeting('Garden review', 3, [], names: {'0': 'Jordan Lee'})]);
+      expect(find.text('Are you Jordan Lee?'), findsOneWidget);
+      await tester.tap(find.text('Yes'));
+      await tester.pumpAndSettle();
+      expect(You.instance.name, 'Jordan Lee');
+      expect(find.byType(WhoIsYou), findsNothing);
+      expect(find.textContaining('No follow-ups yet.'), findsOneWidget);
+    });
+
+    testWidgets('yours also has the open ones nobody has yet: as many as the button says', (tester) async {
+      ask(name: 'Jordan Lee');
+      final all = library();
+      await open(tester, all);
+      expect(find.text('No date (2)'), findsOneWidget);
+      expect(find.text('No name yet (1)'), findsOneWidget);
+      expect(find.text('Order seeds'), findsOneWidget);
+      final open_ = [for (final each in all) for (final item in readFollowUps(each)) if (item.open) item.who];
+      expect(followUpsButton(open_, 'Jordan Lee').number, 3);
+      expect(followUpsButton(open_, 'Jordan Lee').hint, '2 for you and 1 with no name yet. Someone else has 1.');
+
+      for (final task in ['Print the map', 'Send the numbers', 'Order seeds']) {
+        await tester.tap(box(task));
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('You have nothing open.'), findsOneWidget);
+      await tester.tap(find.text('Show everyone'));
+      await tester.pumpAndSettle();
+      expect(find.text('Sam Park: Call the office'), findsOneWidget);
+    });
+
+    testWidgets('the copied list has the name, never "You"', (tester) async {
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String;
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      ask(name: 'Jordan Lee');
+      await open(tester, library());
+      expect(you('Print the map'), findsOneWidget);
+      await tester.tap(find.text('Copy list'));
+      await tester.pumpAndSettle();
+      expect(copied, 'Follow-ups\n\nJordan Lee\n- Print the map\n- Send the numbers\n\nNo owner\n- Order seeds');
+    });
+
+    testWidgets('changing only the words leaves the owner to the voice', (tester) async {
+      ask(name: 'Jordan Lee');
+      final garden = meeting('Garden review', 3, [
+        line("I'll print the map.", start: 0),
+      ], names: {'0': 'Jordan Lee'}, said: "I'll print the map.");
+      await open(tester, [garden]);
+      await tester.tap(find.byTooltip('Edit or remove'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Edit').last);
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(TextField, 'Jordan Lee'), findsOneWidget, reason: 'the name, not "You"');
+      await tester.enterText(find.widgetWithText(TextField, 'What to do'), 'Print two maps');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(saved(garden, "I'll print the map.").owner, isNull);
+      expect(you('Print two maps'), findsOneWidget);
+    });
+
+    for (final (what, all) in [('a name to confirm', true), ('names to pick from', false)]) {
+      testWidgets('fits a small phone with large text: $what', (tester) async {
+        final semantics = tester.ensureSemantics();
+        final meetings = library();
+        await open(tester, all ? meetings : meetings.take(1).toList(), size: const Size(360, 640), text: 2);
+        expect(tester.takeException(), isNull);
+        expect(find.text(all ? 'Are you Jordan Lee?' : 'Which one is you?').hitTestable(), findsOneWidget);
+        await expectLater(tester, meetsGuideline(textContrastGuideline));
+        await tester.tap(find.text('Someone else…'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.text('Save').hitTestable(), findsOneWidget);
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        await tester.tap(all ? find.text('Yes') : find.widgetWithText(ActionChip, 'Jordan Lee'));
+        await tester.pumpAndSettle();
+        expect(chosen(tester), 'Yours');
+        await tester.fling(find.byType(ListView), const Offset(0, -3000), 3000);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        semantics.dispose();
+      });
+    }
+  });
+
+  test('what nobody has yet is listed by the day it is due, then without one', () {
+    final all = [
+      meeting('Garden review', 1, [line('Print the map', due: day(5)), line('Call the office')], names: const {}),
+      meeting('Budget review', 2, [line('Clean the shed')], names: const {}),
+      meeting('Library day', 3, [line('Order seeds', due: day(1)), line('Send the numbers', due: day(-1))], names: const {}),
+    ];
+    final groups = groupFollowUps([for (final each in all) ...readFollowUps(each)], now, owner: 'Jordan Lee', unnamed: true);
+    expect([for (final item in groups[FollowUpGroup.unnamed]!) item.line.text],
+        ['Send the numbers', 'Order seeds', 'Print the map', 'Call the office', 'Clean the shed']);
+  });
+
+  test('the button counts what can be for the user, and says how many others have', () {
+    const jordan = FollowUpPerson('Jordan Lee'), sam = FollowUpPerson('Sam Park'), third = FollowUpPerson('Speaker 3', voice: 2);
+    ({int number, String hint}) says(List<FollowUpPerson?> open, [String? you = 'Jordan Lee']) => followUpsButton(open, you);
+    expect(says([]), (number: 0, hint: 'What to do from all meetings'));
+    expect(says([jordan, sam, null], null), (number: 3, hint: '3 still open from all meetings'));
+    expect(says([jordan, jordan, sam, sam]), (number: 2, hint: '2 for you. Other people have 2.'));
+    expect(says([jordan, null, third, sam]), (number: 3, hint: '1 for you and 2 with no name yet. Someone else has 1.'));
+    expect(says([sam, sam]), (number: 0, hint: 'Nothing open for you. Other people have 2.'));
+    expect(says([null]), (number: 1, hint: '1 with no name yet.'));
   });
 
   testWidgets('related meetings: pick a series and see what is still open from it', (tester) async {

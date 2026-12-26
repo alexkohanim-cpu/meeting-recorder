@@ -9,25 +9,26 @@ import 'package:path/path.dart' as p;
 import 'bookmarks.dart' show readMeetingBookmarks;
 import 'dates.dart';
 import 'library.dart';
-import 'meeting_history.dart' show MeetingSeries, openFollowUpCount, readMeetingSeries;
-import 'meeting_notes.dart' show MeetingNotes, needsQuickSummary, readMeetingNotes, recapPreview;
+import 'meeting_history.dart' show FollowUp, MeetingSeries, readFollowUps, readMeetingSeries;
+import 'meeting_notes.dart';
 
 final _conflictCopy = RegExp(r'-conflict-[0-9a-f]{10}(?:-[0-9]+)?$');
 
 /// A meeting with what its row and the search need, worked out once when its files change.
 class LibraryEntry {
-  LibraryEntry._(this.meeting, this.people, this.ready, this.preview, this.openFollowUps, this.summary, this.searchText, this.oldSummary, this.series);
+  LibraryEntry._(this.meeting, this.people, this.ready, this.preview, this.open, this.summary, this.searchText, this.oldSummary, this.series);
 
   /// Reads the meeting's files: never on the UI thread for a whole library.
   factory LibraryEntry.of(Meeting m) {
-    final notes = readMeetingNotes(m);
-    final summary = [if (notes != null) ..._summaryLines(notes), ..._typedNotes(m)];
+    final notes = readMeetingNotes(m)?.named(m), who = FollowUpPeople(m);
+    final summary = [if (notes != null) ..._summaryLines(notes, who), ..._typedNotes(m)];
+    final followUps = notes == null ? const <FollowUp>[] : readFollowUps(m, who);
     return LibraryEntry._(
       m,
       _peopleLine(m),
       m.ready,
-      recapPreview(m),
-      notes == null ? 0 : openFollowUpCount(m),
+      previewOf(m, notes, who, done: {for (final item in followUps) if (item.done) item.line.id}),
+      [for (final item in followUps) if (item.open) item.who],
       summary,
       [m.title, dateWords(m.started), ...m.names.values, ...summary, for (final t in m.turns) '${t['text']}'].join('\n').toLowerCase(),
       needsQuickSummary(m, notes),
@@ -38,8 +39,8 @@ class LibraryEntry {
   final Meeting meeting;
   final String people; // "Jordan Lee, Sam Park", else "3 people"
   final bool ready; // has a transcript
-  final String? preview; // the recap line
-  final int openFollowUps;
+  final RecapPreview? preview; // the recap line
+  final List<FollowUpPerson?> open; // who has each open follow-up: whether that is "you" can change without the files
   final List<String> summary; // every line of the summary and every note typed while recording, as written
   final String searchText; // all a search looks through, in lower case
   final bool oldSummary; // the app can write a better one by itself
@@ -48,9 +49,14 @@ class LibraryEntry {
   String get id => meeting.id;
   bool get conflictCopy => _conflictCopy.hasMatch(id);
 
-  static List<String> _summaryLines(MeetingNotes notes) => [
+  static List<String> _summaryLines(MeetingNotes notes, FollowUpPeople people) => [
         ?notes.overview,
-        for (final line in notes.shown) line.owner == null ? line.text : '${line.owner}: ${line.text}',
+        for (final line in notes.shown)
+          // Not "Speaker 3": a search for that word would find every meeting.
+          switch (line.kind == MeetingNoteKind.action ? people.whoHas(line) : null) {
+            final who? when who.named => '${who.label}: ${line.text}',
+            _ => line.text,
+          },
         for (final topic in notes.topics) topic.summary == null ? topic.title : '${topic.title}: ${topic.summary}',
         if (notes.personalNotes.trim().isNotEmpty) notes.personalNotes.trim(),
       ];

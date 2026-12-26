@@ -1,8 +1,11 @@
+import 'package:flutter/rendering.dart' show SelectedContent;
 import 'package:material_ui/material_ui.dart';
 
 import '../engine/dates.dart';
 import '../engine/library.dart' show clock;
+import '../engine/meeting_history.dart' show FollowUp;
 import '../engine/meeting_notes.dart';
+import 'you.dart';
 
 /// Calendar days from [today] to [day]; a clock change in between does not make one shorter.
 int daysUntil(DateTime day, DateTime today) => DateTime.utc(day.year, day.month, day.day)
@@ -23,13 +26,14 @@ String dueText(DateTime due, DateTime today) => switch (daysUntil(due, today)) {
   _ => _day(due, today),
 };
 
-/// One follow-up: a box to tick, what to do, who has it and when it is due.
+/// One follow-up: a box to tick, who has it, what to do and when it is due.
 class FollowUpTile extends StatelessWidget {
   const FollowUpTile({
     super.key,
-    required this.line,
-    required this.done,
+    required this.item,
     required this.today,
+    this.you,
+    this.onNameVoice,
     this.from,
     this.onDone,
     this.onEdit,
@@ -38,9 +42,14 @@ class FollowUpTile extends StatelessWidget {
     this.onOpen,
   });
 
-  final MeetingNoteExcerpt line;
-  final bool done;
+  final FollowUp item;
   final DateTime today;
+
+  /// The name of the person using the app: theirs say "You".
+  final String? you;
+
+  /// Ask who a voice is. Set where a tap on "Speaker 3" can do that.
+  final ValueChanged<int>? onNameVoice;
 
   /// "Budget review · Jan 5" when a list covers several meetings.
   final String? from;
@@ -58,10 +67,21 @@ class FollowUpTile extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final suggested = onKeep != null;
+    final line = item.line, done = item.done, who = item.who, by = item.saidBy;
     final due = line.due;
+    // For a screen reader, which would say "Sam Park?" as if it were sure.
+    final person = who == null ? '' : '${who.guess ? 'Maybe ${who.name}' : who.shown(you)}: ';
+    final said = by == null ? '' : '${by.guess ? 'Maybe said' : 'Said'} by ${by.isYou(you) ? 'you' : by.name}';
     final overdue = due != null && !done && daysUntil(due, today) < 0;
+    final large = theme.textTheme.bodyMedium!.copyWith(
+      height: 1.4,
+      color: done ? colors.onSurfaceVariant : null,
+      decoration: done ? TextDecoration.lineThrough : null,
+    );
+    final small = theme.textTheme.bodySmall!.copyWith(color: colors.onSurfaceVariant);
     final facts = [
-      if (line.owner != null) TextSpan(text: line.owner),
+      if (by != null)
+        TextSpan(children: [TextSpan(text: 'Said by ', semanticsLabel: said), _name(context, by, small)]),
       if (due != null)
         TextSpan(
           text: overdue ? dueText(due, today) : 'Due ${_dueInLine(due)}',
@@ -74,17 +94,22 @@ class FollowUpTile extends StatelessWidget {
     final text = Container(
       constraints: const BoxConstraints(minHeight: 44),
       alignment: AlignmentDirectional.centerStart,
-      padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+      // A name to tap brings the room above or below it along.
+      padding: EdgeInsets.fromLTRB(8, _voice(who) == null ? 6 : 0, 8, _voice(by) == null ? 6 : 0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            line.text,
-            style: theme.textTheme.bodyMedium!.copyWith(
-              height: 1.4,
-              color: done ? colors.onSurfaceVariant : null,
-              decoration: done ? TextDecoration.lineThrough : null,
+          Text.rich(
+            TextSpan(
+              children: [
+                if (who != null) ...[
+                  _name(context, who, large.merge(_strong), first: true),
+                  TextSpan(text: ': ', semanticsLabel: person, style: _strong),
+                ],
+                TextSpan(text: line.text),
+              ],
             ),
+            style: large,
           ),
           if (facts.isNotEmpty)
             Text.rich(
@@ -93,7 +118,7 @@ class FollowUpTile extends StatelessWidget {
                   for (final (i, fact) in facts.indexed) ...[if (i > 0) const TextSpan(text: ' · '), fact],
                 ],
               ),
-              style: theme.textTheme.bodySmall!.copyWith(color: colors.onSurfaceVariant),
+              style: small,
             ),
         ],
       ),
@@ -127,7 +152,7 @@ class FollowUpTile extends StatelessWidget {
                   dimension: 44,
                   child: Checkbox(
                     value: done,
-                    semanticLabel: line.text,
+                    semanticLabel: '$person${line.text}',
                     onChanged: onDone == null ? null : (value) => onDone!(value ?? false),
                   ),
                 ),
@@ -167,11 +192,90 @@ class FollowUpTile extends StatelessWidget {
     );
   }
 
+  static const _strong = TextStyle(fontWeight: FontWeight.w700);
+
+  /// The voice a tap on this name asks about.
+  int? _voice(FollowUpPerson? who) => onNameVoice == null ? null : who?.voice;
+
+  /// The name of [who], as the [first] thing in the line or after "Said by". One that is not sure can be
+  /// tapped to say who it is. A screen reader gets it with the words beside it, in one go.
+  InlineSpan _name(BuildContext context, FollowUpPerson who, TextStyle style, {bool first = false}) {
+    final voice = _voice(who);
+    if (voice == null && !who.isYou(you)) return TextSpan(text: who.label, semanticsLabel: '', style: style);
+    return WidgetSpan(
+      alignment: PlaceholderAlignment.baseline,
+      baseline: TextBaseline.alphabetic,
+      child: voice == null
+          ? ExcludeSemantics(child: _Yourself(first ? 'You' : 'you', name: who.name, style: style))
+          : Semantics(
+              container: true,
+              button: true,
+              label: who.guess ? 'Is this ${who.name}?' : 'Name ${who.name.toLowerCase()}',
+              child: InkWell(
+                borderRadius: BorderRadius.circular(4),
+                onTap: () => onNameVoice!(voice),
+                child: Padding(
+                  // Room for a finger, towards the edge of the row: between two lines of text it is a gap.
+                  padding: first ? const EdgeInsets.only(top: 6, bottom: 2) : const EdgeInsets.only(top: 2, bottom: 8),
+                  child: ExcludeSemantics(
+                    child: Text(
+                      who.label,
+                      textScaler: TextScaler.noScaling, // the line around it makes it larger already
+                      style: style.copyWith(color: Theme.of(context).colorScheme.primary),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+    );
+  }
+
   String _dueInLine(DateTime due) => switch (daysUntil(due, today)) {
     0 => 'today',
     1 => 'tomorrow',
     _ => _day(due, today),
   };
+}
+
+/// "You" on the screen, but the [name] in a selection someone copies: whoever they send it to is not "you".
+class _Yourself extends StatefulWidget {
+  const _Yourself(this.text, {required this.name, required this.style});
+  final String text, name;
+  final TextStyle style;
+
+  @override
+  State<_Yourself> createState() => _YourselfState();
+}
+
+class _YourselfState extends State<_Yourself> {
+  late final _selected = _NameInstead(widget.name);
+
+  @override
+  void didUpdateWidget(_Yourself old) {
+    super.didUpdateWidget(old);
+    _selected.name = widget.name;
+  }
+
+  @override
+  void dispose() {
+    _selected.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SelectionContainer(
+    delegate: _selected,
+    child: Text(widget.text, textScaler: TextScaler.noScaling, style: widget.style),
+  );
+}
+
+class _NameInstead extends StaticSelectionContainerDelegate {
+  _NameInstead(this.name);
+  String name;
+
+  @override
+  SelectedContent? getSelectedContent() =>
+      super.getSelectedContent() == null ? null : SelectedContent(plainText: name);
 }
 
 /// Asks what to do, who has it and by when. Null when cancelled. [below] adds a field of the caller's own.
@@ -217,10 +321,16 @@ class _FollowUpDialogState extends State<_FollowUpDialog> {
 
   DateTime _plus(int days) => DateTime(widget.today.year, widget.today.month, widget.today.day + days);
 
-  void _save() {
-    final text = _text.text.trim();
+  Future<void> _save() async {
+    final text = _text.text.trim(), typed = _owner.text.trim(), you = You.instance;
     if (text.isEmpty) return;
-    final owner = _owner.text.trim();
+    // "Me", before the app knows who that is: the line would be listed as somebody else's.
+    if (you.ask && You.isSelf(typed)) {
+      final name = await askYourName(context, widget.people);
+      if (name?.isNotEmpty ?? false) you.set(name);
+      if (!mounted) return;
+    }
+    final owner = you.owner(typed);
     Navigator.pop(context, (text: text, owner: owner.isEmpty ? null : owner, due: _due));
   }
 
@@ -291,7 +401,7 @@ class _FollowUpDialogState extends State<_FollowUpDialog> {
                     for (final name in widget.people)
                       ChoiceChip(
                         label: Text(name),
-                        selected: _owner.text.trim() == name,
+                        selected: nameKey(_owner.text) == nameKey(name),
                         onSelected: (on) => _owner.text = on ? name : '',
                       ),
                   ],

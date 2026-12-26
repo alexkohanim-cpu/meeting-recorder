@@ -15,10 +15,11 @@ import '../engine/library_index.dart';
 import '../engine/library_search.dart';
 import '../engine/plain_error.dart';
 import '../engine/preview_text.dart';
-import '../engine/meeting_notes.dart' show meetingNotesSourceDigest;
+import '../engine/meeting_notes.dart' show meetingNotesSourceDigest, namedPeople;
 import '../engine/preview.dart';
 import '../engine/quick_summary.dart';
 import '../engine/recognizer.dart';
+import '../engine/voice_check.dart' show undoVoiceCheck;
 import '../record/player.dart';
 import '../record/recorder.dart';
 import 'library_search.dart';
@@ -48,6 +49,12 @@ import 'summary_model.dart';
 import 'summary_queue.dart';
 import 'summary_settings.dart';
 import 'summary_upkeep.dart';
+import 'voice_questions.dart';
+import 'you.dart';
+
+/// Replaced in tests: the real one needs the speech models.
+@visibleForTesting
+var startJob = runJob;
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -96,7 +103,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _stopPreview('Live text is off to save memory. Everything is still being recorded.');
   }
 
-  void _retryAfterClosingMeeting() {
+  /// [left] was on the screen until now: names or words may be different from what its summary says.
+  void _retryAfterClosingMeeting([String? left]) {
+    final meeting = meetings.where((m) => m.id == left).firstOrNull;
+    if (meeting != null) _summaries.changed(meeting.folder);
     if (meetingSync?.waiting == true || meetingSync?.busy == true) meetingSync?.soon();
   }
 
@@ -107,7 +117,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   final player = Player();
   List<Meeting> meetings = [];
   List<LibraryEntry> entries = [];
-  int openFollowUps = 0; // across all meetings
+  var followUps = followUpsButton(const [], null); // across all meetings
   final search = LibrarySearch();
 
   /// What the screen as a whole depends on. The recorder reports far more than this, several times a
@@ -196,13 +206,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 ));
     Navigator.of(context).push(page).whenComplete(() {
       if (_page != page) return; // the meeting is still open, beside the list
+      final left = _pageOpen;
       _page = null;
       _pageOpen = null;
       _place = null;
       _opened();
       if (!mounted) return;
       unawaited(player.unload()); // the list has no button to stop it
-      _retryAfterClosingMeeting();
+      _retryAfterClosingMeeting(left);
     });
   }
 
@@ -221,7 +232,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   /// [find]: the words a search found, for the meeting to show.
   void _open(Meeting meeting, {double? seconds, String? find}) {
-    if (selected != meeting.id) _retryAfterClosingMeeting();
+    final before = _pageOpen ?? selected;
     setState(() {
       selected = meeting.id;
       if (_pageOpen != null) _pageOpen = meeting.id;
@@ -230,6 +241,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           ? null
           : (id: meeting.id, seconds: seconds, serial: ++_passageSerial);
     });
+    if (before != meeting.id) _retryAfterClosingMeeting(before);
     if (!_wide && _pageOpen == null) return openPage(meeting);
     if (_wide) _meetingFocus.requestFocus(); // before the meeting is built, so it can take the keys itself
   }
@@ -285,7 +297,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       setState(() {});
       _summaries.look();
     });
-    SummaryModel.instance.recording = () => recorder?.busy ?? false;
+    SummaryModel.instance
+      ..recording = (() => recorder?.busy ?? false)
+      ..olderCount = (() => _withoutAccount().length)
+      ..writeOlder = (() => setState(() => _summaries.addOlder([for (final m in _withoutAccount()) m.folder])));
+    You.instance.addListener(_onYou);
     () async {
       final p = await Paths.resolve();
       final s = await Settings.load();
@@ -297,6 +313,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         save: (model, automatic) {
           s.set('summary_model', model);
           s.set('summary_auto', automatic);
+        },
+      );
+      You.instance.load(
+        name: s.get<String>('your_name'),
+        ask: s.get<bool>('your_name_ask') ?? true,
+        save: (name, ask) {
+          s.set('your_name', name);
+          s.set('your_name_ask', ask ? null : false);
         },
       );
       if (!mounted) return;
@@ -355,6 +379,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    You.instance.removeListener(_onYou);
     _previewRest?.cancel();
     _recoverLater?.cancel();
     preview?.stop();
@@ -384,10 +409,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     setState(() {
       meetings = lib.meetings;
       entries = lib.entries;
-      openFollowUps = entries.fold(0, (n, e) => n + e.openFollowUps);
+      _countFollowUps();
     });
-    if (lib.complete) _refreshSummaries();
+    if (!lib.complete) return;
+    _refreshSummaries();
+    _summaries.arrived(
+      [for (final m in lib.meetings) if (m.turns.isNotEmpty && m.working == null) m.folder],
+      settled: meetingSync?.caughtUp ?? false,
+    );
   }
+
+  void _countFollowUps() => followUps = followUpsButton([for (final e in entries) ...e.open], You.instance.name);
+  void _onYou() => setState(_countFollowUps);
 
   /// Nothing that needs the computer or the meetings is going on.
   bool get _quiet =>
@@ -399,7 +432,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   /// copy of the meeting.
   final _summaryTried = <String>{};
   bool _refreshingSummaries = false;
-  bool get _mayRefresh => _quiet && (meetingSync?.caughtUp ?? false);
+  bool get _mayRefresh => _quiet && askingIn == null && (meetingSync?.caughtUp ?? false);
   Future<void> _refreshSummaries() async {
     if (_refreshingSummaries || !_mayRefresh) return;
     final old = [for (final e in entries) if (e.oldSummary && !_summaryTried.contains(e.id)) e.meeting];
@@ -437,23 +470,26 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   int get people => settings?.get<int>('people') ?? 0;
   int get threads => Platform.numberOfProcessors.clamp(2, 6);
 
-  Future<void> meetingJob(Meeting m, JobKind kind, String first, {String? second}) async {
+  /// True when it is done.
+  Future<bool> meetingJob(Meeting m, JobKind kind, String first, {String? second, void Function(String)? onFound}) async {
     final p = paths;
-    if (p == null || jobs.containsKey(m.id)) return;
+    if (p == null || jobs.containsKey(m.id)) return false;
     setState(() {
       jobs[m.id] = Progress(first, 0);
       errors.remove(m.id);
     });
-    final what = {JobKind.respeak: 'Redoing speakers', JobKind.combine: 'Adding the second recording'}[kind] ?? 'Transcribing';
+    final what = {
+      JobKind.respeak: 'Redoing speakers', JobKind.combine: 'Adding the second recording', JobKind.checkVoices: checkingVoices, //
+    }[kind] ?? 'Transcribing';
     final error = await BackgroundWork.run(what, m.title, (work) =>
-      whileWorking(m.folder, kind == JobKind.respeak ? 'speakers' : 'transcribing',
-        () => runJob(kind, m.folder, p.models, second: second, people: people, threads: threads, stop: work.stop, onProgress: (pr) {
+      whileWorking(m.folder, kind == JobKind.respeak || kind == JobKind.checkVoices ? 'speakers' : 'transcribing',
+        () => startJob(kind, m.folder, p.models, second: second, people: people, threads: threads, stop: work.stop, onFound: onFound, onProgress: (pr) {
               work.progress(pr.fraction, pr.stage);
-              if (mounted) setState(() => jobs[m.id] = pr);
+              if (mounted) setState(() => jobs[m.id] = kind == JobKind.checkVoices ? Progress(first, pr.fraction) : pr);
             })));
-    if (!mounted) return;
+    if (!mounted) return false;
     if (error == null && kind == JobKind.transcribe) await _summarize(m);
-    if (!mounted) return;
+    if (!mounted) return false;
     setState(() {
       jobs.remove(m.id);
       if (error != null && kind == JobKind.transcribe) errors[m.id] = error;
@@ -463,6 +499,52 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     refresh();
     meetingSync?.soon();
     unawaited(_summaries.look());
+    return error == null;
+  }
+
+  bool _isOpen(String folder) => pth.basename(folder) == (_wide ? selected : _pageOpen);
+
+  /// "Check who said what": listens again, gives passages to who said them, and says in one message what changed.
+  Future<void> checkVoicesOf(Meeting m) async {
+    var moved = 0;
+    if (!await meetingJob(m, JobKind.checkVoices, checkingVoices, onFound: (n) => moved = int.tryParse(n) ?? 0) || !mounted) return;
+    unawaited(learn(m));
+    _summaries.changed(m.folder);
+    final said = switch (moved) {
+      0 => 'nothing had to move.',
+      1 => 'moved 1 short passage to someone else.',
+      _ => 'moved $moved short passages to someone else.',
+    };
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        duration: const Duration(seconds: 20), // a minute later somebody may be looking elsewhere
+        persist: false,
+        content: Text(!_isOpen(m.folder) ? '${m.title}: $said' : moved == 0 ? 'Checked: $said' : 'M${said.substring(1)}'),
+        action: moved == 0 ? null : SnackBarAction(label: 'Undo', onPressed: () => undoCheckOf(m)),
+      ));
+  }
+
+  /// This app's own work is not in the folder's marker (workingOn), so both have to be asked.
+  bool _isFree(Meeting m) => !jobs.containsKey(m.id) && allJob == null && workingOn(m.folder) == null;
+
+  Future<void> undoCheckOf(Meeting m) async {
+    if (!_isFree(m)) return toast(beingWorkedOn);
+    final error = await undoVoiceCheck(m.folder);
+    if (error == null) {
+      try {
+        // Or the next thing would be to offer the same check again. Questions from before it are still to be asked.
+        if (readMeeting(Directory(m.folder))?.voiceCheck == null) putVoiceLineAway(m.folder, true);
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).hideCurrentSnackBar(); // its own Undo was offered there
+    toast(error ?? 'The check was undone.');
+    refresh();
+    if (error != null) return;
+    meetingSync?.soon();
+    unawaited(learn(m));
+    _summaries.changed(m.folder);
   }
 
   Future<void> _summarize(Meeting meeting) async {
@@ -478,11 +560,39 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     model: SummaryModel.instance,
     recording: () => recorder?.busy ?? false,
     transcribing: () => jobs.isNotEmpty || _settling,
+    open: (folder) => folder == askingIn || _isOpen(folder),
     onWait: () => toast('The summary will be written when the recording is over.'),
     onDone: (meeting, error) {
       if (error != null) toast('${meeting.title}: $error');
       refresh();
       meetingSync?.soon();
+    },
+  );
+
+  /// Meetings of the last two months that only have a list of sentences, newest first.
+  List<Meeting> _withoutAccount() {
+    final since = DateTime.now().subtract(const Duration(days: 60));
+    return [
+      for (final m in meetings)
+        if (m.started.isAfter(since) && m.working == null && m.turns.isNotEmpty && !hasAccount(m)) m,
+    ];
+  }
+
+  /// How far the older summaries are, for as long as it takes.
+  Widget _olderProgress(BuildContext context) => ListenableBuilder(
+    listenable: SummaryModel.instance,
+    builder: (context, _) {
+      final older = _summaries.older;
+      if (older == null) return const SizedBox.shrink();
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 8, 0),
+        child: Row(children: [
+          Expanded(
+            child: Text('Writing summaries: ${older.done} of ${older.all} done', style: Theme.of(context).textTheme.bodySmall),
+          ),
+          TextButton(onPressed: () => setState(_summaries.stopOlder), child: const Text('Stop')),
+        ]),
+      );
     },
   );
 
@@ -535,14 +645,24 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     await meetingJob(m, JobKind.combine, 'Lining up the second recording', second: '$raw\t${pth.basename(source)}');
   }
 
-  /// After a name is typed, confirmed or a passage moved: teach the voice library (engine.learn).
+  Future<void> _lesson = Future.value(); // the last one asked for
+  final _lessons = <String, Future<void>>{}; // the last one of each meeting
+  final _taught = <String, Set<String>>{}; // by meeting, the voices that were told
+
+  /// After a name is typed, confirmed or a passage moved: teach the voice library (engine.learn). One lesson after the
+  /// other, so that the one after Undo takes back what the one before it taught.
   Future<void> learn(Meeting m) async {
     final p = paths;
     if (p == null) return;
-    final learned = <String>[];
-    await runJob(JobKind.learn, m.folder, p.models, threads: 2, onFound: learned.add);
+    final learned = <String>{};
+    Future<void> teach([_]) => startJob(JobKind.learn, m.folder, p.models, threads: 2, onFound: learned.add);
+    final lesson = _lesson = _lessons[m.id] = _lesson.then(teach, onError: teach);
+    await lesson;
     VoiceSync.instance.soon();
-    if (mounted && learned.isNotEmpty) toast('The app now knows the voice of ${learned.join(', ')}.');
+    if (!mounted || _lessons[m.id] != lesson) return; // another lesson about this meeting follows and tells
+    final fresh = learned.difference(_taught[m.id] ?? const {});
+    _taught[m.id] = learned;
+    if (fresh.isNotEmpty) toast('The app now knows the voice of ${fresh.join(', ')}.');
   }
 
   LivePreview? preview;
@@ -835,6 +955,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               suggestAll();
             case 'tidy':
               tidyAll();
+            case 'you':
+              final name = await askYourName(context, namedPeople(meetings).names);
+              if (name != null) You.instance.set(name);
             case 'voices':
               await showDialog(context: context, builder: (_) => const VoicesDialog());
               refresh();
@@ -859,6 +982,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           const PopupMenuItem(value: 'suggest', child: Text('Suggest names in all meetings')),
           const PopupMenuItem(value: 'tidy', child: Text('Tidy short bits in all meetings')),
           const PopupMenuDivider(),
+          const PopupMenuItem(value: 'you', child: Text('Your name…')),
           const PopupMenuItem(value: 'voices', child: Text('Voices…')),
           if (!onMobile) const PopupMenuItem(value: 'summaries', child: Text('Summary settings…')), // models run on a computer only
           // Sync is a button above the list once there is a list
@@ -1058,11 +1182,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         child: Wrap(spacing: 8, runSpacing: 4, children: [
           if (meetings.isNotEmpty)
             Tooltip(
-              message: openFollowUps == 0 ? 'What to do from all meetings' : '$openFollowUps still open from all meetings',
+              message: followUps.hint,
               child: FilledButton.tonalIcon(
                 onPressed: _showFollowUps,
                 icon: const Icon(Icons.checklist, size: 18),
-                label: Text(openFollowUps == 0 ? 'Follow-ups' : 'Follow-ups · $openFollowUps'),
+                label: Text(followUps.number == 0 ? 'Follow-ups' : 'Follow-ups · ${followUps.number}'),
               ),
             ),
           if (meetings.any((meeting) => meeting.turns.isNotEmpty))
@@ -1116,6 +1240,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           entries: entries,
           search: search,
           selected: wide ? selected : null,
+          you: You.instance.name,
           jobs: jobs,
           recording: recorder?.folder,
           elapsed: recorder?.elapsed,
@@ -1127,6 +1252,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             if (_modelsMissing && allJob == null) modelsCard(context),
             if (recovered.isNotEmpty) recoveredCard(context),
             if (unwritten.isNotEmpty) _unwrittenLine(context, unwritten),
+            _olderProgress(context),
           ],
           empty: reading
               ? const Padding(padding: EdgeInsets.all(32), child: Center(child: Text('Opening your meetings…')))
@@ -1168,13 +1294,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       findSerial: _found?.id == m.id ? _found!.serial : 0,
       sourcePassage: source == null ? null : (seconds: source.seconds, serial: source.serial),
       place: _placeIn(m.id),
+      people: () => peopleIn(meetings),
       onBack: page ? () => Navigator.of(context).maybePop() : null,
       onClose: !_wide ? null : () async {
         await player.unload();
         if (!mounted || selected != m.id) return;
         _place = null;
         setState(() => selected = null);
-        _retryAfterClosingMeeting();
+        _retryAfterClosingMeeting(m.id);
       },
       onOpenSeries: () => showMeetingHistory(
         context,
@@ -1189,6 +1316,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       ),
       onTranscribe: () => transcribeMeeting(m),
       onRespeak: () => respeakMeeting(m),
+      onCheckVoices: () => checkVoicesOf(m),
+      onUndoCheck: () => undoCheckOf(m),
+      isFree: () => _isFree(m),
       onAddSecond: () => addSecondRecording(m),
       onLearn: () => learn(m),
       onChanged: () {

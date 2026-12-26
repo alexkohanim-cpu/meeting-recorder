@@ -5,12 +5,16 @@ import 'dart:isolate';
 import 'package:path/path.dart' as p;
 import 'audio.dart';
 import 'meeting_metadata.dart';
+import 'voice_check.dart';
 
 /// One meeting as its files were when it was read. The library replaces the object when a file changes,
 /// so what follows from them is worked out once: the transcript asks for it in every row it draws.
 class Meeting {
-  Meeting(this.folder, this.started, this.title, this.seconds, this.turns, this.names, this.guessed, [this.working, this.automatic = const {}]);
+  Meeting(this.folder, this.started, this.title, this.seconds, this.turns, this.names, this.guessed, [this.working, this.automatic = const {}, this.voiceCheck]);
   final Set<String> automatic;
+
+  /// What a second look at the voices did, and what it wants to ask. Null when there was none.
+  final VoiceCheck? voiceCheck;
   /// "transcribing" or "speakers" while an engine (this app, the desktop app, another computer) works on it.
   final String? working;
   final String folder;
@@ -49,14 +53,20 @@ class Meeting {
     return 'Speaker ${speakerOrder.indexOf(spk) + 1}';
   }
 
+  /// The name of a voice when somebody confirmed it or the app was certain; null for a guess or none.
+  String? sureName(int spk) {
+    final name = names['$spk']?.trim() ?? '';
+    return name.isEmpty || guessed.containsKey('$spk') && !automatic.contains('$spk') ? null : name;
+  }
+
   String get text => turns.map((t) => t['text']).join(' ');
 
   /// Seconds each speaker talks (library.talk_seconds).
   late final Map<int, double> talk = () {
     final out = <int, double>{};
     for (final t in turns) {
-      final s = (t['spk'] as num).toInt();
-      out[s] = (out[s] ?? 0) + (t['end'] as num).toDouble() - (t['start'] as num).toDouble();
+      final s = (t['spk'] as num).toInt(), start = t['start'] as num;
+      out[s] = (out[s] ?? 0) + ((t['end'] as num? ?? start) - start).toDouble();
     }
     return Map<int, double>.unmodifiable(out);
   }();
@@ -207,6 +217,7 @@ Meeting? readMeeting(Directory d) {
   var names = <String, String>{};
   var guessed = <String, double>{};
   final automatic = <String>{};
+  VoiceCheck? check;
   final tj = File(p.join(d.path, 'transcript.json'));
   if (tj.existsSync()) {
     try {
@@ -222,6 +233,7 @@ Meeting? readMeeting(Directory d) {
           if (names[key] != null && labels[key] == names[key]) automatic.add(key);
         }
       }
+      if (j['voiceCheck'] != null) check = VoiceCheck.of(j, copy: File(p.join(d.path, checkCopy)).existsSync());
     } catch (_) {}
   }
   if (seconds == null) {
@@ -230,7 +242,7 @@ Meeting? readMeeting(Directory d) {
     if (wav.existsSync()) seconds = (wav.lengthSync() - 44) / (2 * rate);
     if (pcm.existsSync()) seconds = pcm.lengthSync() / (2 * rate);
   }
-  return Meeting(d.path, started, title, seconds, turns, names, guessed, workingOn(d.path), automatic);
+  return Meeting(d.path, started, title, seconds, turns, names, guessed, workingOn(d.path), automatic, check);
 }
 
 /// Every meeting folder, newest first.
