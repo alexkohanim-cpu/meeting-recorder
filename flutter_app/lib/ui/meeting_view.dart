@@ -23,6 +23,7 @@ import 'calendar_match.dart';
 import 'edit.dart';
 import 'meeting_attachments.dart';
 import 'meeting_notes.dart';
+import 'messages_above.dart';
 import 'paths.dart' show onMobile;
 import 'transcript_search.dart';
 import 'voice_questions.dart';
@@ -1450,13 +1451,15 @@ class _MeetingViewState extends State<MeetingView> {
                 },
               ),
               if (m.playable != null && !(finding && under(320)))
-                DecoratedBox(
-                  decoration: BoxDecoration(border: Border(top: BorderSide(color: Theme.of(context).colorScheme.outlineVariant))),
-                  child: SafeArea(
-                    top: false,
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
-                      child: ListenableBuilder(listenable: player, builder: (context, _) => playBar(context)),
+                KeepClear(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(border: Border(top: BorderSide(color: Theme.of(context).colorScheme.outlineVariant))),
+                    child: SafeArea(
+                      top: false,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+                        child: ListenableBuilder(listenable: player, builder: (context, _) => playBar(context)),
+                      ),
                     ),
                   ),
                 ),
