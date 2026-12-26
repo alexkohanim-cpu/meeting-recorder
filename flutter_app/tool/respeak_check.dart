@@ -7,6 +7,6 @@ import 'package:meeting_recorder/engine/recognizer.dart';
 Future<void> main(List<String> a) async {
   await bindSherpa();
   final c = Stopwatch()..start();
-  respeak(a[1], a[0], people: int.parse(a[2]));
+  respeak(a[1], a[0], people: int.parse(a[2]), asPython: true);
   print('dart respeak in ${c.elapsed.inSeconds} s');
 }

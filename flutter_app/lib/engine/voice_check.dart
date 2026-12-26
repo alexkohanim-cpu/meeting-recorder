@@ -1,5 +1,5 @@
 // "Check who said what": what a second look at the voices of a meeting leaves in its files, the questions it has
-// for somebody who was there, their answers, and Undo. How voices are compared is not in here. Flutter only.
+// for somebody who was there, their answers, and Undo. How voices are compared is in again.dart. Flutter only.
 //
 // transcript.json gets two things the Python app and older versions of this one do not know, and leave alone:
 //   "hand": true         on a word whose speaker a person chose or confirmed: no check and no tidying moves it
@@ -10,15 +10,18 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:path/path.dart' as p;
 
+import 'again.dart';
 import 'naming.dart';
-import 'numerics.dart' show pyRound;
+import 'numerics.dart' show f32, pyRound;
 import 'plain_error.dart';
 import 'pyjson.dart';
-import 'transcript.dart' show spokenEnd;
+import 'speakers.dart' show units;
+import 'transcript.dart' show Word, spokenEnd;
 import 'voices.dart' as voices;
 
 const checkCopy = 'transcript-before-voice-check.json';
@@ -114,11 +117,7 @@ class VoiceCheck {
       // "All of this voice is ..." since: it goes by the other number now.
       if (a['all'] == true) likely = [for (final s in likely) s == (a['question'] as Map)['voice'] ? a['to'] as int : s];
     }
-    String person(int s) {
-      final name = _plain((data['names'] as Map?)?['$s']);
-      return name.isEmpty ? '$s' : name;
-    }
-
+    String person(int s) => _person(data, s);
     final other = whole ? likely.first : likely.where((s) => s != voice && room.contains(s)).firstOrNull;
     if (other == null || !room.contains(other) || person(other) == person(voice)) return null;
     if (whole && _sureName(data, voice)) return null; // it is somebody else, then
@@ -144,6 +143,12 @@ int _spk(Object? of) => ((of as Map)['spk'] as num).toInt();
 bool _byHand(Object? word) => (word as Map)['hand'] == true;
 List<Map> _answers(Map check) => ((check['answers'] as List?) ?? const []).cast<Map>();
 String _plain(Object? name) => pyLower(pyStrip('${name ?? ''}')); // as reassign compares names
+
+/// The same for two voices with one name: they are one person.
+String _person(Map data, int spk) {
+  final name = _plain((data['names'] as Map?)?['$spk']);
+  return name.isEmpty ? '$spk' : name;
+}
 
 /// All that is known about a voice: its name, how close a suggested one is, whether the app is certain, what they said.
 const _tables = ['names', 'guessed', 'automaticNames', 'introduced'];
@@ -225,6 +230,150 @@ Map<int, int> settledByHand(List words, List<List<int>> stretches) {
   return out;
 }
 
+/// Once the speakers were sorted out anew: words somebody has put right go back to that person. [before]: whose each
+/// word was, [typed]: the names typed then, [names]: where those are now. A person the new voices do not have gets
+/// a voice again, with the name they had; so does a voice nobody named, when it is part of somebody with a name now.
+void keepByHand(List words, List<int> before, Map typed, Map<String, dynamic> names) {
+  final theirs = {for (final (i, w) in words.indexed) if (_byHand(w)) before[i]};
+  if (theirs.isEmpty) return;
+  var number = [for (final w in words) _spk(w)].reduce(math.max);
+  final now = <int, int>{};
+  for (final v in theirs) {
+    final name = typed['$v'];
+    final mine = [for (final (i, w) in words.indexed) if (before[i] == v) w], others = [for (final w in mine) if (!_byHand(w)) w];
+    final found = name == null
+        ? _mostOf([for (final w in others.isEmpty ? mine : others) _spk(w)])
+        : names.keys.where((s) => _plain(names[s]) == _plain(name)).map(int.parse).firstOrNull;
+    now[v] = found == null || name == null && names.containsKey('$found') ? ++number : found;
+    if (name != null) names['${now[v]}'] = name;
+  }
+  for (final (i, w) in words.indexed) {
+    if (_byHand(w)) (w as Map)['spk'] = now[before[i]];
+  }
+}
+
+int _mostOf(List<int> voices) {
+  final count = <int, int>{};
+  for (final v in voices) {
+    count[v] = (count[v] ?? 0) + 1;
+  }
+  return (count.keys.toList()..sort()).reduce((a, b) => count[b]! > count[a]! ? b : a);
+}
+
+/// The second look at a transcript (again.dart). [data]: its "words" with the speakers they have now, and "names" with
+/// what else is known about them; [prints]: one for each of [stretches] (word positions, by default units()).
+/// [people]: how many there are, when somebody has said so.
+///
+/// Returns the voice of every word from now on, in how many stretches one is new, and what to ask somebody who was
+/// there. Changes no words. When two voices turn out to be one person, the name goes along in [data].
+({List<int> speakers, int stretches, List<VoiceQuestion> questions}) lookAtVoices(Map<String, dynamic> data, List<Float64List> prints,
+    {List<List<int>>? stretches, int people = 0}) {
+  final words = (data['words'] as List).cast<Map<String, dynamic>>(), runs = stretches ?? units([for (final w in words) Word.fromJson(w)]);
+  if (runs.length != prints.length) throw ArgumentError('A voice print for every stretch is needed.');
+  final fixed = settledByHand(words, runs);
+  final voice = [for (final (n, run) in runs.indexed) fixed[n] ?? _mostOf([for (final i in run) _spk(words[i])])];
+  final all = _stretchesOf(words, runs, prints);
+
+  // Two people with different names are never joined. Neither is a voice somebody has given a passage to: that is
+  // somebody else than the person they took it from, and who it is can be asked.
+  final names = {for (final w in words) if (_byHand(w)) _spk(w): '\u0000${_spk(w)}'}, typed = <int>{};
+  for (final v in {for (final w in words) _spk(w)}) {
+    if (!_sureName(data, v)) continue;
+    names[v] = _person(data, v);
+    if (_known(data, v)[1] == null) typed.add(v);
+  }
+  SecondLook look({required bool regroup}) =>
+      lookAgain(all, voice, names: names, typed: typed, fixed: fixed, held: {...names.keys}, regroup: regroup);
+  var found = look(regroup: true);
+  int off(List<int> voices) => ({...voices}.length - people).abs();
+  if (people > 0 && off(found.voice) > off(voice)) found = look(regroup: false);
+
+  final speakers = [for (final w in words) _spk(w)];
+  var moved = 0;
+  for (final (n, run) in runs.indexed) {
+    final to = found.voice[n], stays = to == found.into(voice[n]);
+    var any = false;
+    for (final i in run) {
+      final now = found.into(speakers[i]); // somebody else's word in the middle of a stretch
+      final then = _byHand(words[i]) || stays && !found.gone.contains(now) ? now : to;
+      any = any || then != speakers[i];
+      speakers[i] = then;
+    }
+    if (any) moved++;
+  }
+  for (final (from, to) in found.joined) {
+    if (!_sureName(data, to) && (_sureName(data, from) || _person(data, to) == '$to')) _setKnown(data, to, _known(data, from));
+    _setKnown(data, from, const [null, null, null, null]);
+  }
+  return (speakers: speakers, stretches: moved, questions: _questions(data, speakers, runs, all, found));
+}
+
+Stretches _stretchesOf(List<Map<String, dynamic>> words, List<List<int>> runs, List<Float64List> prints) {
+  final talk = Float64List(runs.length), pause = Float64List(runs.length), mid = Float64List(runs.length), mark = <String>[];
+  double t(int i) => (words[i]['t'] as num).toDouble();
+  for (final (n, run) in runs.indexed) {
+    final last = words[run.last]['w'] as String;
+    talk[n] = [for (final i in run) spokenEnd(t(i), words[i]['end'] as num, words[i]['w'] as String)].reduce(math.max) - t(run.first) + .3;
+    mid[n] = (t(run.first) + t(run.last)) / 2;
+    if (n + 1 < runs.length) pause[n] = math.max(0, t(runs[n + 1].first) - t(run.last) - .06 * last.length);
+    mark.add(last.endsWith('?') ? '?' : last.endsWith('.') || last.endsWith('!') ? '.' : '');
+  }
+  return Stretches(prints: prints, talk: talk, mark: mark, pause: pause, mid: mid);
+}
+
+/// What only somebody who was there can tell: first whether all of a voice is somebody who is here, then who said the
+/// passages the app is least sure of.
+List<VoiceQuestion> _questions(Map<String, dynamic> data, List<int> speakers, List<List<int>> runs, Stretches all, SecondLook look) {
+  final words = data['words'] as List, sounds = soundsOf(all, look.voice), room = sounds.keys.toList()..sort();
+  if ({for (final v in room) _person(data, v)}.length < 2) return const [];
+  // Only of one voice, and nobody has said whose they are.
+  final open = [for (final (n, run) in runs.indexed) run.every((i) => speakers[i] == look.voice[n] && !_byHand(words[i]))];
+  VoiceQuestion ask(int n, List<int> likely, double atStake, {bool whole = false}) =>
+      VoiceQuestion(first: runs[n].first, last: runs[n].last, voice: look.voice[n], likely: likely, atStake: atStake, whole: whole);
+
+  final voices = <VoiceQuestion>[];
+  for (final v in room) {
+    if (_sureName(data, v)) continue;
+    final said = speakers.where((s) => s == v).length, mine = [for (final (n, s) in look.voice.indexed) if (s == v && open[n]) n];
+    if (said < 3 || mine.isEmpty) continue;
+    final others = [for (final o in room) if (_person(data, o) != _person(data, v)) o]
+      ..sort((a, b) => alike(sounds[v]!, sounds[b]!).compareTo(alike(sounds[v]!, sounds[a]!)));
+    // Part of somebody with a name that turned out to be somebody else: it was all theirs until now.
+    final was = [for (final (from, to) in look.split) if (to == v) look.into(from)].where((o) => others.contains(o) && _sureName(data, o)).firstOrNull;
+    if (was == null && alike(sounds[v]!, sounds[others.first]!) < joinAlike) continue;
+    final like = was ?? others.first;
+    if (_person(data, like) == '$like' && speakers.where((s) => s == like).length < said) continue; // asked the other way round
+    double typical(int n) => math.min(all.talk[n], 5) * alike(all.prints[n], sounds[v]!);
+    voices.add(ask(mine.reduce((a, b) => typical(b) > typical(a) ? b : a), [like, ...others.where((o) => o != like)], said.toDouble(), whole: true));
+  }
+  voices.sort((a, b) => a.atStake != b.atStake ? b.atStake.compareTo(a.atStake) : a.first - b.first);
+
+  // Two voices with one name are one person: no doubt between those.
+  final same = {for (final v in look.voices) v: look.voices.firstWhere((o) => _person(data, o) == _person(data, v))};
+  final best = <int>[], sure = <double>[];
+  for (final chance in look.chance) {
+    final sum = <int, double>{};
+    for (final (j, v) in look.voices.indexed) {
+      sum[same[v]!] = (sum[same[v]!] ?? 0) + chance[j];
+    }
+    best.add(sum.keys.reduce((a, b) => sum[b]! > sum[a]! ? b : a));
+    sure.add(sum[best.last]!);
+  }
+  final wrong = doubt(all, [for (final v in look.voice) same[v]!], best, sure);
+  for (var n = 0; n < wrong.length; n++) {
+    if (!open[n] || voices.any((q) => q.first == runs[n].first)) wrong[n] = 0;
+  }
+  return [
+    ...voices,
+    for (final n in worthAsking(wrong, [for (final run in runs) run.length]))
+      ask(n, () {
+        final chance = {for (final (j, v) in look.voices.indexed) v: look.chance[n][j]}, own = look.voice[n];
+        return [for (final v in room) if (v == own || same[v] != same[own]) v]
+          ..sort((a, b) => chance[a] != chance[b] ? chance[b]!.compareTo(chance[a]!) : a - b);
+      }(), wrong[n] * runs[n].length),
+  ];
+}
+
 /// The value of "voiceCheck" for a transcript with these [words], their speakers set: for saveReading, when the check
 /// is part of a new transcription or of Redo speakers. There is no Undo then: nobody saw what was there before.
 /// [moved]: words, [stretches]: how many stretches they were in. [questions] in the order to ask them.
@@ -291,13 +440,50 @@ int saveVoiceCheck(String folder, Map<String, dynamic> data, List<int> speakers,
 /// Look again at who said what in the finished transcript of [folder] and save what comes out ([saveVoiceCheck]).
 /// Returns what moved; 0 and 0 when everything stays, which is saved as well (there may be questions).
 ///
-/// [embed] makes the voice prints from the recording and tells its own progress; [report] is for the rest. Runs in a
-/// job's isolate, under [withMeetingLock]. Read the transcript again after [embed], which takes a minute or more:
-/// somebody may have typed a name meanwhile. Voices keep their numbers, so typed names stay where they are.
+/// [embed] makes the voice prints from the recording and tells its own progress; [report] is for the rest, and stops
+/// the check when it throws. The saved prints are used when there is no recording any more. Voices keep their numbers,
+/// so typed names stay where they are, and the library learns them again from the words they have now.
 /// Throws a [PlainError] when there is something the person can do about it; nothing has changed then.
 Future<({int stretches, int words})> checkVoices(String folder,
-        {required Embed embed, void Function(String stage, double fraction)? report}) =>
-    throw UnimplementedError();
+    {required Embed embed, void Function(String stage, double fraction)? report}) async {
+  final heard = (readTranscript(folder)['words'] as List?) ?? const [];
+  if (heard.isEmpty) return (stretches: 0, words: 0);
+  final sound = ['audio.flac', 'audio.wav', 'mic.pcm', 'computer.pcm'].any((name) => File(p.join(folder, name)).existsSync());
+  // This takes a minute or more. Not under the lock: nobody has to wait with a correction until it is done.
+  final made = sound ? await embed(folder, heard) : null;
+  final moved = await withMeetingLock(folder, () {
+    final data = readTranscript(folder); // somebody may have typed a name meanwhile
+    final prints = made ?? voices.loadPrints(folder), stretches = prints == null ? null : _stretchesWith(prints, data['words'] as List);
+    if (stretches == null) {
+      throw PlainError(sound
+          ? 'The transcript was changed while it was checked, so nobody was moved. Try again.'
+          : 'This meeting has no recording, so who said what cannot be checked. If another device recorded it, share the recording from there.');
+    }
+    final look = lookAtVoices(data, _rows(prints!), stretches: stretches);
+    report?.call('Checking who said what', .98); // the last moment to stop: from here on it is saved
+    final words = saveVoiceCheck(folder, data, look.speakers, stretches: look.stretches, questions: look.questions, prints: made);
+    return (stretches: look.stretches, words: words);
+  });
+  try {
+    await learnMeeting(folder);
+  } catch (_) {} // the check is done and saved; the library learns from this meeting again with the next name
+  return moved;
+}
+
+/// The words of each print: from where it begins to where the next one does. Not units(), which cuts in other places
+/// once a word at the end of a sentence was corrected. null when the prints are not those of these words.
+List<List<int>>? _stretchesWith(voices.Prints prints, List words) {
+  final out = <List<int>>[];
+  for (final (i, w) in words.indexed) {
+    if (out.length < prints.length && prints.start(out.length) == f32((w['t'] as num) - .1)) out.add([]);
+    if (out.isEmpty) return null;
+    out.last.add(i);
+  }
+  return out.length == prints.length ? out : null;
+}
+
+List<Float64List> _rows(voices.Prints of) =>
+    of.exact ?? [for (var i = 0; i < of.length; i++) Float64List.fromList(Float32List.sublistView(of.prints, i * of.dim, (i + 1) * of.dim))];
 
 // ---------------------------------------------------------------- answers
 

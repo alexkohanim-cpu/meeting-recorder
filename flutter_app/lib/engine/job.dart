@@ -101,9 +101,9 @@ Future<void> _work(List args) async {
   Future<voices.Prints> embed(String folder, List words, [void Function(double)? done]) async {
     final q = loadAudio16(folder);
     final ws = [for (final w in words) Word((w['t'] as num).toDouble(), (w['end'] as num).toDouble(), w['w'] as String)];
-    final (x, spans) = spk.embed(Levelled(q), ws, spk.voiceModelPath(models), threads: threads,
+    final (x, _) = spk.embed(Levelled(q), ws, spk.voiceModelPath(models), threads: threads,
         progress: done == null ? null : (_, f) => done(f));
-    return printsOf(spk.Speakers(const [], x, spans));
+    return printsOf(spk.Speakers(const [], x, spk.spokenSpans(ws)));
   }
 
   try {

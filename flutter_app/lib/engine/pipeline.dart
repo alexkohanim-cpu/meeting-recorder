@@ -1,5 +1,6 @@
-// engine.process and engine.respeak in Dart: the whole transcription, and Redo speakers, with the
-// same steps in the same order as the Python app, so both write the same transcript.json.
+// engine.process and engine.respeak in Dart: the whole transcription, and Redo speakers, with the same steps in
+// the same order as the Python app, except for one: where that tidies short bits, this one looks again at who said
+// what (voice_check.dart), so its transcript.json has other speakers here and there. The words are the same.
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:path/path.dart' as p;
@@ -10,7 +11,7 @@ import 'plain_error.dart';
 import 'recognizer.dart';
 import 'speakers.dart';
 import 'transcript.dart';
-import 'voice_check.dart' show forgetCheckCopies;
+import 'voice_check.dart' show forgetCheckCopies, keepByHand, lookAtVoices, voiceCheckJson;
 import 'voices.dart' as voices;
 
 typedef Report = void Function(String stage, double fraction);
@@ -80,19 +81,34 @@ void saveReading(String folder, double seconds, List words, List segments, Map n
   forgetCheckCopies(folder);
 }
 
-/// The naming half of engine.tell_apart after the speakers are set: tidy short bits, save the voice
-/// prints, recognise unnamed voices from the library (from the prints as saved).
-(List, Map<int, (String, double)>) _afterSpeakers(String folder, List words, Speakers s, Map<String, dynamic> typed, Map<String, String> automatic) {
-  List segments = s.segments;
-  if (tidyWords(words) > 0) segments = segmentsOfWords(words);
+/// The rest of engine.tell_apart once every word has a speaker: a second look at them, the voice prints for the
+/// library, names for the voices it knows (from the prints as saved), and it is all in the transcript. Not yet the
+/// introductions. [typed]: names a person typed, with the voices they have now. [heard]: the prints to look at, when
+/// those of [s] are not all there is. [look] false: only for comparing with the Python app, which has tidied then.
+void saveSpeakers(String folder, List<Map<String, dynamic>> words, Speakers s,
+    {required double seconds, required String model, Map<String, dynamic> typed = const {}, int people = 0,
+    List<Float64List>? heard, bool look = true, Report? report}) {
+  final data = {'words': words, 'names': {...typed}};
+  Map<String, dynamic>? check;
+  if (look) {
+    report?.call('Checking who said what', 0.98);
+    final found = lookAtVoices(data, heard ?? s.prints, people: people);
+    var moved = 0;
+    for (final (i, w) in words.indexed) {
+      if (w['spk'] != found.speakers[i]) moved++;
+      w['spk'] = found.speakers[i];
+    }
+    check = voiceCheckJson(words, stretches: found.stretches, moved: moved, questions: found.questions);
+  }
   voices.savePrints(folder, printsOf(s));
-  final pr = voices.loadPrints(folder)!;
-  final found = voices.voicesIn(words, pr);
-  final unnamed = {for (final e in found.entries) if (!typed.containsKey('${e.key}')) e.key: e.value};
-  return (segments, voices.recognize(unnamed, automatic: automatic, meeting: p.basename(folder), skipNames: typed.values.cast<String>()));
+  final pr = voices.loadPrints(folder)!, names = data['names'] as Map<String, dynamic>;
+  final unnamed = {for (final e in voices.voicesIn(words, pr).entries) if (!names.containsKey('${e.key}')) e.key: e.value};
+  final automatic = <String, String>{};
+  final (named, guessed) = withGuesses(names, voices.recognize(unnamed, automatic: automatic, meeting: p.basename(folder), skipNames: names.values.cast<String>()));
+  saveReading(folder, seconds, words, segmentsOfWords(words), named, model, guessed, automatic, check);
 }
 
-/// engine.process: words, the second reading that fills skipped phrases, who said what, tidying,
+/// engine.process: words, the second reading that fills skipped phrases, who said what,
 /// the voice library's suggestions, introductions, transcript.md.
 void process(String folder, String models, {int people = 0, int threads = 6, Report? report}) {
   final q = loadAudio16(folder);
@@ -130,10 +146,7 @@ void process(String folder, String models, {int people = 0, int threads = 6, Rep
   if (words.isEmpty) {
     saveReading(folder, seconds, words, s.segments, {}, model, {});
   } else {
-    final automatic = <String, String>{};
-    final (segments, guesses) = _afterSpeakers(folder, words, s, {}, automatic);
-    final (names, guessed) = withGuesses({}, guesses);
-    saveReading(folder, seconds, words, segments, names, model, guessed, automatic);
+    saveSpeakers(folder, words, s, seconds: seconds, model: model, people: people, report: report);
   }
   report?.call('Finding introductions', 0.99);
   introduce(folder);
@@ -141,8 +154,9 @@ void process(String folder, String models, {int people = 0, int threads = 6, Rep
 }
 
 /// engine.respeak (Redo speakers): keep the words, sort out the speakers again (for example with
-/// the real head count); a typed name follows the voice that has most of its words.
-void respeak(String folder, String models, {int people = 0, int threads = 6, Report? report}) {
+/// the real head count); a typed name follows the voice that has most of its words, and words a person has put
+/// right stay with whoever they were given to. [asPython]: only for comparing the two (tool/respeak_check.dart).
+void respeak(String folder, String models, {int people = 0, int threads = 6, Report? report, bool asPython = false}) {
   final old = readTranscript(folder);
   if (((old['words'] as List?) ?? []).isEmpty) return process(folder, models, people: people, threads: threads, report: report);
   for (final name in ['transcript.json', 'transcript.md']) {
@@ -157,16 +171,21 @@ void respeak(String folder, String models, {int people = 0, int threads = 6, Rep
   final words = [for (final w in old['words'] as List) Map<String, dynamic>.from(w as Map)];
   final before = [for (final w in words) (w['spk'] as num).toInt()];
   final ws = [for (final w in words) Word((w['t'] as num).toDouble(), (w['end'] as num).toDouble(), w['w'] as String)];
-  final s = tellApart(q, ws, models, people: people, threads: threads,
+  final s = tellApart(q, ws, models, people: people, threads: threads, asPython: asPython,
       progress: (stage, f) => report?.call(stage, f * 0.98));
   for (var i = 0; i < words.length; i++) {
     words[i]['spk'] = ws[i].spk;
   }
-  // _afterSpeakers tidies first, as respeak does before counting shared words.
-  List segments = s.segments;
-  if (tidyWords(words) > 0) segments = segmentsOfWords(words);
-  voices.savePrints(folder, printsOf(s));
-  final pr = voices.loadPrints(folder)!;
+  if (asPython) tidyWords(words);
+  resort(folder, words, before, old, s, seconds: q.length / rate, people: people, look: !asPython, report: report);
+  report?.call('Finding introductions', 0.99);
+  introduce(folder);
+  render(folder);
+}
+
+/// The names of Redo speakers, and saving it. [words] have their new speakers, [before] are those of [old].
+void resort(String folder, List<Map<String, dynamic>> words, List<int> before, Map<String, dynamic> old, Speakers s,
+    {required double seconds, int people = 0, bool look = true, Report? report}) {
   final shared = <(int, int), int>{}; // (old speaker, new speaker) -> words in common
   for (var i = 0; i < words.length; i++) {
     final key = (before[i], (words[i]['spk'] as num).toInt());
@@ -194,12 +213,6 @@ void respeak(String folder, String models, {int people = 0, int threads = 6, Rep
       taken.add(name);
     }
   }
-  final found = voices.voicesIn(words, pr);
-  final unnamed = {for (final e in found.entries) if (!names.containsKey('${e.key}')) e.key: e.value};
-  final automatic = <String, String>{};
-  final (named, guessed) = withGuesses(names, voices.recognize(unnamed, automatic: automatic, meeting: p.basename(folder), skipNames: names.values.cast<String>()));
-  saveReading(folder, q.length / rate, words, segments, named, (old['model'] as String?) ?? asrName, guessed, automatic);
-  report?.call('Finding introductions', 0.99);
-  introduce(folder);
-  render(folder);
+  keepByHand(words, before, typed, names);
+  saveSpeakers(folder, words, s, seconds: seconds, model: (old['model'] as String?) ?? asrName, typed: names, people: people, look: look, report: report);
 }
