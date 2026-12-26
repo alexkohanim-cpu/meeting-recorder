@@ -943,7 +943,7 @@ void main() {
   testWidgets('the keys play after a name also when another field had the keyboard before', (t) async {
     await show(t, _meeting(_said, names: {'0': 'Riley Chen'}));
     for (final (i, name) in ['Riley Chen', 'Speaker 2'].indexed) {
-      await tap(t, find.byTooltip('Find in transcript (Ctrl+F)'));
+      await tap(t, find.byTooltip(RegExp('^Find in transcript'))); // a Mac has other keys
       await t.tap(inPassage(i, find.text(name)), kind: PointerDeviceKind.mouse);
       await t.pumpAndSettle();
       await type(t, 'Sam Park');

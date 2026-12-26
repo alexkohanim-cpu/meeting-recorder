@@ -154,7 +154,7 @@ void main() {
       expect(answerVoiceQuestion(folder.path, _check(folder).questions.first, spk: 1), isNull);
       expect([for (var i = 16; i < 22; i++) _shown(folder, i)], ['Jordan Lee', for (var i = 0; i < 4; i++) 'Sam Park', 'Speaker 3']);
       expect([for (final w in readTranscript(folder.path)['words'] as List) if (w['hand'] == true) w['w']], ['Yes,', 'the', 'red', 'one.']);
-      expect(_file(folder, 'transcript.md').readAsStringSync(), contains('**Sam Park** (0:08)\nYes, the red one.'));
+      expect(_file(folder, 'transcript.md').readAsStringSync().replaceAll('\r\n', '\n'), contains('**Sam Park** (0:08)\nYes, the red one.'));
       expect(_check(folder).questions, [_wholeOf2]);
       expect(answerVoiceQuestion(folder.path, _red, spk: 2), contains('not saved')); // a second tap
       expect(_shown(folder, 17), 'Sam Park');

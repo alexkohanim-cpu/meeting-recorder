@@ -24,6 +24,7 @@ import 'package:meeting_recorder/ui/record_bar.dart';
 import 'package:meeting_recorder/ui/recording_panel.dart';
 import 'package:path/path.dart' as p;
 import 'package:record/record.dart';
+import 'scratch_folders.dart';
 
 /// A microphone that opens and stays silent.
 class _Mic extends RecordPlatform {
@@ -78,7 +79,7 @@ Future<void> close(WidgetTester t) async {
 }
 
 void main() {
-  final env = Platform.environment;
+  final env = ownFolders('home_page');
   final skip = !Platform.isLinux ||
       ['MEETING_NOTES_DIR', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME'].any((name) => !(env[name] ?? '').startsWith('/tmp/'));
   final notes = Directory(env['MEETING_NOTES_DIR'] ?? '');

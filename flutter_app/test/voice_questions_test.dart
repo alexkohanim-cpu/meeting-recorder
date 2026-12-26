@@ -26,6 +26,7 @@ import 'package:meeting_recorder/ui/theme.dart';
 import 'package:meeting_recorder/ui/voice_questions.dart';
 import 'package:path/path.dart' as p;
 import 'home_page_test.dart' show close, open, settle;
+import 'scratch_folders.dart';
 
 class _Player extends Player {
   final asked = <double>[];
@@ -898,7 +899,7 @@ void main() {
   });
 
   group('In the whole app', () {
-    final env = Platform.environment;
+    final env = ownFolders('voice_questions');
     final skip = !Platform.isLinux ||
         ['MEETING_NOTES_DIR', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME'].any((name) => !(env[name] ?? '').startsWith('/tmp/'));
     final notes = Directory(env['MEETING_NOTES_DIR'] ?? '');

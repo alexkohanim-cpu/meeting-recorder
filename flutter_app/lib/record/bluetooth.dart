@@ -31,7 +31,10 @@ class Headset {
 }
 
 class Bluetooth {
-  Bluetooth({Pactl? pactl, this.wait = const Duration(seconds: 6)}) : _run = pactl ?? _pactl;
+  Bluetooth({Pactl? pactl, this.wait = const Duration(seconds: 6)}) : _run = pactl ?? standard;
+
+  /// What runs pactl when nothing else is given. Tests put their own here (test/flutter_test_config.dart).
+  static Pactl standard = _pactl;
   final Pactl _run;
   final Duration wait;
 
