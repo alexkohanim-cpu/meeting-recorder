@@ -149,8 +149,11 @@ class CalendarMeetingLink {
   String? get seriesKey => seriesLabel == null ? null : uidHash;
 }
 
-CalendarMeetingLink? readCalendarLink(Meeting meeting) {
-  final data = readMeetingMetadata(meeting.folder)[_calendarKey];
+CalendarMeetingLink? readCalendarLink(Meeting meeting) =>
+    calendarLinkIn(readMeetingMetadata(meeting.folder));
+
+CalendarMeetingLink? calendarLinkIn(Map<String, dynamic> metadata) {
+  final data = metadata[_calendarKey];
   if (data is! Map ||
       data['version'] != 1 ||
       data['uid'] is! String ||

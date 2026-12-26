@@ -55,6 +55,10 @@ Access > Integrations), and four repository secrets: `APPLE_TEAM_ID`, `ASC_KEY_I
 `ASC_ISSUER_ID` and `ASC_KEY_P8` (the .p8 file's text). The build number is the workflow's run
 number, so every upload is new; the version is pubspec's.
 
+The archive is built unsigned and signed only at export. Signing the archive too needs a
+*development* certificate, and each fresh runner created a new one until Apple refused ("Your account
+has reached the maximum number of certificates", 0.4.0 build 11). Do not turn that signing back on.
+
 ## Google Drive sync (voice library)
 
 The Google Cloud project "Meeting Recorder" (personal account of the maintainer) holds the app's

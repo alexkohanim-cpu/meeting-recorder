@@ -14,6 +14,8 @@ class Wav {
 
 /// A 16-bit PCM WAV file (the iPad app's audio.wav, a test file, a converted recording).
 Wav readWav(String path) {
+  final plain = _plainWav(path);
+  if (plain != null) return plain;
   final bytes = File(path).readAsBytesSync();
   final d = ByteData.sublistView(bytes);
   if (bytes.length < 12 || String.fromCharCodes(bytes.sublist(0, 4)) != 'RIFF') {
@@ -42,6 +44,32 @@ Wav readWav(String path) {
   throw FormatException('$path has no audio data');
 }
 
+/// The app's own recordings (wav_writer.dart: a 44-byte header, one channel) go straight into the
+/// sample buffer, without a second copy of the file in memory. null: read it the general way.
+Wav? _plainWav(String path) {
+  if (Endian.host != Endian.little) return null;
+  final f = File(path).openSync();
+  try {
+    final total = f.lengthSync(), head = f.readSync(44);
+    if (head.length < 44) return null;
+    final d = ByteData.sublistView(head);
+    String text(int at) => String.fromCharCodes(head.sublist(at, at + 4));
+    if (text(0) != 'RIFF' || text(12) != 'fmt ' || text(36) != 'data') return null;
+    if (d.getUint32(16, Endian.little) != 16 || d.getUint16(22, Endian.little) != 1 || d.getUint16(34, Endian.little) != 16) return null;
+    var size = d.getUint32(40, Endian.little);
+    if (size == 0 || 44 + size > total) size = total - 44; // header not finished
+    final out = Int16List(size ~/ 2), into = Uint8List.sublistView(out);
+    for (var at = 0; at < into.length;) {
+      final n = f.readIntoSync(into, at);
+      if (n <= 0) return null;
+      at += n;
+    }
+    return Wav(out, d.getUint32(24, Endian.little));
+  } finally {
+    f.closeSync();
+  }
+}
+
 /// Raw 16-bit little-endian samples (the desktop recorder's mic.pcm / computer.pcm).
 Int16List readPcm(String path) {
   final bytes = File(path).readAsBytesSync();
@@ -60,12 +88,57 @@ Float32List toFloat(Int16List q) {
 /// The peak comes from whole-number samples and the gain is applied in double precision, exactly as
 /// engine.py and the iPad's Swift do, so all three hand the model identical samples.
 Float32List normalize(Float32List x) {
-  if (x.isEmpty) return x;
+  final gain = _gain(x.length, (i) => x[i] * 32768);
+  if (gain == null) return x;
+  final out = Float32List(x.length);
+  for (var i = 0; i < x.length; i++) {
+    out[i] = max(-1.0, min(1.0, x[i] * gain)); // double multiply, rounded once into float32
+  }
+  return out;
+}
+
+/// The whole recording levelled as [normalize] does, but converted a stretch at a time: a 2.6-hour
+/// meeting is 300 MB of samples, and holding it as floats, twice, took another 1.2 GB.
+abstract interface class Audio {
+  int get length;
+  Float32List slice(int lo, int hi);
+}
+
+class Levelled implements Audio {
+  Levelled(this._q) : _by = _gain(_q.length, (i) => _q[i].toDouble());
+  final Int16List _q;
+  final double? _by;
+  @override
+  int get length => _q.length;
+  @override
+  Float32List slice(int lo, int hi) {
+    final out = toFloat(Int16List.sublistView(_q, lo, hi)), gain = _by;
+    if (gain == null) return out;
+    for (var i = 0; i < out.length; i++) {
+      out[i] = max(-1.0, min(1.0, out[i] * gain));
+    }
+    return out;
+  }
+}
+
+/// Samples already levelled and in memory (combining two recordings).
+class Ready implements Audio {
+  Ready(this._x);
+  final Float32List _x;
+  @override
+  int get length => _x.length;
+  @override
+  Float32List slice(int lo, int hi) => Float32List.sublistView(_x, lo, hi);
+}
+
+/// [normalize]'s gain, or null to leave the sound alone. [at] gives sample i times 32768.
+double? _gain(int length, double Function(int i) at) {
+  if (length == 0) return null;
   // |sample| is a whole number 0..32768 (x is a 16-bit sample / 32768), so a count of each value
   // finds the exact order statistics without sorting an hour of audio.
   final counts = Int32List(32769);
-  for (var i = 0; i < x.length; i++) {
-    final v = x[i] * 32768;
+  for (var i = 0; i < length; i++) {
+    final v = at(i);
     var r = v.roundToDouble(); // np.rint: a half goes to the even neighbour (only off the 16-bit grid)
     if ((r - v).abs() == 0.5 && r % 2 != 0) r -= (r - v) * 2;
     counts[r.abs().toInt()]++;
@@ -79,17 +152,12 @@ Float32List normalize(Float32List x) {
     return counts.length - 1;
   }
 
-  final pos = 0.999 * (x.length - 1);
-  final lo = pos.floor(), hi = min(lo + 1, x.length - 1);
+  final pos = 0.999 * (length - 1);
+  final lo = pos.floor(), hi = min(lo + 1, length - 1);
   final qlo = nth(lo).toDouble(), qhi = nth(hi).toDouble();
   final peak = (qlo + (qhi - qlo) * (pos - lo)) / 32768;
-  if (peak < 0.003) return x;
-  final gain = min(0.7 / peak, 20.0);
-  final out = Float32List(x.length);
-  for (var i = 0; i < x.length; i++) {
-    out[i] = max(-1.0, min(1.0, x[i] * gain)); // double multiply, rounded once into float32
-  }
-  return out;
+  if (peak < 0.003) return null;
+  return min(0.7 / peak, 20.0);
 }
 
 /// engine.chunks: cut at the quietest 0.2 s between 18 and 28 seconds in; nothing is dropped.

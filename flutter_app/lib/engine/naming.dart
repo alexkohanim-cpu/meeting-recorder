@@ -197,9 +197,10 @@ List<String> introduce(String folder, {String? lib}) {
 // ---------------------------------------------------------------- short bits
 
 /// engine.tidy_words: give one- and two-word scraps back to the person talking on both sides.
-/// Returns how many scraps moved.
+/// Returns how many scraps moved. One that a person gave to somebody (Flutter only, see voice_check.dart) stays there.
 int tidyWords(List words) {
-  final moves = tidyMoves(words, turnsOf(words), turnWords(words));
+  final moves = tidyMoves(words, turnsOf(words), turnWords(words))
+    ..removeWhere((move) => words.getRange(move.$1, move.$2 + 1).any((w) => (w as Map)['hand'] == true));
   for (final (first, last, spk) in moves) {
     for (var i = first; i <= last; i++) {
       (words[i] as Map)['spk'] = spk;
@@ -274,6 +275,7 @@ int reassign(Map<String, dynamic> data, int first, int last, {int? spk, String? 
   }
   data['turns'] = turnsOf(words);
   data['segments'] = segmentsOfWords(words);
+  data.remove('automaticNames'); // The speaker boundaries changed.
   data['edited'] = true; // Redo speakers would replace these fixes
   return spk!;
 }
@@ -404,8 +406,9 @@ Future<List<String>?> suggestMeeting(String folder, {Embed? embed, String? lib})
         for (final e in found.entries)
           if (!typed.containsKey('${e.key}')) e.key: e.value
       };
+      final automatic = <String, String>{};
       var (names, guessed) =
-          withGuesses(typed, voices.recognize(unnamed, skipNames: typed.values.cast<String>(), lib: lib));
+          withGuesses(typed, voices.recognize(unnamed, automatic: automatic, meeting: p.basename(folder), skipNames: typed.values.cast<String>(), lib: lib));
       final trial = Map<String, dynamic>.from(data)
         ..['names'] = Map<String, dynamic>.from(names)
         ..['guessed'] = Map<String, dynamic>.from(guessed);
@@ -418,9 +421,12 @@ Future<List<String>?> suggestMeeting(String folder, {Embed? embed, String? lib})
       ];
       if (!pyEquals(names, oldNames) ||
           !pyEquals(guessed, oldGuessed) ||
+          !pyEquals(automatic, data['automaticNames'] ?? {}) ||
           !pyEquals(trial['introduced'], data.containsKey('introduced') ? data['introduced'] : {})) {
         data['names'] = names;
         data['guessed'] = guessed;
+        data.remove('automaticNames');
+        if (automatic.isNotEmpty) data['automaticNames'] = automatic;
         data['introduced'] = trial['introduced'];
         writeTranscript(folder, data);
         render(folder);

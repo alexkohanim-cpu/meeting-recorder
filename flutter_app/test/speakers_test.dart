@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart' hide group;
+import 'package:flutter_test/flutter_test.dart' as tests show group;
 import 'package:meeting_recorder/engine/numerics.dart';
 import 'package:meeting_recorder/engine/speakers.dart';
 import 'package:meeting_recorder/engine/transcript.dart';
@@ -32,6 +33,33 @@ void main() {
     final words = wordsOf(g['words']);
     expect(units(words), g['units']);
     expect(units(words, gap: 0.7, longest: 30), g['units_long']);
+  });
+
+  tests.group('what the voice model hears of a stretch', () {
+    Matcher near(double from, double to) => predicate<Span>((s) => (s.$1 - from).abs() < 1e-9 && (s.$2 - to).abs() < 1e-9, 'from $from to $to');
+
+    test('is what was said and a little quiet around it', () {
+      final words = [Word(10, 10.3, 'Nine'), Word(10.4, 10.7, 'red'), Word(10.8, 12.5, 'chairs.')];
+      expect(windows(words).single, near(9.7, 10.8 + .1 + .36 + .3));
+    });
+
+    test('stops where the last word does, however late its full stop is', () {
+      final words = [Word(10, 13.2, 'Right.'), Word(12.1, 12.4, 'Which'), Word(12.5, 12.9, 'one?')];
+      expect(windows(words).first, near(9.4, 11.0)); // "Right." is over at 10.4, and "Which" is somebody else
+      expect(windows(words, asPython: true).first, near(9.9, 13.4));
+    });
+
+    test('is at least 1.6 seconds, as much before as after', () {
+      expect(windows([Word(10, 10.2, 'Yes.')]).single, near(10.1 - .8, 10.1 + .8));
+    });
+
+    test('is what speakers.embed hears when it is compared with Python', () {
+      expect(windows(wordsOf(g['words']), asPython: true), spansOf(g['spans']));
+    });
+
+    test('is not what the voice library counts as speech', () {
+      expect(spokenSpans([Word(10, 13.2, 'Right.')]).single, near(9.9, 10.6));
+    });
   });
 
   test('numpy sums, BLAS dot and FMA give the same doubles', () {

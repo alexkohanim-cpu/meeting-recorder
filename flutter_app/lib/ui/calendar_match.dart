@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import '../engine/calendar_match.dart';
 import '../engine/dates.dart';
 import '../engine/library.dart';
+import '../engine/plain_error.dart';
 import '../engine/voices.dart' show Places;
 
 Future<void> showCalendarMatch(
@@ -175,10 +176,9 @@ class _CalendarDialogState extends State<_CalendarDialog> {
       }
     } on StateError catch (error) {
       if (mounted) setState(() => _error = error.message);
-    } on Exception {
-      if (mounted) {
-        setState(() => _error = 'The calendar link could not be saved.');
-      }
+    } on Exception catch (error) {
+      final problem = plainError('The match was not saved.', error);
+      if (mounted) setState(() => _error = problem);
     }
   }
 

@@ -30,7 +30,7 @@ class Paths {
       Places.configDirOverride = support;
       return Paths(p.join(docs, 'meeting-notes'), p.join(support, 'models'));
     }
-    final env = Platform.environment;
+    final env = Places.env;
     final home = env['HOME'] ?? env['USERPROFILE'] ?? '.';
     final notes = env['MEETING_NOTES_DIR'] ?? p.join(home, 'Documents', 'meeting-notes');
     String data;

@@ -9,6 +9,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:archive/archive_io.dart';
 import 'package:path/path.dart' as p;
+import 'plain_error.dart';
 import 'wav_writer.dart';
 
 /// What "Transcribe a file…" accepts (engine.audio_in's list, plus what the desktop picker offers).
@@ -61,7 +62,7 @@ String audioIn(String path, String work, {String name = 'source'}) {
       for (final f in zip.files)
         if (f.isFile && audioExtensions.contains(p.extension(f.name).toLowerCase().replaceFirst('.', ''))) f
     ];
-    if (audio.isEmpty) throw StateError('${p.basename(path)} holds no recording.');
+    if (audio.isEmpty) throw PlainError('This file has no recording in it. Choose one with sound.');
     audio.sort((a, b) => b.size.compareTo(a.size));
     final target = p.join(work, '$name${p.extension(audio.first.name).toLowerCase()}');
     final out = OutputFileStream(target);
@@ -85,8 +86,8 @@ Future<bool> _has(String tool) async {
 Future<void> _run(String tool, List<String> args) async {
   final r = await Process.run(tool, args);
   if (r.exitCode != 0) {
-    final err = '${r.stderr}'.trim().split('\n').lastWhere((l) => l.trim().isNotEmpty, orElse: () => 'exit ${r.exitCode}');
-    throw StateError('$tool could not read the recording: $err');
+    if ('${r.stderr}'.contains('No space left')) throw const FileSystemException('decoding', null, OSError('', 28));
+    throw StateError('$tool could not read the recording');
   }
 }
 
@@ -115,9 +116,9 @@ Future<String> decodeAudio(String source, String rawOut, {NativeDecode? native})
     await native(source, rawOut);
     return 'system';
   }
-  throw StateError(Platform.isLinux
+  throw PlainError(Platform.isLinux
       ? 'To open ${p.extension(source)} files, install ffmpeg (Mint: sudo apt install ffmpeg; Fedora: sudo dnf install ffmpeg-free).'
-      : 'This computer has no decoder for ${p.extension(source)} files.');
+      : 'This device cannot open ${p.extension(source)} files. Save the recording as .m4a, .mp3 or .wav, then add it again.');
 }
 
 /// engine.import_file: make the meeting folder in [notes] and return it. The work happens in
@@ -137,7 +138,7 @@ Future<String> importRecording(String source, String notes, {NativeDecode? nativ
     if (audio != source) File(audio).deleteSync();
     final rawFile = File(raw);
     final bytes = rawFile.lengthSync() & ~1;
-    if (bytes == 0) throw StateError('${p.basename(source)} has no sound in it.');
+    if (bytes == 0) throw PlainError('This file has no sound in it. Choose another recording.');
     final wav = File(p.join(work.path, 'audio.wav'));
     final sink = wav.openWrite()..add(WavWriter.header(bytes, 16000));
     await sink.addStream(rawFile.openRead(0, bytes));
