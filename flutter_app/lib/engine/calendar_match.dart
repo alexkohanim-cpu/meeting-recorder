@@ -14,7 +14,12 @@ const maxCalendarMatchBytes = 4 * 1024 * 1024;
 const _calendarKey = 'recorderCalendar';
 const _nearby = Duration(minutes: 45);
 const _maximumEventDuration = Duration(days: 1);
-const _supportedWindowsZones = {'Pacific Standard Time': 'America/Los_Angeles'};
+const _supportedWindowsZones = {
+  'Pacific Standard Time': 'America/Los_Angeles',
+  'Mountain Standard Time': 'America/Denver',
+  'Central Standard Time': 'America/Chicago',
+  'Eastern Standard Time': 'America/New_York',
+};
 const _timeProperties = {
   'DTSTART',
   'DTEND',
@@ -55,6 +60,8 @@ class CalendarMatchCandidate {
     required this.originalStart,
     required this.seriesLabel,
     this.floating = false,
+    this.free = false,
+    this.people = const [],
   });
 
   final String uidHash;
@@ -64,6 +71,42 @@ class CalendarMatchCandidate {
   final DateTime originalStart;
   final String? seriesLabel;
   final bool floating;
+
+  /// The time stays free in the calendar: a reminder, or something others are invited to.
+  final bool free;
+
+  /// Who is invited, the organizer included, where the calendar says so.
+  final List<String> people;
+
+  Map<String, Object?> toJson() => {
+    'uid': uidHash,
+    'title': title,
+    'start': start.toUtc().toIso8601String(),
+    'end': end.toUtc().toIso8601String(),
+    'originalStart': originalStart.toUtc().toIso8601String(),
+    if (seriesLabel != null) 'series': seriesLabel,
+    if (floating) 'floating': true,
+    if (free) 'free': true,
+    if (people.isNotEmpty) 'people': people,
+  };
+
+  static CalendarMatchCandidate? fromJson(Object? json) {
+    if (json is! Map || json['uid'] is! String || json['title'] is! String) return null;
+    DateTime? time(String key) => DateTime.tryParse('${json[key]}');
+    final start = time('start'), end = time('end'), original = time('originalStart');
+    if (start == null || end == null || original == null) return null;
+    return CalendarMatchCandidate(
+      uidHash: json['uid'] as String,
+      title: json['title'] as String,
+      start: start,
+      end: end,
+      originalStart: original,
+      seriesLabel: json['series'] is String ? json['series'] as String : null,
+      floating: json['floating'] == true,
+      free: json['free'] == true,
+      people: [if (json['people'] case final List names) ...names.whereType<String>()],
+    );
+  }
 }
 
 final _spokenIntro = RegExp(
@@ -232,6 +275,43 @@ CalendarMatches matchCalendar(String ics, DateTime capture) {
   if (ics.length > maxCalendarMatchBytes) {
     throw const FormatException('The calendar file is too large.');
   }
+  final instant = capture.toUtc();
+  final read = readCalendarEvents(ics, instant.subtract(_nearby), instant.add(_nearby));
+  final candidates = sortedCandidates(read.events, instant);
+  return CalendarMatches(candidates, read.skipped);
+}
+
+/// The likeliest first: the ones going on at [instant], then the nearest.
+List<CalendarMatchCandidate> sortedCandidates(
+  Iterable<CalendarMatchCandidate> events,
+  DateTime instant,
+) => events.toList()
+  ..sort((left, right) {
+    final contained = _contains(
+      right,
+      instant,
+    ).compareTo(_contains(left, instant));
+    if (contained != 0) return contained;
+    final distance = left.start
+        .difference(instant)
+        .abs()
+        .compareTo(right.start.difference(instant).abs());
+    if (distance != 0) return distance;
+    final title = left.title.compareTo(right.title);
+    return title == 0 ? left.uidHash.compareTo(right.uidHash) : title;
+  });
+
+/// Whether [event] is near enough to [instant] to offer it.
+bool isNearby(CalendarMatchCandidate event, DateTime instant) =>
+    !instant.isBefore(event.start.subtract(_nearby)) && !instant.isAfter(event.end.add(_nearby));
+
+/// The timed events of a calendar between [from] and [to], with series written out. [cancelled] holds
+/// the ones called off as a whole; [skipped] counts entries this app cannot read.
+({List<CalendarMatchCandidate> events, Set<String> cancelled, int skipped}) readCalendarEvents(
+  String ics,
+  DateTime from,
+  DateTime to,
+) {
   tz_data.initializeTimeZones();
   final document = DocumentParser().parse(
     ics.startsWith('\ufeff') ? ics.substring(1) : ics,
@@ -246,11 +326,14 @@ CalendarMatches matchCalendar(String ics, DateTime capture) {
       (groups[uid] ??= []).add(event);
     }
   }
-  final candidates = <CalendarMatchCandidate>[];
-  final instant = capture.toUtc();
+  final events = <CalendarMatchCandidate>[];
+  final cancelled = <String>{};
   for (final group in groups.entries) {
     try {
-      candidates.addAll(_matchesForGroup(group.key, group.value, instant));
+      if (group.value.every((e) => e.value('STATUS')?.toUpperCase() == EventStatusNames.cancelled)) {
+        cancelled.add(_uidHash(group.key));
+      }
+      events.addAll(_matchesForGroup(group.key, group.value, from.toUtc(), to.toUtc()));
     } on Exception {
       skipped++;
     } on ArgumentError {
@@ -259,22 +342,21 @@ CalendarMatches matchCalendar(String ics, DateTime capture) {
       skipped++;
     }
   }
-  candidates.sort((left, right) {
-    final contained = _contains(
-      right,
-      instant,
-    ).compareTo(_contains(left, instant));
-    if (contained != 0) return contained;
-    final distance = left.start
-        .difference(instant)
-        .abs()
-        .compareTo(right.start.difference(instant).abs());
-    if (distance != 0) return distance;
-    final title = left.title.compareTo(right.title);
-    return title == 0 ? left.uidHash.compareTo(right.uidHash) : title;
-  });
-  return CalendarMatches(candidates, skipped);
+  return (events: events, cancelled: cancelled, skipped: skipped);
 }
+
+String _uidHash(String uid) => sha256.convert(utf8.encode(uid)).toString();
+
+/// The names in ATTENDEE and ORGANIZER; an address without a name says little.
+List<String> _peopleOf(CalendarDocumentComponent event) => {
+  for (final key in const ['ORGANIZER', 'ATTENDEE'])
+    for (final who in event.propertiesNamed(key).take(200))
+      if (_cleanTitle(who.parameters['CN']?.firstOrNull) case final name? when !name.contains('@')) name,
+}.toList();
+
+bool _isFree(CalendarDocumentComponent event) =>
+    event.value('TRANSP')?.toUpperCase() == 'TRANSPARENT' ||
+    event.value('X-MICROSOFT-CDO-BUSYSTATUS')?.toUpperCase() == 'FREE';
 
 int _contains(CalendarMatchCandidate event, DateTime instant) =>
     !instant.isBefore(event.start) && instant.isBefore(event.end) ? 1 : 0;
@@ -282,7 +364,8 @@ int _contains(CalendarMatchCandidate event, DateTime instant) =>
 List<CalendarMatchCandidate> _matchesForGroup(
   String uid,
   List<CalendarDocumentComponent> group,
-  DateTime capture,
+  DateTime from,
+  DateTime to,
 ) {
   final normalized = group.map(_normalizeZones).toList();
   final master = _latest(
@@ -306,7 +389,7 @@ List<CalendarMatchCandidate> _matchesForGroup(
   final base = master == null
       ? null
       : parser.parseComponent<EventComponent>(master);
-  final uidHash = sha256.convert(utf8.encode(uid)).toString();
+  final uidHash = _uidHash(uid);
   final baseStart = base?.dtstart;
   final extraDates = base?.rdates ?? const <RecurrenceDateTime>[];
   if (_subdaily.contains(base?.rrule?.freq) ||
@@ -317,7 +400,7 @@ List<CalendarMatchCandidate> _matchesForGroup(
   final recurring = base?.isRecurring == true || detachedGroups.isNotEmpty;
   final result = <CalendarMatchCandidate>[];
 
-  void include(EventComponent event, CalDateTime date, DateTime original) {
+  void include(CalendarDocumentComponent source, EventComponent event, CalDateTime date, DateTime original) {
     final title = _cleanTitle(event.summary) ?? masterLabel;
     if (title == null) return;
     final start = _instant(date);
@@ -328,10 +411,7 @@ List<CalendarMatchCandidate> _matchesForGroup(
         : Duration.zero;
     if (duration.isNegative || duration > _maximumEventDuration) return;
     final end = start.add(duration);
-    if (capture.isBefore(start.subtract(_nearby)) ||
-        capture.isAfter(end.add(_nearby))) {
-      return;
-    }
+    if (end.isBefore(from) || start.isAfter(to)) return;
     result.add(
       CalendarMatchCandidate(
         uidHash: uidHash,
@@ -341,22 +421,24 @@ List<CalendarMatchCandidate> _matchesForGroup(
         originalStart: original,
         seriesLabel: recurring ? masterLabel ?? title : null,
         floating: date.time?.isFloating == true,
+        free: _isFree(source),
+        people: _peopleOf(source),
       ),
     );
   }
 
   if (base != null && baseStart?.isDateTime == true) {
     _instant(baseStart!);
-    final lower = capture.subtract(_maximumEventDuration + _nearby);
-    final upper = capture.add(_nearby);
+    final lower = from.subtract(_maximumEventDuration);
+    final upper = to;
     final occurrences = base.isRecurring
         ? base
               .occurrences(start: _asCalUtc(lower), end: _asCalUtc(upper))
-              .take(64)
+              .take(1000)
         : [baseStart];
     for (final occurrence in occurrences) {
       final start = _instant(occurrence);
-      if (!detachedGroups.containsKey(start)) include(base, occurrence, start);
+      if (!detachedGroups.containsKey(start)) include(master!, base, occurrence, start);
     }
   }
   for (final entry in detachedGroups.entries) {
@@ -366,7 +448,7 @@ List<CalendarMatchCandidate> _matchesForGroup(
     }
     final event = parser.parseComponent<EventComponent>(detached);
     final occurrence = event.dtstart;
-    if (occurrence?.isDateTime == true) include(event, occurrence!, entry.key);
+    if (occurrence?.isDateTime == true) include(detached, event, occurrence!, entry.key);
   }
   return result;
 }

@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'due_days.dart';
 import 'library.dart';
 import 'meeting_metadata.dart';
+import 'title_hint.dart';
 
 export 'summary_export.dart';
 
@@ -520,12 +521,26 @@ void saveMeetingNotes(
 void _store(Map<String, dynamic> metadata, Meeting meeting, MeetingNotes notes) {
   _write(metadata, notes);
   if (notes.isStale(meeting)) return;
-  final title = notes.suggestedTitle?.trim();
-  if (title == null || title.isEmpty) {
+  _putTitle(metadata, notes);
+}
+
+void _putTitle(Map<String, dynamic> metadata, MeetingNotes notes) {
+  final title = titleWith(
+    metadata[titleHintKey],
+    notes.suggestedTitle,
+    topics: [for (final topic in notes.topics) (topic.start, topic.title)],
+    written: notes.model != null,
+  );
+  if (title == null) {
     metadata.remove('recapTitle');
   } else {
     metadata['recapTitle'] = title;
   }
+}
+
+/// Put the app's title together again after [titleHintKey] changed; the summary stays as it is.
+void refreshSuggestedTitle(Map<String, dynamic> metadata) {
+  if (notesIn(metadata) case final notes?) _putTitle(metadata, notes);
 }
 
 /// The app can write [meeting]'s summary by itself: there is none, or a quick one from an earlier

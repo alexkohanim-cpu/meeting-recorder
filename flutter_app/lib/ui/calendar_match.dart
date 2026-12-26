@@ -10,7 +10,9 @@ import '../engine/calendar_match.dart';
 import '../engine/dates.dart';
 import '../engine/library.dart';
 import '../engine/plain_error.dart';
+import '../engine/title_choice.dart' show eventsAt;
 import '../engine/voices.dart' show Places;
+import '../sync/calendars.dart';
 
 Future<void> showCalendarMatch(
   BuildContext context, {
@@ -39,6 +41,8 @@ class _CalendarDialogState extends State<_CalendarDialog> {
   bool _loading = false;
   String? _error;
 
+  /// From the calendars the app reads by itself.
+  List<CalendarMatchCandidate> _remembered = const [];
   List<int>? _openedCalendar;
   bool _usingSavedCalendar = false;
   File get _savedCalendar =>
@@ -47,6 +51,7 @@ class _CalendarDialogState extends State<_CalendarDialog> {
   @override
   void initState() {
     super.initState();
+    _remembered = eventsAt(widget.meeting, Calendars.instance.events());
     if (_savedCalendar.existsSync()) {
       _loadCalendar(() async => _savedCalendar, saved: true);
     }
@@ -187,7 +192,12 @@ class _CalendarDialogState extends State<_CalendarDialog> {
     final link = readCalendarLink(widget.meeting);
     final matches = _matches;
     final selected = _selection;
-    final candidates = matches?.candidates ?? const <CalendarMatchCandidate>[];
+    final opened = matches?.candidates ?? const <CalendarMatchCandidate>[];
+    final candidates = [
+      ...opened,
+      for (final event in _remembered)
+        if (!opened.any((o) => o.title == event.title && o.start.isAtSameMomentAs(event.start))) event,
+    ];
     final announced = {
       for (final candidate in candidates)
         if (matchesSpokenIntroduction(widget.meeting, candidate)) candidate,
@@ -263,12 +273,12 @@ class _CalendarDialogState extends State<_CalendarDialog> {
                   error,
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
-              if (matches != null) ...[
-                if (matches.candidates.isEmpty)
+              if (matches != null || candidates.isNotEmpty) ...[
+                if (candidates.isEmpty)
                   const Text('No timed events matched this recording.'),
-                if (matches.skippedGroups > 0)
+                if ((matches?.skippedGroups ?? 0) > 0)
                   Text(
-                    '${matches.skippedGroups} calendar entries had unsupported or invalid details.',
+                    '${matches!.skippedGroups} calendar entries had unsupported or invalid details.',
                   ),
                 for (final candidate in [
                   ...candidates.where(announced.contains),

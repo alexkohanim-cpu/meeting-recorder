@@ -29,6 +29,7 @@ import 'follow_ups.dart';
 import 'meeting_list.dart';
 import 'meeting_view.dart';
 import 'meeting_history.dart';
+import 'calendars.dart';
 import 'background.dart';
 import '../record/stay_running.dart';
 import 'decoder.dart';
@@ -38,6 +39,10 @@ import 'messages_above.dart';
 import 'record_bar.dart';
 import 'recording_panel.dart';
 import '../engine/model_download.dart';
+import '../engine/title_choice.dart' show nameFolder;
+import '../engine/meeting_metadata.dart' show readMeetingMetadata;
+import '../engine/title_hint.dart' show titleHintKey;
+import '../sync/calendars.dart';
 import '../sync/voice_sync.dart';
 import '../sync/google_auth.dart';
 import '../sync/meeting_sync_controller.dart';
@@ -77,6 +82,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       refresh();
       meetingSync?.soon();
+      unawaited(Calendars.instance.refresh());
     }
     // Give queued edits a chance to leave before a mobile OS suspends us (not during a recording).
     // If suspended, the next resume will retry the immutable objects.
@@ -107,7 +113,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   /// [left] was on the screen until now: names or words may be different from what its summary says.
   void _retryAfterClosingMeeting([String? left]) {
     final meeting = meetings.where((m) => m.id == left).firstOrNull;
-    if (meeting != null) _summaries.changed(meeting.folder);
+    if (meeting != null) {
+      _summaries.changed(meeting.folder);
+      unawaited(_nameAgain(meeting.folder));
+    }
     if (meetingSync?.waiting == true || meetingSync?.busy == true) meetingSync?.soon();
   }
 
@@ -333,6 +342,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       });
       _checkModels();
       unawaited(refresh());
+      unawaited(Calendars.instance.refresh());
       recovered = await compute(recoverUnfinished, p.notes);
       // One written to seconds ago was left alone (another window may be recording): look once more.
       _recoverLater = Timer(const Duration(seconds: 15), () {
@@ -548,7 +558,34 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _summaries.changed(m.folder);
   }
 
+  /// The app's own title, from the calendars and regular meetings this device knows. True when it changed.
+  Future<bool> _nameFromCalendars(String folder, {required bool fresh}) async {
+    final calendars = Calendars.instance;
+    // A calendar that is slow today must not hold up the transcript.
+    await calendars.refresh(age: const Duration(minutes: 10)).timeout(const Duration(seconds: 10), onTimeout: () {});
+    final events = calendars.events(), regular = calendars.regular, you = You.instance.name;
+    return nameFolder(folder, fresh: fresh, events: events, regular: regular, you: you);
+  }
+
+  /// People were named, perhaps: that can say which event it was. Only for titles the app chose this way.
+  Future<void> _nameAgain(String folder) async {
+    try {
+      if (readMeetingMetadata(folder)[titleHintKey] == null) return;
+      if (await _nameFromCalendars(folder, fresh: false) && mounted) {
+        refresh();
+        meetingSync?.soon();
+      }
+    } catch (error) {
+      debugPrint('Title left as it was: ${error.runtimeType}');
+    }
+  }
+
   Future<void> _summarize(Meeting meeting) async {
+    try {
+      await _nameFromCalendars(meeting.folder, fresh: true);
+    } catch (error) {
+      debugPrint('No title from the calendar: ${error.runtimeType}'); // the summary has one
+    }
     try {
       if (await writeQuickSummary(meeting.folder)) _summaries.add(meeting.folder);
     } catch (_) {
@@ -967,6 +1004,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               if (sync != null) await showMeetingSync(context, sync);
             case 'summaries':
               await showSummarySettings(context);
+            case 'calendars':
+              await showCalendars(context);
             case 'names':
               await showDialog(context: context, builder: (_) => const NamesDialog());
             case 'devices':
@@ -989,6 +1028,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           // Sync is a button above the list once there is a list
           if (meetings.isEmpty && GoogleAuth.available && meetingSync != null)
             const PopupMenuItem(value: 'meeting-sync', child: Text('Sync meetings…')),
+          const PopupMenuItem(value: 'calendars', child: Text('Calendars…')),
           const PopupMenuItem(value: 'names', child: Text('Names list…')),
           const PopupMenuItem(value: 'devices', child: Text('Using several devices')),
           if (!onMobile) const PopupMenuItem(value: 'keys', child: Text('Keyboard shortcuts')),

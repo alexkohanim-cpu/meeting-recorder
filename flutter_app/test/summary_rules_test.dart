@@ -339,6 +339,16 @@ void main() {
     expect(generateMeetingNotes(meeting(said, step: 5)).topics, isEmpty);
   });
 
+  test('a long talk is named after one of its parts, not after words said all the way through', () {
+    final notes = generateMeetingNotes(meeting([
+      for (final (i, (who, text)) in long().indexed) (who, i % 6 == 2 ? 'That was the copper kettle.' : text.replaceAll('spring garden fair', 'day')),
+    ], step: 20));
+    final parts = [for (final topic in notes.topics) topic.title];
+    expect(parts, contains('Parking permits'));
+    expect(parts, isNot(contains('Copper kettle')));
+    expect(parts.any((part) => notes.suggestedTitle!.toLowerCase().contains(part.toLowerCase())), isTrue, reason: notes.suggestedTitle);
+  });
+
   test('a part keeps a plain sentence about it', () {
     const plain = {
       'The volunteer schedule has two shifts on Saturday.': 'The volunteer schedule is on the kitchen wall.',

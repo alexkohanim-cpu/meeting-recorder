@@ -155,8 +155,18 @@ times. **Add a note** there saves one at the point you are listening to; each ca
 files. **Add or open files** takes PDFs, PNG or JPEG images, and plain-text files for the meeting. They
 are copied into the meeting and included if you enable meeting sync.
 
+**Titles from your calendars.** In the Flutter app's ⋮ menu, **Calendars…** takes a calendar file (.ics), a
+private or public calendar link, or your Outlook calendar with a Microsoft sign-in. A new recording gets the
+name of an event that was on at the time, but only when something else fits too: the people you named in the
+recording were invited, or the event's subject was talked about. Naming people later can still find it.
+Events that are cancelled, last all day or are marked as free time are left out. For meetings in no calendar, **Add a
+weekly meeting** gives them a name by day and time, such as "Garden club · Tents". A morning brief and the lecture after it in
+one recording are both in the title, and a bookmark marks where the lecture starts. A title you type always
+stays, and recordings from before keep theirs. The app only reads calendars. It keeps the events, the links and the
+sign-in on this device, out of sync and out of the meeting files.
+
 **Matching a calendar event.** Open **Files & links**, choose **Match event**, and select an
-iCalendar (.ics) file. Choose the event that matches the recording time. You can use the event's
+iCalendar (.ics) file, or an event from the calendars you added. Choose the one that matches the recording time. You can use the event's
 title or group it with other occurrences of the same invitation. The app keeps the confirmed
 match. It reads the calendar file locally and leaves the calendar itself untouched.
 
