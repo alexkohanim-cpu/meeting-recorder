@@ -6,6 +6,7 @@
 // something (loudness, levels, seat prints), and the clock-drift fit is the same closed form as
 // combine.py's. The FFT cross-correlation cannot be bit-identical and is checked by its result (only
 // its best lag is used; test/combine_test.dart).
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -23,7 +24,11 @@ import 'transcript.dart';
 import 'wav_writer.dart';
 
 const hop = 160; // 10 ms loudness frames for alignment
-const decide = 3.0; // dB: the second recording's words are used where it is this much louder
+const decide = 3.0; // dB: frameChoice's loudness rule (the words are chosen by fuseStretches)
+const gap = 0.3; // s of silence in both readings that ends a stretch of speech
+const levelWeight = 0.03; // mean log-probability per dB the second recording is louder than usual
+const countWeight = 0.05; // per word one reading heard more than the other
+const noWords = -9.0; // the mean log-probability of a reading that heard nothing in a stretch
 const seatWeight = 0.25; // seat vs the two voice prints (each 1)
 const seatRange = 15.0; // dB of level difference that maps to opposite ends of the table
 const minConfidence = 0.3; // loudness patterns must line up at least this well
@@ -351,6 +356,101 @@ Future<String> decodeSecond(String folder, String second, {NativeDecode? native}
   return raw;
 }
 
+/// combine.stretches: [start, end] of runs of words from either reading with no silence of more
+/// than [gapS] seconds between them (sorted by start, then end, as Python sorts the pairs).
+List<List<double>> stretches(List<Map<String, dynamic>> wordsA, List<Map<String, dynamic>> wordsB, {double gapS = gap}) {
+  final pairs = [
+    for (final w in [...wordsA, ...wordsB]) ((w['t'] as num).toDouble(), (w['end'] as num).toDouble())
+  ]..sort((x, y) {
+      final c = x.$1.compareTo(y.$1);
+      return c != 0 ? c : x.$2.compareTo(y.$2);
+    });
+  final out = <List<double>>[];
+  for (final (t, end) in pairs) {
+    if (out.isNotEmpty && t - out.last[1] <= gapS) {
+      out.last[1] = math.max(out.last[1], end);
+    } else {
+      out.add([t, end]);
+    }
+  }
+  return out;
+}
+
+/// combine._mean: summed in order, as plain Python does.
+double _plainMean(List<double> xs) {
+  var total = 0.0;
+  for (final x in xs) {
+    total += x;
+  }
+  return total / xs.length;
+}
+
+/// combine._median of doubles.
+double _plainMedian(List<double> xs) {
+  final s = List<double>.of(xs)..sort();
+  final n = s.length;
+  return n.isOdd ? s[n ~/ 2] : (s[n ~/ 2 - 1] + s[n ~/ 2]) / 2;
+}
+
+/// combine.corrections: the words of [saved] that somebody corrected by hand: at the same time as in [first], the
+/// transcript kept before the first correction, but with another text.
+List<Map<String, dynamic>> corrections(List<Map<String, dynamic>> saved, List first) {
+  final heard = {for (final w in first) (w as Map)['t']: w['w']};
+  return [for (final w in saved) if (heard.containsKey(w['t']) && heard[w['t']] != w['w']) w];
+}
+
+/// combine.keep_corrections: a new reading with the [corrected] words in place of what was heard there, marked "kept".
+List<Map<String, dynamic>> keepCorrections(List<Map<String, dynamic>> words, List<Map<String, dynamic>> corrected) {
+  bool replaced(Map<String, dynamic> w) {
+    final t = w['t'] as num, middle = (t + (w['end'] as num)) / 2;
+    return corrected.any((c) => t == c['t'] || (c['t'] as num) <= middle && middle < (c['end'] as num));
+  }
+
+  final out = [
+    for (final w in words) if (!replaced(w)) w,
+    for (final c in corrected) {'t': c['t'], 'end': c['end'], 'w': c['w'], 'lp': 0.0, 'kept': true},
+  ];
+  final order = List<int>.generate(out.length, (i) => i)
+    ..sort((x, y) {
+      final c = (out[x]['t'] as num).compareTo(out[y]['t'] as num);
+      return c != 0 ? c : x.compareTo(y);
+    });
+  return [for (final i in order) out[i]];
+}
+
+/// combine.fuse_stretches: for each stretch of speech, all the words of the reading that heard it
+/// better: the one the speech model is surer of ("lp"), helped a little by being louder than usual
+/// and by having heard more words. A stretch with a corrected word ("kept") stays as it is in [wordsA]. Words must be in time order; each keeps "src" ("a" or "b").
+List<Map<String, dynamic>> fuseStretches(List<Map<String, dynamic>> wordsA, List<Map<String, dynamic>> wordsB, Float32List a, Float32List b2) {
+  final spans = stretches(wordsA, wordsB);
+  if (spans.isEmpty) return [];
+  final asSpans = <spk.Span>[for (final s in spans) (s[0], s[1])];
+  final la = levelDb(a, asSpans), lb = levelDb(b2, asSpans);
+  final gaps = [for (var k = 0; k < spans.length; k++) lb[k] - la[k]];
+  final usual = _plainMedian(gaps);
+  final out = <Map<String, dynamic>>[];
+  var i = 0, j = 0;
+  for (var k = 0; k < spans.length; k++) {
+    final e = spans[k][1];
+    final xa = <Map<String, dynamic>>[], xb = <Map<String, dynamic>>[];
+    while (i < wordsA.length && (wordsA[i]['t'] as num) <= e) {
+      xa.add(wordsA[i++]);
+    }
+    while (j < wordsB.length && (wordsB[j]['t'] as num) <= e) {
+      xb.add(wordsB[j++]);
+    }
+    double meanLp(List<Map<String, dynamic>> ws) =>
+        ws.isEmpty ? noWords : _plainMean([for (final w in ws) ((w['lp'] as num?) ?? 0.0).toDouble()]);
+    final score = (meanLp(xb) - meanLp(xa)) + levelWeight * (gaps[k] - usual) + countWeight * (xb.length - xa.length);
+    if (score > 0 && !xa.any((w) => w['kept'] == true)) {
+      out.addAll([for (final w in xb) {...w, 'src': 'b'}]);
+    } else {
+      out.addAll([for (final w in xa) {...w, 'src': 'a'}]);
+    }
+  }
+  return out;
+}
+
 /// engine.combine: rewrite [folder]'s transcript from its audio and the second recording decoded by
 /// [decodeSecond] ([raw]; [name] is the file it came from). Keeps transcript-before-combine.json and
 /// the lined-up second.wav.
@@ -384,7 +484,7 @@ void combineMeeting(String folder, String raw, String name, String models, {int 
     before.setLastModifiedSync(File(path).lastModifiedSync());
   }
 
-  List<Map<String, dynamic>> maps(List<Word> ws) => [for (final w in ws) {'t': w.t, 'end': w.end, 'w': w.w}];
+  List<Map<String, dynamic>> maps(List<Word> ws) => [for (final w in ws) {'t': w.t, 'end': w.end, 'w': w.w, 'lp': w.lp ?? 0.0}];
   List<Word> read(Float32List x, String folderName, String stage, double from, double share) {
     final rec = Recognizer(models, threads: threads, folder: folderName);
     try {
@@ -398,14 +498,18 @@ void combineMeeting(String folder, String raw, String name, String models, {int 
   }
 
   final oldWords = [for (final w in (old['words'] as List?) ?? []) Map<String, dynamic>.from(w as Map)];
-  final wordsA = oldWords.isNotEmpty ? oldWords : maps(read(a, asrFolder, 'Writing the transcript', 0.02, 0.3));
-  var wb = read(b2, asrFolder, 'Reading the second recording', 0.32, 0.3);
+  final first = File(p.join(folder, 'transcript-before-corrections.json'));
+  final corrected = first.existsSync() ? corrections(oldWords, (jsonDecode(first.readAsStringSync()) as Map)['words'] as List? ?? []) : <Map<String, dynamic>>[];
+  // both read again with how sure the model is of each word (the saved words do not keep that)
+  var wa = read(a, asrFolder, 'Reading this recording again', 0.02, 0.2);
+  var wb = read(b2, asrFolder, 'Reading the second recording', 0.22, 0.2);
   if (missingModels(models, fillFolder).isEmpty) {
+    wa = fillGaps(wa, read(a, fillFolder, 'Checking this recording for missed words', 0.42, 0.2));
     wb = fillGaps(wb, read(b2, fillFolder, 'Checking the second recording for missed words', 0.62, 0.2));
   }
-  final (choice, frame) = frameChoice(a, b2);
   final words = [
-    for (final w in fuseWords(wordsA, maps(wb), choice, frame)) {for (final e in w.entries) if (e.key != 'src') e.key: e.value}
+    for (final w in fuseStretches(keepCorrections(maps(wa), corrected), maps(wb), a, b2))
+      {for (final e in w.entries) if (!const {'src', 'lp', 'kept'}.contains(e.key)) e.key: e.value}
   ];
   final ws = [for (final w in words) Word((w['t'] as num).toDouble(), (w['end'] as num).toDouble(), w['w'] as String)];
   final voice = spk.voiceModelPath(models);

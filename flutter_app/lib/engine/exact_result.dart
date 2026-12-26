@@ -14,6 +14,12 @@ final class _Result extends Struct {
   external int count;
   external Pointer<Utf8> tokens;
   external Pointer<Pointer<Utf8>> tokensArr;
+  external Pointer<Utf8> json;
+  external Pointer<Utf8> lang;
+  external Pointer<Utf8> emotion;
+  external Pointer<Utf8> event;
+  external Pointer<Float> durations;
+  external Pointer<Float> ysLogProbs; // per token, as Python's result.ys_log_probs (sherpa-onnx 2.0.3 c-api.h)
   // (further fields are not read)
 }
 
@@ -66,19 +72,21 @@ class ExactResults {
     }
   }
 
-  /// (tokens, times) of a decoded stream.
-  (List<String>, List<double>) read(so.OfflineStream stream) {
+  /// (tokens, times, log-probabilities) of a decoded stream.
+  (List<String>, List<double>, List<double>) read(so.OfflineStream stream) {
     final r = _get(stream.ptr.cast<Void>());
     try {
       final n = r.ref.count;
       final tokens = <String>[];
       final times = <double>[];
-      final arr = r.ref.tokensArr, ts = r.ref.timestamps;
+      final lps = <double>[];
+      final arr = r.ref.tokensArr, ts = r.ref.timestamps, lp = r.ref.ysLogProbs;
       for (var i = 0; i < n; i++) {
         tokens.add(arr == nullptr ? '' : arr[i].toDartString());
         times.add(ts == nullptr ? 0.0 : ts[i]);
+        lps.add(lp == nullptr ? 0.0 : lp[i]);
       }
-      return (tokens, times);
+      return (tokens, times, lps);
     } finally {
       _free(r);
     }
