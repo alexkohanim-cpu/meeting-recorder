@@ -528,11 +528,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     };
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
+      ..showSnackBar(shortMessage(
+        context,
+        !_isOpen(m.folder) ? '${m.title}: $said' : moved == 0 ? 'Checked: $said' : 'M${said.substring(1)}',
         duration: const Duration(seconds: 20), // a minute later somebody may be looking elsewhere
-        persist: false,
-        content: Text(!_isOpen(m.folder) ? '${m.title}: $said' : moved == 0 ? 'Checked: $said' : 'M${said.substring(1)}'),
-        action: moved == 0 ? null : SnackBarAction(label: 'Undo', onPressed: () => undoCheckOf(m)),
+        undo: moved == 0 ? null : () => undoCheckOf(m),
       ));
   }
 
@@ -954,20 +954,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     meetingSync?.soon();
     final folders = [for (final f in moved) f.split('\t').first];
     final count = moved.fold<int>(0, (n, f) => n + (int.tryParse(f.split('\t').last) ?? 0));
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+    ScaffoldMessenger.of(context).showSnackBar(shortMessage(
+      context,
+      error ?? 'Gave $count short bits back in ${folders.length} meetings.',
       duration: const Duration(seconds: 20),
-      content: Text(error ?? 'Gave $count short bits back in ${folders.length} meetings.'),
-      action: folders.isEmpty
+      persist: null,
+      undo: folders.isEmpty
           ? null
-          : SnackBarAction(
-              label: 'Undo',
-              onPressed: () {
-                for (final f in folders) {
-                  undoTidy(f);
-                }
-                meetingSync?.soon();
-                refresh();
-              }),
+          : () {
+              for (final f in folders) {
+                undoTidy(f);
+              }
+              meetingSync?.soon();
+              refresh();
+            },
     ));
   }
 
@@ -1185,7 +1185,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     search.field.selection = TextSelection(baseOffset: 0, extentOffset: text.length); // typing starts a new search
   }
 
-  void toast(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  void toast(String text) => ScaffoldMessenger.of(context).showSnackBar(shortMessage(context, text));
 
   Meeting? get _recordingMeeting => recorder?.busy ?? false ? meetings.where((m) => m.folder == recorder!.folder).firstOrNull : null;
 

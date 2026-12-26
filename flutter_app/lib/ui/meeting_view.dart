@@ -315,7 +315,7 @@ class _MeetingViewState extends State<MeetingView> {
     final folder = m.folder, changed = widget.onChanged, learn = widget.onLearn;
     final isFree = widget.isFree;
     bool free() => mounted ? canEditMeeting : (isFree?.call() ?? workingOn(folder) == null);
-    void say(String text) => messenger.showSnackBar(SnackBar(content: Text(text)));
+    void say(String text) => messenger.showSnackBar(shortMessage(messenger.context, text));
     messenger.clearSnackBars();
     if (!free()) return say(_busy);
     final (error, undo) = undoable(folder, save);
@@ -323,7 +323,7 @@ class _MeetingViewState extends State<MeetingView> {
       changed(); // perhaps what is on the screen is no longer true
       return say(error!);
     }
-    void offer(String text) => messenger.showSnackBar(_undoBar(text, () {
+    void offer(String text) => messenger.showSnackBar(_undoBar(messenger.context, text, () {
       if (!free()) return offer(_busy);
       if (undo() case final error?) return say(error);
       messenger.clearSnackBars(); // the voice it learned may be waiting to be told
@@ -571,7 +571,7 @@ class _MeetingViewState extends State<MeetingView> {
 
   void toast(String text) => ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text(text)));
+    ..showSnackBar(shortMessage(context, text));
 
   Future<void> passageMenu(Map<String, dynamic> turn, Offset at) async {
     final screen = Overlay.of(context).context.findRenderObject() as RenderBox;
@@ -725,7 +725,7 @@ class _MeetingViewState extends State<MeetingView> {
   void _change(bool Function() save, {required String done, required void Function() undo, String already = ''}) {
     if (!canEditMeeting) return toast(_busy);
     final changed = widget.onChanged, messenger = ScaffoldMessenger.of(context);
-    void failed() => messenger.showSnackBar(const SnackBar(content: Text('Could not save the change. Try again.')));
+    void failed() => messenger.showSnackBar(shortMessage(messenger.context, 'Could not save the change. Try again.'));
     try {
       if (!save()) return toast(already);
     } catch (_) {
@@ -734,7 +734,7 @@ class _MeetingViewState extends State<MeetingView> {
     changed();
     messenger
       ..hideCurrentSnackBar()
-      ..showSnackBar(_undoBar(done, () {
+      ..showSnackBar(_undoBar(messenger.context, done, () {
         try {
           undo();
         } catch (_) {
@@ -744,12 +744,8 @@ class _MeetingViewState extends State<MeetingView> {
       }));
   }
 
-  SnackBar _undoBar(String done, VoidCallback undo) => SnackBar(
-        content: Text(done),
-        persist: false,
-        duration: const Duration(seconds: 6),
-        action: SnackBarAction(label: 'Undo', onPressed: undo),
-      );
+  SnackBar _undoBar(BuildContext context, String done, VoidCallback undo) =>
+      shortMessage(context, done, undo: undo, duration: const Duration(seconds: 6));
 
   Future<void> editPassage(int i, List<Map<String, dynamic>> passageWords) async {
     final first = offsets[i];
@@ -1121,6 +1117,7 @@ class _MeetingViewState extends State<MeetingView> {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(_undoBar(
+          context,
           offer ? 'You can still do this later: Check who said what in the ⋮ menu.' : 'You will not be asked about this meeting again.', () {
         // Perhaps another meeting is on the screen by now.
         try {
@@ -1147,14 +1144,14 @@ class _MeetingViewState extends State<MeetingView> {
     bool free() => mounted ? canEditMeeting : (isFree?.call() ?? workingOn(folder) == null);
     messenger.clearSnackBars(); // behind the window nobody can press them
     final (:saved, :done, :problem) = await askWhoSaidIt(context, m, player, free: free, often: widget.people?.call() ?? const []);
-    if (problem != null) messenger.showSnackBar(SnackBar(content: Text(problem)));
+    if (problem != null) messenger.showSnackBar(shortMessage(messenger.context, problem));
     if (!saved && problem == null) return;
     changed(); // also what somebody else changed meanwhile
     if (saved) learn();
     if (!done) return;
-    messenger.showSnackBar(_undoBar('That was the last one. Thank you.', () {
+    messenger.showSnackBar(_undoBar(messenger.context, 'That was the last one. Thank you.', () {
       if (free() ? takeBackVoiceAnswer(folder) : _busy case final error?) {
-        messenger.showSnackBar(SnackBar(content: Text(error)));
+        messenger.showSnackBar(shortMessage(messenger.context, error));
         return;
       }
       changed();

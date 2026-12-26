@@ -557,6 +557,9 @@ void main() {
       final message = find.ancestor(of: find.text('Undo'), matching: find.byType(Material)).hitTestable();
       void inReach() {
         expect(find.text('Undo').hitTestable(), findsOneWidget, reason: '$size');
+        final box = t.getSize(message.first);
+        expect(box.width, lessThan(300), reason: 'no wider than its words at $size');
+        expect(box.height, lessThanOrEqualTo(48), reason: '$size');
         for (final button in ['Play', 'Back 10 seconds', 'Forward 10 seconds', 'Playback speed']) {
           expect(find.byTooltip(RegExp('^$button(\$| \\()')).hitTestable(), findsOneWidget, reason: '$button at $size');
         }

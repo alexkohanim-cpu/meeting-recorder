@@ -28,6 +28,13 @@ void main() {
   List<String> decisions(List<String> said) =>
       [for (final e in lines([for (final text in said) (0, text)], MeetingNoteKind.decision)) e.text];
 
+  test('a short recording is counted in seconds, not rounded up to a minute', () {
+    for (final (seconds, said) in [(37.0, '37 seconds'), (1.0, '1 second'), (59.8, '1 minute'), (95.0, '2 minutes')]) {
+      final short = meeting([(0, 'Testing the microphone.')], step: seconds);
+      expect(openingText(short, generateMeetingNotes(short)), startsWith('Jordan Lee spoke for $said.'));
+    }
+  });
+
   group('follow-ups', () {
     test('a promise reads as a task and keeps the exact quote', () {
       final line = lines([(0, "Okay, so I'll send the budget to Riley by Friday, and then we can talk.")], MeetingNoteKind.action).single;
