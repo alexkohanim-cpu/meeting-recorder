@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 ThemeData appTheme(Brightness brightness) {
   final theme = ThemeData(colorSchemeSeed: const Color(0xFF1F5FA6), brightness: brightness, useMaterial3: true);
   return theme.copyWith(
-    // Off the bottom edge, so a message never covers the player's buttons on a phone.
+    // Off the bottom edge; MessagesAbove lifts it over the player.
     snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
     // Long enough not to flicker while the pointer crosses a list.
     tooltipTheme: const TooltipThemeData(waitDuration: Duration(milliseconds: 500)),

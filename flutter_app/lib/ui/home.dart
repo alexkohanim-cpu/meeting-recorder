@@ -34,6 +34,7 @@ import '../record/stay_running.dart';
 import 'decoder.dart';
 import 'edit.dart';
 import 'paths.dart';
+import 'messages_above.dart';
 import 'record_bar.dart';
 import 'recording_panel.dart';
 import '../engine/model_download.dart';
@@ -182,7 +183,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final page = _page = MaterialPageRoute<void>(
             builder: (_) => ValueListenableBuilder<int>(
                   valueListenable: _changed,
-                  builder: (_, _, _) => CallbackShortcuts(bindings: _shortcuts(page: true), child: Scaffold(
+                  builder: (_, _, _) => CallbackShortcuts(bindings: _shortcuts(page: true), child: MessagesAbove(child: Scaffold(
                     // A meeting has the way back in its own first line; a recording has no title to put it beside.
                     appBar: recorder != null && recorder!.folder == meetings.where((x) => x.id == _pageOpen).firstOrNull?.folder ? AppBar() : null,
                     body: SafeArea(bottom: false, child: LayoutBuilder(builder: (context, size) {
@@ -202,7 +203,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                       Expanded(child: detail(meetings.where((x) => x.id == _pageOpen).firstOrNull ?? m, page: true)),
                     ]);
                     })),
-                  )),
+                  ))),
                 ));
     Navigator.of(context).push(page).whenComplete(() {
       if (_page != page) return; // the meeting is still open, beside the list
@@ -1357,7 +1358,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       child: Focus(
         autofocus: true,
         includeSemantics: false, // else a screen reader takes the whole window for one thing
-        child: Scaffold(
+        child: MessagesAbove(child: Scaffold(
           body: SafeArea(
             child: LayoutBuilder(builder: (context, size) {
               final wide = size.maxWidth >= 720;
@@ -1389,7 +1390,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               ]);
             }),
           ),
-        ),
+        )),
       ),
     );
   }

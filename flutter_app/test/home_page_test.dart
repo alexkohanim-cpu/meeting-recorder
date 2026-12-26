@@ -22,6 +22,7 @@ import 'package:meeting_recorder/ui/meeting_notes.dart' show MeetingSummary;
 import 'package:meeting_recorder/ui/meeting_view.dart';
 import 'package:meeting_recorder/ui/record_bar.dart';
 import 'package:meeting_recorder/ui/recording_panel.dart';
+import 'package:meeting_recorder/ui/theme.dart';
 import 'package:path/path.dart' as p;
 import 'package:record/record.dart';
 import 'scratch_folders.dart';
@@ -60,7 +61,7 @@ Future<Recorder> open(WidgetTester t, Size size) async {
   addTearDown(() => t.binding.setSurfaceSize(null));
   t.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('com.llfbandit.record/messages'),
       (call) async => call.method == 'listInputDevices' ? <Object>[] : null);
-  await t.pumpWidget(const MaterialApp(home: HomePage()));
+  await t.pumpWidget(MaterialApp(theme: appTheme(Brightness.light), home: const HomePage()));
   await settle(t, () => find.byType(RecordBar).evaluate().isNotEmpty && find.text('Opening your meetings…').evaluate().isEmpty);
   return t.widget<RecordBar>(find.byType(RecordBar)).recorder;
 }
@@ -534,6 +535,46 @@ void main() {
     expect(names(), {'0': 'Sam Park'});
     expect(t.takeException(), isNull);
     await close(t);
+  }, skip: skip);
+
+  testWidgets('after a name is confirmed, Pause can still be pressed: the message is above the player', (t) async {
+    final folder = ([for (final d in notes.listSync()) d.path]..sort()).last;
+    File('$folder/audio.wav').writeAsBytesSync(wavBytes(List.filled(16000, .1)));
+    final said = [for (var i = 0; i < 6; i++) {'w': 'word', 'spk': i ~/ 3, 't': i * .5, 'end': i * .5 + .4}];
+    for (final size in const [Size(1100, 800), Size(400, 800), Size(800, 420)]) {
+      writeTranscript(folder, {'title': 'Garden day', 'seconds': 3.0, 'words': said, 'turns': turnsOf(said), 'names': <String, String>{}});
+      await open(t, size);
+      (t.state(find.byType(HomePage)) as dynamic).openMeetingReference(readMeeting(Directory(folder))!, 0.0);
+      await settle(t, () => find.byType(Passage).evaluate().isNotEmpty);
+      await t.pumpAndSettle();
+      await t.tap(find.descendant(of: find.byType(Passage), matching: find.text('Speaker 1')));
+      await t.pumpAndSettle();
+      await t.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), 'Riley Chen');
+      await t.pumpAndSettle();
+      await t.tap(find.widgetWithText(FilledButton, 'Save'));
+      await t.pumpAndSettle();
+
+      final message = find.ancestor(of: find.text('Undo'), matching: find.byType(Material)).hitTestable();
+      void inReach() {
+        expect(find.text('Undo').hitTestable(), findsOneWidget, reason: '$size');
+        for (final button in ['Play', 'Back 10 seconds', 'Forward 10 seconds', 'Playback speed']) {
+          expect(find.byTooltip(RegExp('^$button(\$| \\()')).hitTestable(), findsOneWidget, reason: '$button at $size');
+        }
+        expect(t.getRect(message.first).overlaps(t.getRect(find.byType(Slider).hitTestable())), isFalse, reason: '$size');
+      }
+
+      inReach();
+      if (size.width > 1000) {
+        await t.binding.setSurfaceSize(const Size(400, 800)); // while it shows
+        await t.pumpAndSettle();
+        inReach();
+      }
+      await t.tap(find.text('Undo').hitTestable());
+      await t.pumpAndSettle();
+      expect(readMeeting(Directory(folder))!.names, isEmpty);
+      expect(t.takeException(), isNull);
+      await close(t);
+    }
   }, skip: skip);
 
   testWidgets('a window made narrow and wide again: the meeting stays open where it was', (t) async {
