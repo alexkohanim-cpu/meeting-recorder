@@ -356,11 +356,11 @@ List<(int, double, double, String)> longestPassages(Meeting m, int spk, {int cou
 /// the only thing that is wrong.
 Future<String?> askSpeakerName(BuildContext context, Meeting m, int spk,
         {List<String> often = const [], void Function(int passage, double start)? play, VoidCallback? onOnlyThis}) =>
-    _showNameDialog(context, _NameDialog(m, spk, often, play, onOnlyThis));
+    showNameDialog(context, _NameDialog(m, spk, often, play, onOnlyThis));
 
 /// A dialog gives way to the keyboard a moment after it opened, too late for its field to be scrolled back into sight.
 /// This makes room at once.
-Future<T?> _showNameDialog<T>(BuildContext context, Widget dialog) {
+Future<T?> showNameDialog<T>(BuildContext context, Widget dialog) {
   final overlay = Overlay.of(context, rootOverlay: true);
   _OneClick.on(overlay);
   return showDialog<T>(
@@ -534,7 +534,7 @@ class _OtherWay extends StatelessWidget {
 /// what is wrong, in the whole meeting.
 Future<(int?, String?)?> pickSpeaker(BuildContext context, Meeting m, List words, int first, int last, String what,
         {List<String> often = const [], VoidCallback? onRename}) =>
-    _showNameDialog(context, _PickDialog(m, words, first, last, what, often, onRename));
+    showNameDialog(context, _PickDialog(m, words, first, last, what, often, onRename));
 
 class _PickDialog extends StatefulWidget {
   const _PickDialog(this.meeting, this.words, this.first, this.last, this.what, this.often, this.onRename);
