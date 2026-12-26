@@ -66,6 +66,64 @@ class CalendarMatchCandidate {
   final bool floating;
 }
 
+final _spokenIntro = RegExp(
+  r"\b(?:today(?:'s)?|this is|our (?:topic|lecture|morning brief)|"
+  r"we are (?:doing|starting|covering)|we're (?:doing|starting|covering)|"
+  r"welcome to|let's start|we'll (?:cover|start with|be doing)|the lecture (?:is|today))\b",
+);
+final _spokenWords = RegExp(r'[a-z][a-z0-9]+');
+const _calendarGenericWords = {
+  'it',
+  'lecture',
+  'lesson',
+  'week',
+  'cohort',
+  'cohorts',
+  'continued',
+  'and',
+  'with',
+  'for',
+  'the',
+};
+
+/// Use a spoken opening as optional evidence for a calendar suggestion.
+bool matchesSpokenIntroduction(
+  Meeting meeting,
+  CalendarMatchCandidate candidate,
+) {
+  Set<String> terms(String text) => {
+    for (final match in _spokenWords.allMatches(text))
+      if (!_calendarGenericWords.contains(match[0]!)) match[0]!,
+  };
+
+  final title = candidate.title.toLowerCase();
+  final isBrief = title.contains('morning brief');
+  final topic = terms(title);
+  if (!isBrief && topic.length < 2) return false;
+  final minimumMatches = topic.length < 4 ? 2 : (topic.length + 1) ~/ 2;
+  for (final turn in meeting.turns) {
+    final start = turn['start'];
+    final raw = turn['text'];
+    if (start is! num || start < 0 || start > 120 || raw is! String) continue;
+    final text = raw
+        .substring(0, raw.length.clamp(0, 480))
+        .toLowerCase()
+        .replaceAll('’', "'");
+    for (final cue in _spokenIntro.allMatches(text)) {
+      final nearby = text.substring(
+        cue.start,
+        (cue.end + 100).clamp(0, text.length),
+      );
+      if (isBrief
+          ? nearby.contains('morning brief')
+          : terms(nearby).intersection(topic).length >= minimumMatches) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 class CalendarMatches {
   const CalendarMatches(this.candidates, this.skippedGroups);
 
