@@ -536,6 +536,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _lesson = Future.value(); // the last one asked for
+  final _lessons = <String, Future<void>>{}; // the last one of each meeting
   final _taught = <String, Set<String>>{}; // by meeting, the voices that were told
 
   /// After a name is typed, confirmed or a passage moved: teach the voice library (engine.learn). One lesson after the
@@ -545,10 +546,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (p == null) return;
     final learned = <String>{};
     Future<void> teach([_]) => runJob(JobKind.learn, m.folder, p.models, threads: 2, onFound: learned.add);
-    final lesson = _lesson = _lesson.then(teach, onError: teach);
+    final lesson = _lesson = _lessons[m.id] = _lesson.then(teach, onError: teach);
     await lesson;
     VoiceSync.instance.soon();
-    if (!mounted || _lesson != lesson) return; // another lesson follows and tells
+    if (!mounted || _lessons[m.id] != lesson) return; // another lesson about this meeting follows and tells
     final fresh = learned.difference(_taught[m.id] ?? const {});
     _taught[m.id] = learned;
     if (fresh.isNotEmpty) toast('The app now knows the voice of ${fresh.join(', ')}.');

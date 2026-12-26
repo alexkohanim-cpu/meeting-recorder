@@ -48,14 +48,15 @@ base class _Disk extends IOOverrides {
   }
 }
 
-/// What was [said], each time by which voice, a word every half second.
+/// What was [said], each time by which voice, a word every half second. [again]: the meeting that is written anew.
 Directory _meeting(List<(int, String)> said,
     {Map<String, String> names = const {},
     Map<String, double> guessed = const {},
     Map<String, String> automatic = const {},
-    Map<String, Object> introduced = const {}}) {
-  final folder = Directory.systemTemp.createTempSync('synthetic-naming-');
-  addTearDown(() => folder.deleteSync(recursive: true));
+    Map<String, Object> introduced = const {},
+    Directory? again}) {
+  final folder = again ?? Directory.systemTemp.createTempSync('synthetic-naming-');
+  if (again == null) addTearDown(() => folder.deleteSync(recursive: true));
   File(p.join(folder.path, 'audio.wav')).createSync();
   final words = <Map<String, Object>>[];
   for (final (spk, text) in said) {
@@ -96,6 +97,7 @@ File _workedOn(Directory folder) => File(p.join(folder.path, workingFile))
 
 void main() {
   late _Player player;
+  late VoidCallback read; // the transcript, as the library does when something was written
   var lessons = 0;
   final env = voices.Places.env;
 
@@ -126,20 +128,23 @@ void main() {
       builder: (context, child) => MediaQuery(data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(text)), child: child!),
       home: Scaffold(
         body: StatefulBuilder(
-          builder: (context, set) => MeetingView(
-            meeting: readMeeting(folder)!,
-            player: player,
-            people: () => people,
-            libraryBusy: busy,
-            onTranscribe: noop,
-            onChanged: () => set(noop),
-            onDeleted: noop,
-            onLearn: () => lessons++,
-            onRespeak: noop,
-            onAddSecond: noop,
-            missingModels: const [],
-            modelsFolder: '',
-          ),
+          builder: (context, set) {
+            read = () => set(noop);
+            return MeetingView(
+              meeting: readMeeting(folder)!,
+              player: player,
+              people: () => people,
+              libraryBusy: busy,
+              onTranscribe: noop,
+              onChanged: read,
+              onDeleted: noop,
+              onLearn: () => lessons++,
+              onRespeak: noop,
+              onAddSecond: noop,
+              missingModels: const [],
+              modelsFolder: '',
+            );
+          },
         ),
       ),
     ));
@@ -229,6 +234,32 @@ void main() {
       expect(readMeeting(folder)!.names['2'], 'ril');
     });
 
+    testWidgets('and Save takes the name the arrow keys are on, as Enter does', (t) async {
+      addNames(['Sam Chen', 'Sam Park'], 'test');
+      final folder = _meeting(_said);
+      await show(t, folder);
+      await tap(t, inPassage(0, find.text('Speaker 1')));
+      await type(t, 'sam');
+      await press(t, LogicalKeyboardKey.arrowDown);
+      await press(t, LogicalKeyboardKey.arrowDown);
+      expect(offered(t, chosen: true), ['Sam Park']);
+      await t.tap(find.text('Save'), kind: PointerDeviceKind.mouse);
+      await t.pumpAndSettle();
+      expect(readMeeting(folder)!.names, {'0': 'Sam Park'});
+    });
+
+    testWidgets('can start after Enter was pressed with nothing typed', (t) async {
+      final folder = _meeting(_said);
+      await show(t, folder);
+      await tap(t, inPassage(0, find.text('Speaker 1')));
+      await enter(t);
+      expect(dialog, findsOneWidget);
+      expect(t.state<EditableTextState>(find.byType(EditableText)).widget.focusNode.hasFocus, isTrue);
+      await type(t, 'Sam Park');
+      await enter(t);
+      expect(readMeeting(folder)!.names, {'0': 'Sam Park'});
+    });
+
     testWidgets('in small letters or with two spaces gives the name as the app knows it', (t) async {
       addNames(['Sam Park'], 'test');
       final folder = _meeting(_said);
@@ -299,6 +330,19 @@ void main() {
     expect([book.like(''), book.like(' '), book.like('x')], [isEmpty, isEmpty, isEmpty]);
     expect(NameBook(meeting, [for (var i = 10; i < 30; i++) 'Sam Park $i']).like('sam'), hasLength(8));
     expect([book.spelled(' riley   LEE'), book.spelled('sam park'), book.spelled(' Riley  P ')], ['Riley Lee', 'Sam Park', 'Riley P']);
+  });
+
+  test('a name is found without its accents, apostrophe and hyphen, and an apostrophe typed on a phone is the same', () {
+    addNames(['José Park', 'Zoë Chen', "Riley O'Neil", 'Łukasz Lee', 'Anne-Marie Park', 'Bjo\u0308rn Lee'], 'test');
+    final book = NameBook(readMeeting(_meeting(_said))!, const []);
+    for (final (typed, name) in [
+      ('jose', 'José Park'), ('José', 'José Park'), ('zoe', 'Zoë Chen'), ('oneil', "Riley O'Neil"), ('o’n', "Riley O'Neil"),
+      ('lukasz', 'Łukasz Lee'), ('anne m', 'Anne-Marie Park'), ('bjorn', 'Bjo\u0308rn Lee'),
+    ]) {
+      expect(book.like(typed), [name], reason: typed);
+    }
+    expect(book.like('-'), isEmpty);
+    expect([book.spelled('riley o’neil'), book.spelled('jose park')], ["Riley O'Neil", 'jose park']); // perhaps someone else
   });
 
   test('the people of all meetings: whoever is in the most of them first, without what the app only suggests', () {
@@ -436,6 +480,85 @@ void main() {
       expect(find.byType(SnackBar), findsNothing);
     });
 
+    testWidgets('typed for one passage stays with it when the app was wrong about the voice it thought was them', (t) async {
+      final folder = _meeting(_said, names: {'0': 'Sam Park', '1': 'Jordan Lee'}, guessed: {'0': .7}), before = _file(folder);
+      await show(t, folder);
+      await tap(t, inPassage(1, find.text('Jordan Lee')));
+      await type(t, 'sam park');
+      await enter(t);
+      expect(inPassage(1, find.text('Sam Park')), findsOneWidget); // it was said, not guessed
+      await tap(t, inPassage(0, find.text('Sam Park?')));
+      await type(t, 'Riley Chen');
+      await enter(t);
+      expect(inPassage(0, find.text('Riley Chen')), findsOneWidget);
+      expect(inPassage(1, find.text('Sam Park')), findsOneWidget);
+
+      File(p.join(folder.path, 'transcript.json')).writeAsStringSync(before);
+      read();
+      await t.pumpAndSettle();
+      await tap(t, inPassage(3, find.text('Sam Park?')));
+      await tap(t, find.text('Only this passage was someone else'));
+      await type(t, 'Sam Park'); // this one is, whoever says the others
+      await enter(t);
+      expect(inPassage(3, find.text('Sam Park')), findsOneWidget);
+      expect(inPassage(0, find.text('Sam Park?')), findsOneWidget);
+    });
+
+    testWidgets('typed for one passage goes to the voice that surely has it', (t) async {
+      final folder = _meeting(_said, names: {'0': 'Sam Park', '1': 'Jordan Lee', '2': 'Sam Park'}, guessed: {'0': .7});
+      await show(t, folder);
+      await tap(t, inPassage(4, find.text('Jordan Lee')));
+      await type(t, 'Sam Park');
+      await enter(t);
+      expect(readMeeting(folder)!.turns.singleWhere((turn) => '${turn['text']}'.contains(_said[4].$2))['spk'], 2);
+    });
+
+    testWidgets('the app is certain of stays certain on the other passages when one was someone else', (t) async {
+      final folder = _meeting(_said,
+          names: {'0': 'Riley Chen', '1': 'Sam Park'}, guessed: {'0': .9, '1': .9}, automatic: {'0': 'Riley Chen', '1': 'Sam Park'});
+      await show(t, folder);
+      for (final (i, now) in [(1, 'Sam Park'), (3, 'Riley Chen')]) {
+        await tap(t, inPassage(i, find.text(now)));
+        expect(find.text('Who said this passage?'), findsOneWidget); // not again who it is in the whole meeting
+        await type(t, 'Jordan Lee');
+        await enter(t);
+        expect(readMeeting(folder)!.automatic, {'0', '1'});
+      }
+      expect(find.textContaining('?', findRichText: true), findsNothing);
+    });
+
+    testWidgets('is not offered again for another voice of the same person', (t) async {
+      await show(t, _meeting(_said, names: {'0': 'Sam Park', '1': 'Jordan Lee', '2': 'Sam Park'}));
+      await tap(t, inPassage(3, find.text('Sam Park')));
+      expect([for (final tile in t.widgetList<ListTile>(inDialog(find.byType(ListTile)))) (tile.title! as Text).data], ['Same as after: Jordan Lee']);
+    });
+
+    testWidgets('that is sure can be changed in the whole meeting when an old transcript has no time for each word', (t) async {
+      final folder = _meeting(_said, names: {'0': 'Riley Chen'});
+      writeTranscript(folder.path, readTranscript(folder.path)..remove('words'));
+      await show(t, folder);
+      await tap(t, inPassage(0, find.text('Riley Chen')));
+      expect(find.text('This changes the name in all 2 passages of this voice.'), findsOneWidget);
+      expect(find.text('Only this passage was someone else'), findsNothing); // that needs the words
+      await type(t, 'Sam Park');
+      await enter(t);
+      expect(readMeeting(folder)!.names, {'0': 'Sam Park'});
+    });
+
+    testWidgets('clicked twice in a long recording asks once', (t) async {
+      await show(t, _meeting([for (var i = 0; i < 30; i++) (i % 3, 'a$i ${'word ' * 200}z$i')], names: {'0': 'Riley Chen'}));
+      final name = t.getCenter(inPassage(0, find.text('Riley Chen')));
+      await t.tapAt(name);
+      await t.pump(const Duration(milliseconds: 150));
+      expect(dialog, findsNothing); // the words are still being read
+      await t.tapAt(name);
+      for (var i = 0; i < 200 && dialog.evaluate().isEmpty; i++) {
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await t.pumpAndSettle();
+      }
+      expect(dialog, findsOneWidget);
+    });
+
     testWidgets('can be taken away again', (t) async {
       final folder = _meeting(_said, names: {'0': 'Riley Chen'});
       await show(t, folder);
@@ -483,6 +606,95 @@ void main() {
       marker.deleteSync();
       await tap(t, find.text('Undo')); // still offered
       expect(_file(folder), before);
+    });
+  });
+
+  group('while a name is asked for, the transcript can change:', () {
+    List<Object?> voicesOf(Directory folder) => [for (final turn in readMeeting(folder)!.turns) turn['spk']];
+
+    testWidgets('only the passage that was clicked goes to someone else, though it has another number now', (t) async {
+      for (final way in ['name', 'menu']) {
+        final folder = _meeting(_said);
+        await show(t, folder);
+        await tap(t, way == 'name' ? inPassage(4, find.text('Speaker 2')) : inPassage(4, find.byTooltip('More for this passage')));
+        moveWords(folder.path, 6, 10, spk: 0); // the correction made just before arrives: three passages are one
+        read();
+        await t.pumpAndSettle();
+        await tap(t, find.text(way == 'name' ? 'Only this passage was someone else' : 'Someone else said this'));
+        await type(t, 'Sam Park');
+        await enter(t);
+        final now = readMeeting(folder)!;
+        expect([for (final turn in now.turns) if (now.nameOf(turn['spk'] as int) == 'Sam Park') turn['text']], [_said[4].$2], reason: way);
+        await t.pumpWidget(const SizedBox());
+      }
+    });
+
+    testWidgets('a passage that is another one now is left alone', (t) async {
+      final folder = _meeting(_said);
+      await show(t, folder);
+      await tap(t, inPassage(1, find.text('Speaker 2')));
+      moveWords(folder.path, 6, 10, spk: 0);
+      final now = _file(folder);
+      read();
+      await t.pumpAndSettle();
+      await tap(t, find.text('Only this passage was someone else'));
+      expect(dialog, findsNothing);
+      expect(find.text('This passage changed meanwhile. Try again.'), findsOneWidget);
+      expect(_file(folder), now);
+    });
+
+    testWidgets('a name is not put on another voice when the speakers were sorted out again', (t) async {
+      final folder = _meeting(_said, names: {'0': 'Riley Chen'});
+      await show(t, folder);
+      final swapped = [for (final (spk, text) in _said) (const [1, 0, 2][spk], text)];
+      for (final (open, change) in [
+        (inPassage(1, find.text('Speaker 2')), 'Who is Speaker 2?'),
+        (inPassage(0, find.text('Riley Chen')), 'Who said this passage?'),
+      ]) {
+        _meeting(_said, names: {'0': 'Riley Chen'}, again: folder);
+        read();
+        await t.pumpAndSettle();
+        await tap(t, open);
+        expect(find.text(change), findsOneWidget);
+        _meeting(swapped, names: {'1': 'Riley Chen'}, again: folder);
+        final now = _file(folder);
+        if (change.startsWith('Who is')) {
+          await type(t, 'Sam Park');
+          await enter(t);
+        } else {
+          await tap(t, find.text('Same as after: Speaker 2'));
+        }
+        expect((_file(folder), lessons), (now, 0), reason: change);
+        expect(find.text('The transcript changed meanwhile, so this was not saved. Try again.'), findsOneWidget);
+      }
+      // What was wrong on the screen was read again: now it goes where it should.
+      await tap(t, inPassage(1, find.text('Speaker 2')));
+      await type(t, 'Sam Park');
+      await enter(t);
+      expect(readMeeting(folder)!.names, {'1': 'Riley Chen', '0': 'Sam Park'});
+      expect(voicesOf(folder), [1, 0, 2, 1, 0, 2]);
+    });
+
+    testWidgets('a voice still gets its name when some of its passages went to someone else just before', (t) async {
+      final folder = _meeting(_said);
+      await show(t, folder);
+      await tap(t, find.textContaining('Speaker 2 · '));
+      moveWords(folder.path, 6, 10, spk: 0);
+      await type(t, 'Sam Park');
+      await enter(t);
+      expect(readMeeting(folder)!.names, {'1': 'Sam Park'});
+    });
+
+    testWidgets('other words than those that were asked about are not given away', (t) async {
+      final folder = _meeting(_said, names: {'0': 'Riley Chen', '1': 'Jordan Lee'});
+      await show(t, folder);
+      await tap(t, inPassage(1, find.text('Jordan Lee')));
+      _meeting([(0, 'Good morning to all of you.'), ..._said], names: {'0': 'Riley Chen', '1': 'Jordan Lee'}, again: folder);
+      final now = _file(folder);
+      await type(t, 'Sam Park');
+      await enter(t);
+      expect(_file(folder), now);
+      expect(find.text('The transcript changed meanwhile, so this was not saved. Try again.'), findsOneWidget);
     });
   });
 
@@ -643,6 +855,39 @@ void main() {
       expect(line(t, 'z2'), moreOrLessEquals(before, epsilon: 1));
     });
 
+    testWidgets('stays when a voice is listened to before it gets its name', (t) async {
+      await show(t, long());
+      await scroll(t, 4000);
+      final at = t.widgetList<Passage>(find.byType(Passage)).elementAt(1).index, before = line(t, 'a$at');
+      await tap(t, inPassage(at, find.text('Speaker ${at % 3 + 1}')));
+      await tap(t, inDialog(find.textContaining(' s at ')).first);
+      expect(player.asked, hasLength(1));
+      player.at(player.position + 1);
+      await type(t, 'Sam Park');
+      await enter(t);
+      expect(line(t, 'a$at'), moreOrLessEquals(before, epsilon: 1));
+    });
+
+    testWidgets('follows the finger when a saved name arrives while the list is scrolled', (t) async {
+      final folder = long();
+      renameSpeaker(folder.path, 1, 'Jordan Lee');
+      await show(t, folder);
+      await scroll(t, 1500);
+      final at = t.widgetList<Passage>(find.byType(Passage)).last.index, finger = await t.startGesture(const Offset(500, 600));
+      await finger.moveBy(const Offset(0, -40)); // it is a scroll now
+      await t.pump();
+      final before = line(t, 'a$at');
+      renameSpeaker(folder.path, 1, 'Riley Chen'); // as long, so that the names at the top take the same lines
+      read();
+      for (var i = 0; i < 5; i++) {
+        await finger.moveBy(const Offset(0, -40));
+        await t.pump();
+      }
+      expect(line(t, 'a$at'), moreOrLessEquals(before - 200, epsilon: 1));
+      await finger.up();
+      await t.pumpAndSettle();
+    });
+
     testWidgets('and the recording stay where they are when the passage being heard is corrected', (t) async {
       await show(t, long(passages: 6, words: 500));
       await scroll(t, 2500);
@@ -683,6 +928,23 @@ void main() {
     expect(stops, [for (var i = 0; i < _said.length; i++) ...[i, i]]); // Play from here and More, as before
   });
 
+  testWidgets('the keys play after a name also when another field had the keyboard before', (t) async {
+    await show(t, _meeting(_said, names: {'0': 'Riley Chen'}));
+    for (final (i, name) in ['Riley Chen', 'Speaker 2'].indexed) {
+      await tap(t, find.byTooltip('Find in transcript (Ctrl+F)'));
+      await t.tap(inPassage(i, find.text(name)), kind: PointerDeviceKind.mouse);
+      await t.pumpAndSettle();
+      await type(t, 'Sam Park');
+      await enter(t);
+      player.asked.clear();
+      player.playing = false;
+      await t.sendKeyEvent(LogicalKeyboardKey.space);
+      expect(player.asked, hasLength(1), reason: name);
+      await tap(t, find.text('Undo'));
+      expect(FocusManager.instance.primaryFocus!.debugLabel, 'meeting');
+    }
+  });
+
   testWidgets('a screen reader hears a button with the name and what it does', (t) async {
     final reader = t.ensureSemantics();
     await show(t, _meeting(_said, names: {'1': 'Sam Park', '2': 'Riley Chen'}, guessed: {'1': .7}));
@@ -694,6 +956,75 @@ void main() {
       expect(t.getSemantics(inPassage(i, find.text(name))), isSemantics(label: name, tooltip: does, isButton: true, hasTapAction: true));
     }
     reader.dispose();
+  });
+
+  testWidgets('the mouse on a name says what a click does, and a name costs a row next to nothing', (t) async {
+    int parts(Finder of) {
+      var n = 0;
+      void count(Element part) {
+        n++;
+        part.visitChildren(count);
+      }
+
+      count(t.element(of));
+      return n;
+    }
+
+    final folder = _meeting(_said);
+    await show(t, folder, busy: true);
+    final plain = parts(find.byType(Passage).first);
+    await t.pumpWidget(const SizedBox());
+    await show(t, folder);
+    expect(parts(find.byType(Passage).first), lessThan(plain + 5)); // a long recording has a thousand rows
+
+    final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    await mouse.moveTo(t.getCenter(inPassage(1, find.text('Speaker 2'))));
+    await t.pumpAndSettle();
+    expect(find.text('Say who this is'), findsOneWidget);
+    await mouse.moveTo(t.getCenter(inPassage(1, find.textContaining('ladder'))));
+    await t.pumpAndSettle();
+    expect(find.text('Say who this is'), findsNothing);
+    await mouse.moveTo(t.getCenter(inPassage(1, find.text('Speaker 2'))));
+    await t.pumpAndSettle();
+    await mouse.down(t.getCenter(inPassage(1, find.text('Speaker 2'))));
+    await mouse.up();
+    await t.pumpAndSettle();
+    expect(find.text('Who is Speaker 2?'), findsOneWidget);
+    await mouse.removePointer();
+  });
+
+  testWidgets('a double click does what one click does', (t) async {
+    addNames(['Sam Park'], 'test');
+    Future<void> twice(Finder what) async {
+      final at = t.getCenter(what);
+      await t.tapAt(at);
+      await t.pump(const Duration(milliseconds: 150));
+      await t.tapAt(at);
+      await t.pumpAndSettle();
+    }
+
+    for (final size in const [Size(1100, 850), Size(400, 800)]) {
+      final folder = _meeting([for (var i = 0; i < 12; i++) (i % 6, 'a$i ${'word ' * 60}z$i')], names: {'0': 'Riley Chen'}), before = _file(folder);
+      await show(t, folder, size: size, people: ['Jordan Lee', 'Riley Park', 'Sam Lee']);
+      final name = inPassage(3, find.text('Speaker 4'));
+      await t.dragUntilVisible(name, find.byType(ScrollablePositionedList), const Offset(0, -60));
+      await t.pumpAndSettle();
+      await twice(name);
+      expect(find.text('Who is Speaker 4?'), findsOneWidget, reason: '$size'); // the second click did not close it
+      await twice(find.text('Only this passage was someone else'));
+      expect(find.text('Who said this passage?'), findsOneWidget, reason: '$size'); // nor answer for the person
+      expect(_file(folder), before);
+      await type(t, 'sam p');
+      await twice(find.text('Sam Park'));
+      expect(readMeeting(folder)!.names, {'0': 'Riley Chen', '6': 'Sam Park'});
+      expect(dialog, findsNothing);
+      expect(player.asked, isEmpty); // nor play the words beneath the list
+      await t.tapAt(t.getTopLeft(inPassage(3, find.textContaining('a3 '))) + const Offset(20, 10));
+      expect(player.asked, hasLength(1)); // a moment later a click plays as ever
+      player.asked.clear();
+      await t.pumpWidget(const SizedBox());
+    }
   });
 
   testWidgets('a long press on the name opens the menu, as on the rest of the passage', (t) async {

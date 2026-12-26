@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -144,6 +145,7 @@ class _MeetingViewState extends State<MeetingView> {
   set page(_MeetingPage next) => place._page = next;
   int lastFollowed = -1;
   (int, double)? _held; // what is being read, and how far down it has to stay when the list is laid out again
+  ScrollPosition? _scroll; // of the list, once it was scrolled
 
   Meeting get m => widget.meeting;
   Player get player => widget.player;
@@ -249,17 +251,22 @@ class _MeetingViewState extends State<MeetingView> {
 
   List get allWords => [for (final w in words) ...w];
 
+  /// A transcript from before the time of every word was kept. No single passage of it can be given to someone else.
+  bool get _untimed => words.isNotEmpty && words.every((w) => w.isEmpty);
+
   /// Ask who [spk] is and save the name. [passage]: the one it was asked from. Perhaps only that one is wrong.
-  Future<void> nameSpeaker(int spk, {int? passage}) async {
+  Future<void> nameSpeaker(int spk, {Map<String, dynamic>? passage}) async {
     if (!mounted) return;
     if (!canEditMeeting) return toast(_busy);
     final meeting = m, was = m.names['$spk'] ?? '', messenger = ScaffoldMessenger.of(context);
+    final go = passage == null || m.playable == null; // asked from a passage, that one stays in sight while others are heard
     final name = await askSpeakerName(context, m, spk, often: widget.people?.call() ?? const [], play: (i, start) {
-      if (items.isAttached) items.scrollTo(index: i + _header, duration: const Duration(milliseconds: 300), alignment: 0.15);
-      playFrom(start);
-    }, onOnlyThis: passage == null ? null : () => _act(passage, _PassageAction.someoneElse));
+      if (go && items.isAttached) items.scrollTo(index: i + _header, duration: const Duration(milliseconds: 300), alignment: 0.15);
+      playFrom(start, follow: go);
+    }, onOnlyThis: passage == null || _untimed ? null : () => _act(passage, _PassageAction.someoneElse));
+    _takeKeys();
     if (name == null || name == was && !meeting.guessed.containsKey('$spk')) return;
-    _saveWho(messenger, () => renameSpeaker(meeting.folder, spk, name), name.isEmpty
+    _saveWho(messenger, () => renameSpeaker(meeting.folder, spk, name, seen: meeting), name.isEmpty
         ? 'Name removed'
         : name == was
         ? '$name confirmed'
@@ -269,17 +276,18 @@ class _MeetingViewState extends State<MeetingView> {
   }
 
   /// Ask who said the words [first] to [last] and save it. [passage]: they are all of this one.
-  Future<void> giveWords(int first, int last, String what, {int? passage}) async {
+  Future<void> giveWords(int first, int last, String what, {Map<String, dynamic>? passage}) async {
     final all = allWords, meeting = m, messenger = ScaffoldMessenger.of(context);
     if (all.isEmpty) return;
-    final spk = passage == null ? -1 : (m.turns[passage]['spk'] as num).toInt();
+    final said = all.sublist(first, last + 1), named = passage != null && nameIsSure(m, (passage['spk'] as num).toInt());
     final pick = await pickSpeaker(context, m, all, first, last, what,
-        often: widget.people?.call() ?? const [], onRename: nameIsSure(m, spk) ? () => nameSpeaker(spk, passage: passage) : null);
+        often: widget.people?.call() ?? const [], onRename: named ? () => _act(passage, _PassageAction.name) : null);
+    _takeKeys();
     if (pick == null) return;
     final name = pick.$2 ?? meeting.names['${pick.$1}'] ?? '';
-    bool theirs(Object? s) => name.isNotEmpty && meeting.names['$s']?.toLowerCase() == name.toLowerCase();
-    if (all.getRange(first, last + 1).every((w) => theirs(w['spk']))) return;
-    _saveWho(messenger, () => moveWords(meeting.folder, first, last, spk: pick.$1, name: pick.$2),
+    bool theirs(num spk) => nameIsSure(meeting, spk.toInt()) && meeting.nameOf(spk.toInt()).toLowerCase() == name.toLowerCase();
+    if (said.every((w) => theirs(w['spk']))) return;
+    _saveWho(messenger, () => moveWords(meeting.folder, first, last, spk: pick.$1, name: pick.$2, seen: meeting, said: said),
         name.isEmpty ? 'Speaker changed' : 'Changed to $name');
   }
 
@@ -292,7 +300,10 @@ class _MeetingViewState extends State<MeetingView> {
     messenger.clearSnackBars();
     if (!free()) return say(_busy);
     final (error, undo) = undoable(folder, save);
-    if (undo == null) return say(error!);
+    if (undo == null) {
+      changed(); // perhaps what is on the screen is no longer true
+      return say(error!);
+    }
     void offer(String text) => messenger.showSnackBar(_undoBar(text, () {
       if (!free()) return offer(_busy);
       if (undo() case final error?) return say(error);
@@ -358,12 +369,14 @@ class _MeetingViewState extends State<MeetingView> {
   void show(_MeetingPage next) {
     if (next == page) return;
     lastFollowed = -1; // still playing: the transcript opens at the part being heard
+    _scroll = null;
     setState(() => page = next);
   }
 
   /// The transcript was [old] until now. New names can take more or fewer lines above the passages, and a passage given
   /// to the voice before it joins that one: what is being read stays where it is.
   void _hold(Meeting old) {
+    if (_scroll?.isScrollingNotifier.value ?? false) return; // a jump would take the list from under the finger
     List<(int, String)> passages(Meeting of) { // the number of its first word, and who says it
       var word = 0;
       final out = <(int, String)>[];
@@ -508,8 +521,8 @@ class _MeetingViewState extends State<MeetingView> {
     if (!visible && items.isAttached) items.scrollTo(index: i + _header, duration: const Duration(milliseconds: 300), alignment: 0.2);
   }
 
-  void playFrom(double t) {
-    follow = true;
+  void playFrom(double t, {bool follow = true}) {
+    this.follow = follow;
     _atMatch = false;
     lastFollowed = -1;
     if (m.playable != null) {
@@ -528,9 +541,9 @@ class _MeetingViewState extends State<MeetingView> {
     ..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(content: Text(text)));
 
-  Future<void> passageMenu(int i, Offset at) async {
+  Future<void> passageMenu(Map<String, dynamic> turn, Offset at) async {
     final screen = Overlay.of(context).context.findRenderObject() as RenderBox;
-    final canEdit = _canEdit, spk = (m.turns[i]['spk'] as num).toInt(), who = m.nameOf(spk);
+    final canEdit = _canEdit, spk = (turn['spk'] as num).toInt(), who = m.nameOf(spk);
     PopupMenuItem<_PassageAction> item(_PassageAction value, String label, {bool edits = true}) =>
         PopupMenuItem(value: value, enabled: canEdit || !edits, child: Text(label));
     final action = await showMenu<_PassageAction>(
@@ -551,15 +564,24 @@ class _MeetingViewState extends State<MeetingView> {
         item(_PassageAction.correct, 'Correct words'),
       ],
     );
-    if (action != null) await _act(i, action);
+    if (action != null) await _act(turn, action);
   }
 
-  Future<void> _act(int i, _PassageAction action) async {
-    if (!mounted || i >= m.turns.length) return;
+  /// [passage]: as it was when the menu or the dialog opened. Since then the transcript may have been read again, after a
+  /// change made just before, say: the passage can have another number, another voice, or be gone.
+  Future<void> _act(Map<String, dynamic> passage, _PassageAction action) async {
+    if (const {_PassageAction.someoneElse, _PassageAction.partSomeoneElse, _PassageAction.correct}.contains(action)) {
+      for (Future<void>? read; read != _reading;) {
+        await (read = _reading);
+      }
+    }
+    if (!mounted || !_onTop) return; // a second click while the words were read
+    final i = m.turns.indexWhere((t) => t['start'] == passage['start'] && t['text'] == passage['text']);
+    if (i < 0) return toast('This passage changed meanwhile. Try again.');
     final turn = m.turns[i], text = turn['text'] as String;
     switch (action) {
       case _PassageAction.name:
-        return nameSpeaker((turn['spk'] as num).toInt(), passage: i);
+        return nameSpeaker((turn['spk'] as num).toInt(), passage: turn);
       case _PassageAction.copy:
         Clipboard.setData(ClipboardData(text: text));
         return toast('Text copied');
@@ -575,13 +597,11 @@ class _MeetingViewState extends State<MeetingView> {
       case _PassageAction.someoneElse:
       case _PassageAction.partSomeoneElse:
       case _PassageAction.correct:
-        await _reading;
-        if (!mounted) return;
         final ws = i < words.length ? words[i] : const <Map<String, dynamic>>[];
         if (ws.isEmpty || !canEditMeeting) return toast('This passage cannot be changed right now. Try again in a moment.');
         if (action == _PassageAction.correct) return editPassage(i, ws);
         if (action == _PassageAction.partSomeoneElse) return setState(() => picking = true);
-        return giveWords(offsets[i], offsets[i] + ws.length - 1, 'this passage', passage: i);
+        return giveWords(offsets[i], offsets[i] + ws.length - 1, 'this passage', passage: turn);
     }
   }
 
@@ -1190,7 +1210,7 @@ class _MeetingViewState extends State<MeetingView> {
           index: i,
           speaker: shownName(m, spk),
           nameTip: sure ? 'Change who said this' : who == m.names['$spk'] ? _thinks(spk) : 'Say who this is',
-          onName: canEdit && !picking ? () => _act(i, sure ? _PassageAction.someoneElse : _PassageAction.name) : null,
+          onName: canEdit && !picking ? () => _act(t, sure && !_untimed ? _PassageAction.someoneElse : _PassageAction.name) : null,
           color: speakerColor(context, m.speakerOrder.indexOf(spk)),
           start: (t['start'] as num).toDouble(),
           text: t['text'] as String,
@@ -1202,7 +1222,7 @@ class _MeetingViewState extends State<MeetingView> {
           textKey: match?.passage == i ? _matchText : null,
           onPlay: playFrom,
           onPick: picking && canEdit ? (k) => pickWord(first + k) : null,
-          onMenu: (at) => passageMenu(i, at),
+          onMenu: (at) => passageMenu(t, at),
         ),
       ),
     );
@@ -1234,9 +1254,10 @@ class _MeetingViewState extends State<MeetingView> {
         if (search.open) TranscriptSearchBar(search: search, readingFrom: _readingFrom, onClose: closeSearch),
         if (picking) pickingStrip(context),
         Expanded(
-          child: NotificationListener<UserScrollNotification>(
-            onNotification: (_) {
-              follow = false;
+          child: NotificationListener<ScrollNotification>(
+            onNotification: (scroll) {
+              if (scroll is UserScrollNotification) follow = false;
+              if (scroll is ScrollStartNotification) _scroll = Scrollable.of(scroll.context!).position;
               return false;
             },
             child: ScrollablePositionedList.builder(
@@ -1382,6 +1403,7 @@ class _PassageState extends State<Passage> {
       widget.spot.addListener(_moved);
     }
     _lit = _word();
+    if (widget.onName == null) _over = false; // it is only text now, and nothing tells when the mouse leaves
   }
 
   void _moved() {
@@ -1392,6 +1414,7 @@ class _PassageState extends State<Passage> {
   @override
   void dispose() {
     widget.spot.removeListener(_moved);
+    _tap?.dispose();
     super.dispose();
   }
 
@@ -1434,25 +1457,44 @@ class _PassageState extends State<Passage> {
     ];
   }
 
+  bool _over = false; // the mouse is on the name
+  TapGestureRecognizer? _tap; // of the name, once it is touched
+
   /// Who is speaking. A button to say so, as high as the row, without a Tab stop of its own: the menu has the same.
+  /// Every row has one, so it is made of little and the mouse brings its tooltip: with an InkWell and a Tooltip a row
+  /// took a quarter longer to build.
   Widget _speaker(double target) {
+    final on = widget.onName != null;
     final name = ConstrainedBox(
       constraints: BoxConstraints(minWidth: target, minHeight: target),
       child: Align(
         alignment: Alignment.centerLeft,
         widthFactor: 1,
         child: Text(widget.speaker,
-            maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w600, color: widget.color)),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontWeight: FontWeight.w600, color: widget.color, decoration: on && _over ? TextDecoration.underline : null)),
       ),
     );
-    if (widget.onName == null) return name;
+    if (!on) return name;
     return Semantics(
       container: true,
       button: true,
-      child: Tooltip(
-        message: widget.nameTip,
-        triggerMode: TooltipTriggerMode.manual, // the mouse shows it: a long press opens the menu, as on the text
-        child: InkWell(canRequestFocus: false, onTap: widget.onName, child: name),
+      label: widget.speaker,
+      tooltip: widget.nameTip,
+      onTap: widget.onName,
+      excludeSemantics: true,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _over = true),
+        onExit: (_) => setState(() => _over = false),
+        child: Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: (down) => (_tap ??= TapGestureRecognizer())
+            ..onTap = widget.onName
+            ..addPointer(down),
+          child: _over ? Tooltip(message: widget.nameTip, child: name) : name,
+        ),
       ),
     );
   }
