@@ -48,16 +48,18 @@ void putVoiceLineAway(String folder, bool away) => writeMeetingMetadataValue(fol
 }
 
 /// Opens the window with the questions the last check of [meeting] left. [free]: nothing else works on the meeting.
-/// Tells whether something was saved, and whether that was the last question. The [player] is afterwards where it was.
-Future<({bool saved, bool done})> askWhoSaidIt(BuildContext context, Meeting meeting, Player player,
+/// Tells whether something was saved, whether that was the last question, and why the last answer could not be saved
+/// when there is nothing left to ask. The [player] is afterwards where it was.
+Future<({bool saved, bool done, String? problem})> askWhoSaidIt(BuildContext context, Meeting meeting, Player player,
     {required bool Function() free, List<String> often = const []}) async {
   final place = player.position;
   if (player.playing) unawaited(player.toggle());
   askingIn = meeting.folder;
   var saved = false;
+  String? problem;
   try {
-    final done = await showNameDialog<bool>(context, _Questions(meeting, player, free, often, () => saved = true));
-    return (saved: saved, done: done ?? false);
+    final done = await showNameDialog<bool>(context, _Questions(meeting, player, free, often, () => saved = true, (why) => problem = why));
+    return (saved: saved, done: done ?? false, problem: problem);
   } finally {
     askingIn = null;
     if (player.playing) unawaited(player.toggle());
@@ -66,12 +68,13 @@ Future<({bool saved, bool done})> askWhoSaidIt(BuildContext context, Meeting mee
 }
 
 class _Questions extends StatefulWidget {
-  const _Questions(this.meeting, this.player, this.free, this.often, this.onSaved);
+  const _Questions(this.meeting, this.player, this.free, this.often, this.onSaved, this.onLost);
   final Meeting meeting;
   final Player player;
   final bool Function() free;
   final List<String> often;
   final VoidCallback onSaved;
+  final void Function(String why) onLost;
 
   @override
   State<_Questions> createState() => _QuestionsState();
@@ -153,7 +156,10 @@ class _QuestionsState extends State<_Questions> with SingleTickerProviderStateMi
     final asked = q, problem = widget.free() ? change() : beingWorkedOn;
     if (problem == null) widget.onSaved();
     final now = readMeeting(Directory(m.folder)), check = now?.voiceCheck;
-    if (check == null || check.questions.isEmpty) return Navigator.pop(context, check != null);
+    if (check == null || check.questions.isEmpty) {
+      if (problem != null) widget.onLost(problem); // nobody would see it here
+      return Navigator.pop(context, check != null && problem == null);
+    }
     setState(() {
       m = now!;
       _book = null;

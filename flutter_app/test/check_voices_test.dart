@@ -112,6 +112,35 @@ void main() {
       expect([for (final v in [0, 1, 2]) shownName(m, v)], ['Jordan Lee', 'Sam Park', 'Riley Chen?']);
     });
 
+    test('does not give half of a voice to somebody who was given a few words by hand', () async {
+      // Voice 1 is two people, so one of them needs a new number. Casey, with three words, already has the next one.
+      final folder = _meeting(_talk, [for (final w in _who) const [0, 1, 1, 2][w]], names: {'0': 'Jordan Lee'}, guessed: {});
+      final i = [for (var i = 0; i < _who.length; i++) if (_who[i] == 0 && _talk.seconds[i] > 5) i].first;
+      final (first, _) = _wordsOf(_talk, i);
+      moveWords(folder.path, first + 1, first + 3, name: 'Casey Morgan');
+      await checkVoices(folder.path, embed: (_, words) => _embed(_talk, words));
+      final m = readMeeting(folder)!, words = readTranscript(folder.path)['words'] as List;
+      expect({..._voices(folder)}, hasLength(4)); // it was cut in two
+      expect([for (final w in words) if (shownName(m, w['spk'] as int) == 'Casey Morgan') w], hasLength(3));
+    });
+
+    test('Undo keeps a typed name when the last words of that voice were given away meanwhile', () async {
+      final folder = _meeting(_talk, _who, names: {'0': 'Jordan Lee', '2': 'Riley Chen'}, guessed: {});
+      final data = readTranscript(folder.path), words = data['words'] as List;
+      final mine = [for (final (i, w) in words.indexed) if (w['spk'] == 2) i];
+      // A check leaves one passage of Riley's.
+      var last = mine.length - 1;
+      while (mine[last - 1] == mine[last] - 1) {
+        last--;
+      }
+      final (from, to) = (mine[last], mine.last);
+      saveVoiceCheck(folder.path, data, [for (final (i, w) in words.indexed) w['spk'] == 2 && i < from ? 0 : w['spk'] as int], stretches: 1, questions: const []);
+      moveWords(folder.path, from, to, spk: 0);
+      expect(await undoVoiceCheck(folder.path), isNull);
+      final m = readMeeting(folder)!;
+      expect(shownName(m, (readTranscript(folder.path)['words'] as List)[mine.first]['spk'] as int), 'Riley Chen');
+    });
+
     test('keeps a name somebody types while it listens, and Undo later does too', () async {
       final folder = _meeting(_talk, _wrong);
       await checkVoices(folder.path, embed: (_, words) {
@@ -389,6 +418,24 @@ void main() {
       expect(_right(now, [for (final w in _who) other(w)]), greaterThan(.96));
       expect([for (final w in readTranscript(folder.path)['words'] as List) if (w['hand'] == true) w].length,
           [for (final i in mine) _wordsOf(_talk, i)].fold(0, (sum, run) => sum + run.$2 - run.$1 + 1));
+    });
+
+    test('a name typed for one passage does not go to all of the voice it was taken from', () {
+      final folder = _meeting(_talk, _who, names: {'0': 'Jordan Lee'}, guessed: {});
+      final i = [for (var i = 0; i < _who.length; i++) if (_who[i] == 3 && _talk.seconds[i] > 2) i].first;
+      final (first, last) = _wordsOf(_talk, i);
+      moveWords(folder.path, first, last, name: 'Casey Morgan');
+      again(folder, _talk, _who);
+      final now = _voices(folder), m = readMeeting(folder)!;
+      expect([for (final (n, v) in now.indexed) if (shownName(m, v) == 'Casey Morgan') n], [i]);
+    });
+
+    test('names do not go to a voice without one that somebody has given words to', () {
+      List<Map<String, dynamic>> said(List<int> voices) => [for (final v in voices) {'spk': v}];
+      final words = said([5, 5, 5, 6]), typed = {'1': 'Sam Park'};
+      expect(namesByWords([1, 1, 1, 1], words, typed, unnamed: {'5'}), {'6': 'Sam Park'});
+      words[0]['hand'] = words[1]['hand'] = words[2]['hand'] = true;
+      expect(namesByWords([1, 1, 1, 1], words, typed), {'6': 'Sam Park'});
     });
 
     test('does not give a passage back to the person it was taken from when that voice is gone', () {

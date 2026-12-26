@@ -74,6 +74,11 @@ Both apps read and write the same files, so a library made by one opens in the o
   `voices`, one word of each voice. When those no longer fit, an app that does not know about checks has
   told the speakers apart again, and the check does not count any more.
 
+Redo speakers and a second recording look again at once, before anything is saved. A typed name goes to
+the voice that has most of its words, and once more after the look (`namesByWords` in `pipeline.dart`):
+when one voice turns out to be two people, the name must not stay with the larger part only because it
+is larger.
+
 Nothing has to keep the questions up to date: one is open only while all its words still have its
 voice and nobody has said whose they are, which is looked up whenever the meeting is read.
 
@@ -104,6 +109,9 @@ reads each part once. Each part gets two or three questions:
    random. That makes it add things that do not matter, so in a class it says of each what it is: a case
    made up for an exercise, a task for the next turn of a game and a question that was answered are left
    out.
+   Of what remains, a task or a decision of a class stays only when the words around it speak of another day
+   ("on Tuesday", "next week", "after the break"), of homework, or of a message to send. A model takes "I'll do
+   leaves for two" for a task whatever it is asked.
 
 When all parts are done, it looks at each note once more, one at a time and with only the few lines around
 it: is this still open, or a made-up case, a turn in a game, a joke? With the whole part in front of it, or

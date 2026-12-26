@@ -96,7 +96,7 @@ void saveSpeakers(String folder, List<Map<String, dynamic>> words, Speakers s,
     var found = _look(data, prints, people);
     // A voice that turned out to be two people kept its name with the larger part. That can be the wrong one of the
     // two: the names go by the words again, and what is somebody's voice is decided once more with the right names.
-    final names = before == null ? null : namesByWords(before, words, namesBefore, keep: _namesByHand(data));
+    final names = before == null ? null : _namesAgain(before, data, namesBefore);
     final had = data['names'] as Map;
     if (names != null && (names.length != had.length || names.keys.any((v) => names[v] != had[v]))) {
       data['names'] = names;
@@ -125,19 +125,25 @@ void saveSpeakers(String folder, List<Map<String, dynamic>> words, Speakers s,
   return found;
 }
 
-/// The names of the voices somebody has given words to: those words and that name belong together.
-Map<String, dynamic> _namesByHand(Map<String, dynamic> data) {
-  final names = data['names'] as Map, theirs = {for (final w in data['words'] as List) if ((w as Map)['hand'] == true) '${w['spk']}'};
-  return {for (final v in theirs) if (names[v] != null) v: names[v]};
+/// The names of [data] after its voices were looked at again. The words somebody has given to a voice and its name
+/// belong together, also when it has none: then it does not get one here either.
+Map<String, dynamic> _namesAgain(List<int?> before, Map<String, dynamic> data, Map typed) {
+  final names = data['names'] as Map, words = (data['words'] as List).cast<Map<String, dynamic>>();
+  final theirs = {for (final w in words) if (w['hand'] == true) '${w['spk']}'};
+  return namesByWords(before, words, typed,
+      keep: {for (final v in theirs) if (names[v] != null) v: names[v]}, unnamed: {for (final v in theirs) if (names[v] == null) v});
 }
 
 /// A name typed before follows the voice that has most of its words. [before]: whose each of [words] was (null: not
-/// known), [typed]: the names of those voices, [keep]: names that stay where they are.
-Map<String, dynamic> namesByWords(List<int?> before, List<Map<String, dynamic>> words, Map typed, {Map<String, dynamic> keep = const {}}) {
+/// known), [typed]: the names of those voices, [keep]: names that stay where they are, [unnamed]: voices that get none.
+Map<String, dynamic> namesByWords(List<int?> before, List<Map<String, dynamic>> words, Map typed,
+    {Map<String, dynamic> keep = const {}, Set<String> unnamed = const {}}) {
   final shared = <(int, int), int>{}; // (old speaker, new speaker) -> words in common
   for (final (i, w) in words.indexed) {
     final old = before[i];
     if (old == null) continue;
+    // Given to somebody by hand: that says nothing about the rest of the voice it was in. keepByHand sees to these.
+    if (w['hand'] == true) continue;
     final key = (old, (w['spk'] as num).toInt());
     shared[key] = (shared[key] ?? 0) + 1;
   }
@@ -151,7 +157,7 @@ Map<String, dynamic> namesByWords(List<int?> before, List<Map<String, dynamic>> 
   for (final i in idx) {
     final (a, b) = order[i].key;
     final name = typed['$a'];
-    if (name != null && !taken.contains(name) && !names.containsKey('$b')) {
+    if (name != null && !taken.contains(name) && !names.containsKey('$b') && !unnamed.contains('$b')) {
       names['$b'] = name;
       taken.add(name);
     }

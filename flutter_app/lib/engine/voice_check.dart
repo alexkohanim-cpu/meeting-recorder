@@ -296,8 +296,10 @@ int _mostOf(List<int> voices) {
     names[v] = _person(data, v);
     if (_known(data, v)[1] == null) typed.add(v);
   }
+  // Somebody who was given a few words in the middle of a stretch has no stretch, but does have a number.
+  final taken = [for (final w in words) _spk(w), for (final v in ((data['names'] as Map?) ?? {}).keys) int.parse('$v')].fold(-1, math.max);
   SecondLook look({required bool regroup}) =>
-      lookAgain(all, voice, names: names, typed: typed, fixed: fixed, held: {...names.keys}, regroup: regroup);
+      lookAgain(all, voice, names: names, typed: typed, fixed: fixed, held: {...names.keys}, taken: taken, regroup: regroup);
   var found = look(regroup: true);
   int off(List<int> voices) => ({...voices}.length - people).abs();
   if (people > 0 && off(found.voice) > off(voice)) found = look(regroup: false);
@@ -514,8 +516,11 @@ String? answerVoiceQuestion(String folder, VoiceQuestion question, {int? spk, St
       if (answer == null) return _settled;
       final words = data['words'] as List, voice = question.voice, before = _known(data, voice), typed = pyStrip(name ?? '');
       if (typed.isNotEmpty && all) {
-        spk = [for (final e in ((data['names'] as Map?) ?? {}).entries) if (_plain(e.value) == _plain(typed)) int.parse(e.key as String)]
-            .where((s) => s != voice).firstOrNull;
+        // Not a voice the app only thinks is that person: the typed name would be lost in a guess.
+        spk = [
+          for (final e in ((data['names'] as Map?) ?? {}).entries)
+            if (_plain(e.value) == _plain(typed) && _sureName(data, int.parse(e.key as String))) int.parse(e.key as String)
+        ].where((s) => s != voice).firstOrNull;
         if (spk == null) {
           _setKnown(data, voice, [typed, null, null, null]); // as renameSpeaker does
           answer.addAll({'name': typed, 'was': before});
@@ -637,14 +642,15 @@ Future<String?> undoVoiceCheck(String folder) async {
 void _speakersBack(Map<String, dynamic> data, Map<String, dynamic> was, Map left) {
   final words = data['words'] as List, old = was['words'] as List;
   bool stays(int i) => _byHand(words[i]) && !(_byHand(old[i]) && !left.containsKey('${_spk(old[i])}')); // else it went with its voice
-  final before = {for (final w in old) _spk(w)};
+  final before = {for (final w in old) _spk(w)}, here = {for (final w in words) _spk(w)};
   final now = {for (var i = 0; i < words.length; i++) if (stays(i)) _spk(words[i])};
   var most = [...before, ...now, for (final s in left.keys) int.parse('$s')].reduce(math.max);
   // Somebody added since can have the number of a voice that comes back.
   final number = {for (final s in now) if (before.contains(s) && !left.containsKey('$s')) s: ++most};
   final known = {
     // A voice nobody named, renamed or confirmed since is known as it was before the check.
-    for (final s in before) s: left.containsKey('$s') && !pyEquals(_known(data, s), left['$s']) ? _known(data, s) : _known(was, s),
+    // One without any words left has no name for that reason only.
+    for (final s in before) s: here.contains(s) && left.containsKey('$s') && !pyEquals(_known(data, s), left['$s']) ? _known(data, s) : _known(was, s),
     for (final s in now) if (number[s] ?? s case final n when !before.contains(n)) n: _known(data, s),
   };
   for (final (i, w) in words.indexed) {

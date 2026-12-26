@@ -207,6 +207,14 @@ void main() {
       }
     });
 
+    test('typed for a whole voice is no guess, also when the app suggests that name for another one', () {
+      final folder = _meeting();
+      _checked(folder, questions: [_wholeOf2]);
+      expect(_shown(folder, 29), 'Riley Chen?');
+      expect(answerVoiceQuestion(folder.path, _wholeOf2, name: 'Riley Chen', all: true), isNull);
+      expect((_shown(folder, 21), _shown(folder, 38), _shown(folder, 29)), ('Riley Chen', 'Riley Chen', 'Riley Chen?'));
+    });
+
     test('leaves the names the app is certain of and suggests as they were', () {
       final folder = _meeting();
       _checked(folder, questions: [_red, _wholeOf2]);

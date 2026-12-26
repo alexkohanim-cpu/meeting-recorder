@@ -75,6 +75,7 @@ class MeetingView extends StatefulWidget {
     required this.onRespeak,
     this.onCheckVoices,
     this.onUndoCheck,
+    this.isFree,
     required this.onAddSecond,
     required this.missingModels,
     required this.modelsFolder,
@@ -111,6 +112,9 @@ class MeetingView extends StatefulWidget {
 
   /// Listen again to who said what, and take back what that changed.
   final VoidCallback? onCheckVoices, onUndoCheck;
+
+  /// Whether nothing works on this meeting. For an Undo that is still offered when another meeting is on the screen.
+  final bool Function()? isFree;
   final ({double seconds, int serial})? sourcePassage;
 
   /// What the library search was looking for when this meeting was opened from its results.
@@ -308,7 +312,8 @@ class _MeetingViewState extends State<MeetingView> {
   /// taught by mistake. [messenger] is still there when this view is not (the phone was turned under the dialog).
   void _saveWho(ScaffoldMessengerState messenger, String? Function() save, String done) {
     final folder = m.folder, changed = widget.onChanged, learn = widget.onLearn;
-    bool free() => mounted ? canEditMeeting : workingOn(folder) == null;
+    final isFree = widget.isFree;
+    bool free() => mounted ? canEditMeeting : (isFree?.call() ?? workingOn(folder) == null);
     void say(String text) => messenger.showSnackBar(SnackBar(content: Text(text)));
     messenger.clearSnackBars();
     if (!free()) return say(_busy);
@@ -1110,12 +1115,17 @@ class _MeetingViewState extends State<MeetingView> {
 
   void _closeLine(bool offer) {
     if (!_setLineAway(true)) return toast('This could not be saved, so the line will be back.');
-    widget.onChanged();
+    final folder = m.folder, changed = widget.onChanged;
+    changed();
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(_undoBar(
           offer ? 'You can still do this later: Check who said what in the ⋮ menu.' : 'You will not be asked about this meeting again.', () {
-        if (mounted && _setLineAway(false)) widget.onChanged();
+        // Perhaps another meeting is on the screen by now.
+        try {
+          mounted && m.folder == folder ? _setLineAway(false) : putVoiceLineAway(folder, false);
+        } catch (_) {}
+        changed();
       }));
   }
 
@@ -1132,12 +1142,14 @@ class _MeetingViewState extends State<MeetingView> {
   Future<void> answerQuestions() async {
     if (!canEditMeeting) return toast(_busy);
     final folder = m.folder, messenger = ScaffoldMessenger.of(context), changed = widget.onChanged, learn = widget.onLearn;
-    bool free() => mounted ? canEditMeeting : workingOn(folder) == null;
+    final isFree = widget.isFree;
+    bool free() => mounted ? canEditMeeting : (isFree?.call() ?? workingOn(folder) == null);
     messenger.clearSnackBars(); // behind the window nobody can press them
-    final (:saved, :done) = await askWhoSaidIt(context, m, player, free: free, often: widget.people?.call() ?? const []);
-    if (!saved) return;
-    changed();
-    learn();
+    final (:saved, :done, :problem) = await askWhoSaidIt(context, m, player, free: free, often: widget.people?.call() ?? const []);
+    if (problem != null) messenger.showSnackBar(SnackBar(content: Text(problem)));
+    if (!saved && problem == null) return;
+    changed(); // also what somebody else changed meanwhile
+    if (saved) learn();
     if (!done) return;
     messenger.showSnackBar(_undoBar('That was the last one. Thank you.', () {
       if (free() ? takeBackVoiceAnswer(folder) : _busy case final error?) {

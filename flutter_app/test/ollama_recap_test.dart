@@ -412,7 +412,7 @@ void main() {
       expect(
         made.overview,
         'Jordan Lee taught a class for 1 minute about leaves, with a quiz.\n\n'
-        'Some thought that leaves sleep at night, but only their openings close. The next lesson is on Thursday.',
+        'Some thought that leaves sleep at night, but only their openings close.\n\nThe next lesson is on Thursday.',
       );
       expect(made.heading(MeetingNoteKind.takeaway), 'Mistakes caught');
       expect(exportMeetingNotes(readMeeting(folder)!, made, everything: true), contains('\nMistakes caught\n'));
@@ -463,6 +463,88 @@ void main() {
       ]);
       // It plays from where the student says it.
       expect(made.ofKind(MeetingNoteKind.takeaway).single.start, 10);
+    });
+
+    /// Enough answers to see that the class was asked things.
+    final quizzed = [
+      for (final (i, what) in ['roots', 'stem', 'bark', 'seed', 'pores', 'veins'].indexed)
+        {'asked': 'what the $what of a tall tree carry upward', 'said': 'answer number $i', 'right': 'right', 'result': 'right', 'text': ''},
+    ];
+
+    /// The tasks and decisions that are left of these [tasks] and [decisions], each said by itself in a class with a
+    /// quiz, and the notes the model was asked about once more. It says [verdict] of each.
+    Future<(List<String>, List<String>)> ofClass({List<String> tasks = const [], List<String> decisions = const [], String verdict = 'Jordan Lee',
+        List<Object>? answered, String overview = 'Jordan Lee gave a quiz about leaves in this lesson, with an exercise.'}) async {
+      final said = [(0, overview.replaceFirst('Jordan Lee', 'I')), (1, 'All right.'), (2, 'Let me see the cards.'), (1, 'Here they are.')], at = <String, int>{};
+      for (final text in [...tasks, ...decisions]) {
+        said.addAll([(1, 'The pores of a leaf are open.'), (2, 'The blue team has a turn.'), (1, 'One more card.')]);
+        said.add((0, text));
+        at[text] = said.length;
+        said.addAll([(1, 'The bark is brown.'), (2, 'That makes two points.')]);
+      }
+      for (var i = 0; i < 12; i++) {
+        said.addAll([(0, 'The leaf has pores and veins and a stem, and all of these have something to do.'), (1, 'A leaf.')]);
+      }
+      Map<String, Object> found(String text) => {...line(text, [at[text]!]), 'quote': text, 'when': 'after it'};
+      final lines = notes(title: 'Leaf quiz', overview: overview, answers: answered ?? quizzed,
+          followups: [for (final t in tasks) found(t)], decisions: [for (final t in decisions) found(t)]);
+      final asked = <String>[];
+      Map? lastRequest;
+      answer = (response, request) {
+        lastRequest = request;
+        if (isAccount(request)) return say(response, account(first: 'Jordan Lee taught a class for 1 minute about leaves, with a quiz.'));
+        if (!wanted(request).contains('answer')) return say(response, lines);
+        asked.add(asks(request).split('\n').last);
+        return say(response, jsonEncode({'why': 'the lines say so', 'answer': verdict}));
+      };
+      final made = await summarize(write(said));
+      expect(asks(lastRequest!), contains('Kind: class\n'));
+      return ([for (final l in made.excerpts) if (l.kind == MeetingNoteKind.action || l.kind == MeetingNoteKind.decision) l.sourceText], asked);
+    }
+
+    test('of a class leaves out the turns of a game without asking, and keeps homework however it is said', () async {
+      final (kept, asked) = await ofClass(tasks: ["I'll take leaves for two.", "We'll take the green card for four."]);
+      expect([...kept, ...asked], isEmpty);
+      for (final homework in const [
+        'Read the chapter about roots by the end of the week.',
+        'Finish the drawing of the stem this weekend.',
+        'The drawing of the stem is due in two weeks.',
+        'Finish the drawing in three days.',
+        'Hand in the drawing by the 14th.',
+        'Hand in the drawing on 1/14.',
+        'The drawing is due Jan 14.',
+        'Bring your drawing of the stem Monday.',
+        'Read about the roots before we meet again.',
+        'Bring the seeds when we return.',
+        'Draw the leaf at home.',
+        'Your assignment is the drawing of a stem.',
+        'Bring me the drawing after class.',
+        'I will send you the seed prices on Fridays.',
+        'Read about the roots for tomorrow.',
+        'Water the plants over the break.',
+      ]) {
+        final (kept, _) = await ofClass(tasks: [homework]);
+        expect(kept, isNotEmpty, reason: homework);
+      }
+    });
+
+    test('of a class keeps a decision with a date nobody agreed to out loud, and no question of the quiz', () async {
+      final (kept, _) = await ofClass(decisions: ['When we are back on Thursday March 4 we will plant the garden, agreed.'], verdict: 'not said');
+      expect(kept, hasLength(1));
+      for (final quiz in const [
+        'We decided to read the rain gauge from every Sunday.',
+        'We agreed to send the water to the upper leaves.',
+        'We agreed to take the next class of plants, the mosses.',
+      ]) {
+        final (kept, _) = await ofClass(decisions: [quiz], verdict: 'not said');
+        expect(kept, isEmpty, reason: quiz);
+      }
+    });
+
+    test('of a staff meeting about classes keeps the tasks without a day', () async {
+      final (kept, _) = await ofClass(tasks: ['I will order the new lamps for the rooms.'], answered: const [],
+          overview: 'Jordan Lee told the instructors about the class rooms, the students and the next lesson.');
+      expect(kept, hasLength(1));
     });
 
     test('of a class takes for a mistake only what a student answered and somebody else put right', () async {

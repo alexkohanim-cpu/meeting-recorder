@@ -99,8 +99,16 @@ people apart, and it usually belongs to the person just before. To fix only part
 people in one block, or several passages in a row), choose **Someone else said part of this**, then
 click the first and the last word they said (in the Python app, select the words, right-click and
 choose **Who said these words…**). Each fix also teaches the voice library. In the Flutter app the
-message that follows a new name or a fix has **Undo**. **Redo speakers** starts over and replaces these
-fixes.
+message that follows a new name or a fix has **Undo**. **Redo speakers** starts over. The Flutter app
+keeps these fixes with the person you gave them to; the Python app replaces them.
+
+**Check who said what** (Flutter app, in the meeting's ⋮ menu) goes through a finished transcript once
+more, now that it is known how everybody in it sounds, and moves passages that landed on the wrong
+voice. New recordings get this by themselves. On nine public meetings with known speakers, 98% of the
+words were with the right person afterwards, 90% before. It takes about a minute for two and a half
+hours. Passages you gave to someone stay where they are, names you typed are kept, and **Undo** puts everything
+back. When the app is not sure about a few passages, it asks: it plays each one and you choose who it
+was, or skip it.
 
 **Short bits ("yeah", "so", "but").** A word or two carries too little voice to tell people apart,
 so such scraps used to land on another speaker, or pile up in a "Speaker N" made of nothing else. Two
@@ -339,7 +347,7 @@ two would each write their own.
 A voice nobody has named yet is called "Speaker 2" in the text. Name it, and the summary says the name
 at once. When you correct names or words, the summary is written again after you leave the meeting.
 
-It takes one to six minutes for an hour of talk on a computer with a graphics card, much longer without
+It takes six or seven minutes for an hour of talk with a graphics card of 8 GB, much longer without
 one. The app suggests a model of 8 to 30 GB, such as `gpt-oss:20b`, and that much memory has to be
 free. You can keep working meanwhile. A recording comes first: the model stops for it and starts again
 afterwards.

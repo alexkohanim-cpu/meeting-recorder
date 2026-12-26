@@ -252,6 +252,7 @@ class OllamaRecap {
       if (checked.lines.isEmpty && checked.topics.isEmpty) throw const FormatException('Nothing could be checked');
       final promised = await _quick(meeting);
       checked.addPromises(promised);
+      checked.leaveOutTheExercise();
       // One note at a time, and only what was said around it: in all of a part, or with other notes beside it,
       // a model takes a quiz card or a joke for the real thing, also when it is asked to look again.
       final doubted = checked.doubted;
@@ -838,6 +839,33 @@ final _iWill = RegExp(
   r"\b(?:I|we)(?:'ll| will| can|'m going to| am going to|'re going to| are going to|'m gonna|'re gonna| have to| need to)\b|\blet me\b",
   caseSensitive: false,
 );
+
+const _aMonth = '(?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)';
+
+/// Words about a time when everybody has left. Rather one too many: each note is looked at once more, and a homework
+/// that is left out is missed by everybody.
+final _anotherDay = RegExp(
+  r"\b(?:(?:on|by|until|till|before|this|next|due|for) (?:mon|tues|wednes|thurs|fri|satur|sun)days?"
+  r"|(?:mon|tues|wednes|thurs|fri|satur|sun)day (?:morning|afternoon|evening)"
+  r"|(?:i|we|you)(?:'ll| will|'m going to|'re going to) [^.!?]{0,60}(?<!\bof )(?:mon|tues|wednes|thurs|fri|satur|sun)day(?!'s)"
+  r"|tomorrow|tonight|next (?:week|time|class(?! of)|lesson|session|month|semester|term|year)|this week(?:end)?"
+  r"|end of (?:the |this )?(?:week|month|semester|term|year)"
+  "|$_aMonth\\.? \\d{1,2}(?:st|nd|rd|th)?|\\d{1,2}(?:st|nd|rd|th)? of $_aMonth|(?:in|by|until) $_aMonth"
+  r"|(?:in|within) (?:a|an|one|two|three|four|five|six|a few|a couple(?: of)?|\d{1,2}) (?:days?|weeks?|months?)"
+  r"|(?:by|on|before|until) (?:the \d{1,2}(?:st|nd|rd|th)|\d{1,2}/\d{1,2})|due(?! to\b)"
+  r"|home ?work|assignments?|(?:at|from) home|after class"
+  r"|(?:when|once|after|before|until|till|next time) (?:we|you|i)(?:'re| are| all)? (?:come |get |be )?(?:back|meet|return|see each other)"
+  r"|(?:after|before|over|during) (?:the |our |winter |spring |summer |christmas |thanksgiving )*(?:break|weekend|holidays?|vacation)"
+  r"|(?:e-?mail|send|text|message)(?:ing)? (?:it to )?(?:me|you|us|them|everyone|everybody|the class))\b",
+  caseSensitive: false,
+);
+
+/// A day that can only be a later one: "the drawing of Wednesday" is a question in a quiz.
+final _dated = RegExp(
+  "\\b(?:tomorrow|next (?:week|month|semester|term)|$_aMonth\\.? \\d{1,2}(?:st|nd|rd|th)?"
+  r"|(?:when|once|after) (?:we|you)(?:'re| are| all)? (?:come |get )?back)\b",
+  caseSensitive: false,
+);
 final _thenI = RegExp(r"(?:,|\b(?:and|then|so)\b)[^.!?]*?\bI(?:'ll| will| can|'m going to| am going to)\b");
 final _asked = RegExp(
   r"\?|\b(?:not sure|don't know|do not know|unclear|wonder|figure out|find out|no idea|need to (?:know|ask|decide|confirm|check))\b",
@@ -913,7 +941,8 @@ class _Checked {
 
   /// What a model lists only because it has to list something: said, but nothing to come back to.
   static bool _beside(Map entry) =>
-      entry['when'] is String && entry['when'] != _later || entry['answered'] == 'yes' || entry['about'] == _madeUp;
+      entry['when'] is String && entry['when'] != _later && !_anotherDay.hasMatch('${entry['quote']} ${entry['text']} ${entry['due']}') ||
+      entry['answered'] == 'yes' || entry['about'] == _madeUp;
 
   /// What the model looks at once more: everything but what is only good to know. One kind after the other,
   /// so that it has to read what is asked about each kind only once.
@@ -948,6 +977,9 @@ class _Checked {
   void judge(MeetingNoteExcerpt line, Map<String, dynamic> json) {
     final answer = json['answer'], at = lines.indexOf(line);
     if (answer is! String || at < 0) return;
+    // "On Tuesday we start the build" is settled when the teacher says so. A model that waits for somebody to agree
+    // says it was not said; the words it was taken from do name the day.
+    if (isClass && line.kind == MeetingNoteKind.decision && answer == 'not said' && _dated.hasMatch(line.sourceText)) return;
     final who = line.kind == MeetingNoteKind.action && transcript.everyone.contains(answer) ? answer : null;
     if (who != null || _stays.contains(answer)) {
       if (who != null && !_saysSo(line)) lines[at] = _given(line, who);
@@ -1205,6 +1237,19 @@ class _Checked {
         room--;
       }
     }
+  }
+
+  /// In a class nearly every "I'll take leaves" and "let's go with stems" is a turn in a game or a step of an
+  /// exercise. What is really for later says so: the words around it name a day, or homework, or a message to send.
+  /// Only where a class was asked things: a staff meeting about classes has follow-ups without a day, too.
+  void leaveOutTheExercise() {
+    if (!isClass || answers.values.fold(0, (sum, n) => sum + n) < 6) return;
+    lines.removeWhere(
+      (l) =>
+          (l.kind == MeetingNoteKind.action || l.kind == MeetingNoteKind.decision) &&
+          l.due == null &&
+          !_near(_cited(l).map((r) => r.number), 2).any((r) => _anotherDay.hasMatch(r.text)),
+    );
   }
 
   /// How many lines of a kind somebody reads.

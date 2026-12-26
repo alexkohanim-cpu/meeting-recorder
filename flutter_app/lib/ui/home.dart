@@ -525,12 +525,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       ));
   }
 
+  /// This app's own work is not in the folder's marker (workingOn), so both have to be asked.
+  bool _isFree(Meeting m) => !jobs.containsKey(m.id) && allJob == null && workingOn(m.folder) == null;
+
   Future<void> undoCheckOf(Meeting m) async {
-    if (jobs.containsKey(m.id) || allJob != null || workingOn(m.folder) != null) return toast(beingWorkedOn);
+    if (!_isFree(m)) return toast(beingWorkedOn);
     final error = await undoVoiceCheck(m.folder);
     if (error == null) {
       try {
-        putVoiceLineAway(m.folder, true); // or the next thing would be to offer the same check again
+        // Or the next thing would be to offer the same check again. Questions from before it are still to be asked.
+        if (readMeeting(Directory(m.folder))?.voiceCheck == null) putVoiceLineAway(m.folder, true);
       } catch (_) {}
     }
     if (!mounted) return;
@@ -1314,6 +1318,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       onRespeak: () => respeakMeeting(m),
       onCheckVoices: () => checkVoicesOf(m),
       onUndoCheck: () => undoCheckOf(m),
+      isFree: () => _isFree(m),
       onAddSecond: () => addSecondRecording(m),
       onLearn: () => learn(m),
       onChanged: () {

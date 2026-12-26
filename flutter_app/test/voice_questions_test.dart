@@ -266,6 +266,16 @@ void main() {
       expect(File(p.join(folder.path, 'transcript.json')).readAsStringSync(), words);
     });
 
+    testWidgets('comes back with Undo also when another meeting is on the screen', (t) async {
+      final folder = _meeting(), other = _meeting();
+      await show(t, folder);
+      await tap(t, find.byTooltip('Don’t ask again'));
+      await show(t, other);
+      expect(voiceLineAway(folder.path), isTrue);
+      await tap(t, find.text('Undo'));
+      expect((voiceLineAway(folder.path), voiceLineAway(other.path)), (false, false));
+    });
+
     testWidgets('is not there for two people, without the sound or the speech models, or when there is nothing to ask', (t) async {
       final checked = _meeting();
       _checked(checked);
@@ -645,6 +655,16 @@ void main() {
       expect(window, findsNothing);
     });
 
+    testWidgets('says so too when the last question went away meanwhile', (t) async {
+      final folder = await asks(t, (f) => [_ask(f, _red, [1, 0])]);
+      final (first, last) = _at(folder, _red);
+      expect(moveWords(folder.path, first, last, spk: 3), isNull);
+      await tap(t, button('Sam Park'));
+      expect((_who(folder, _red).single, window.evaluate().length, lessons), ('Riley Chen', 0, 0));
+      expect(find.text('These words were changed in the meantime, so your answer was not saved.'), findsOneWidget);
+      expect(line, findsNothing); // what is on the screen was read again
+    });
+
     testWidgets('without a sound device it says so and still takes the answer', (t) async {
       final start = Player.startSound;
       Player.startSound = () async => throw StateError('no sound here');
@@ -978,6 +998,23 @@ void main() {
         await close(t);
         putVoiceLineAway(garden.path, false);
       }
+    }, skip: skip);
+
+    testWidgets('Undo of a check leaves the questions there were before it', (t) async {
+      _checked(garden, moves: {_lunch: 3}, questions: [_ask(garden, _red, [1, 0])]);
+      await open(t, const Size(1100, 800));
+      await openTranscript(t, 'Garden day');
+      await menu(t);
+      await tap(t, find.text('Check who said what'));
+      await over(t, garden, moves: {_chairs: 1});
+      await settle(t, () => find.text('Undo').evaluate().isNotEmpty);
+      await tap(t, find.text('Undo'));
+      await settle(t, () => find.text('The check was undone.').evaluate().isNotEmpty);
+      final left = find.text('1 passage needs your ear: the app is not sure who said it.');
+      await settle(t, () => left.evaluate().isNotEmpty);
+      expect((voiceLineAway(garden.path), _check(garden).questions.length), (false, 1));
+      expect(left, findsOneWidget);
+      await close(t);
     }, skip: skip);
 
     testWidgets('its message fits what happened, and names a meeting that is not open', (t) async {

@@ -54,12 +54,13 @@ int _into(List<(int, int)> joined, int voice) => joined.fold(voice, (v, pair) =>
 /// [voice]: who each stretch belongs to so far. [names] of voices a person typed or the app is certain of: two
 /// different ones are never joined. [typed]: those a person typed (all of them when not given). [fixed]: stretches a
 /// person has given to a voice. [held]: more voices that must not disappear; typed ones never do.
+/// [taken]: the highest number that is somebody's, also of one who has no whole stretch: a new voice gets a higher one.
 /// Without [regroup] the voices are left as they are, and only the stretches are decided again.
 SecondLook lookAgain(Stretches s, List<int> voice,
-    {Map<int, String> names = const {}, Set<int>? typed, Map<int, int> fixed = const {}, Set<int> held = const {}, bool regroup = true}) {
+    {Map<int, String> names = const {}, Set<int>? typed, Map<int, int> fixed = const {}, Set<int> held = const {}, int taken = -1, bool regroup = true}) {
   if (voice.isEmpty) return const SecondLook([], [], [], [], [], [], [], []);
   final now = [...voice], byHand = typed ?? {...names.keys};
-  final split = regroup ? _splitVoices(s, now, fixed) : <(int, int)>[];
+  final split = regroup ? _splitVoices(s, now, fixed, taken) : <(int, int)>[];
   final joined = regroup ? _joinVoices(s, now, {...names}, byHand) : <(int, int)>[];
   final before = [...now], stay = {for (final v in {...byHand, ...held}) _into(joined, v)};
   final gone = regroup ? _dissolve(s, now, stay) : <int>[];
@@ -241,9 +242,9 @@ List<int> _halves(Stretches s, List<int> of) {
 
 /// One voice that is really two people becomes two. The new number goes to the one who talks less, unless a person
 /// has given more to that one: a name belongs to whoever it was typed for.
-List<(int, int)> _splitVoices(Stretches s, List<int> voice, Map<int, int> fixed) {
+List<(int, int)> _splitVoices(Stretches s, List<int> voice, Map<int, int> fixed, int taken) {
   final todo = {...voice}.toList()..sort(), made = <(int, int)>[];
-  var number = todo.last + 1;
+  var number = math.max(todo.last, taken) + 1;
   while (todo.isNotEmpty) {
     final v = todo.removeLast();
     final clear = [for (var i = 0; i < voice.length; i++) if (voice[i] == v && s.talk[i] >= _clearTalk) i];

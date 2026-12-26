@@ -161,8 +161,11 @@ extension on _Checked {
 
     final text = _firstNames([
       about('first'),
-      [for (final key in isClass ? const ['mistakes', 'learned'] : const ['decided', 'learned', 'mistakes']) about(key)].where((t) => t.isNotEmpty).join(' '),
-      [for (final key in const ['tasks', 'stuck', 'unanswered']) about(key)].where((t) => t.isNotEmpty).join(' '),
+      // What a class was told about the coming days belongs to what comes next, not to what students had wrong.
+      for (final part in isClass
+          ? const [['mistakes'], ['learned', 'tasks', 'stuck', 'unanswered']]
+          : const [['decided', 'learned', 'mistakes'], ['tasks', 'stuck', 'unanswered']])
+        [for (final key in part) about(key)].where((t) => t.isNotEmpty).join(' '),
     ].where((t) => t.isNotEmpty).join('\n\n'));
     return text.length < 40 || text.length > 3500 ? null : text;
   }
